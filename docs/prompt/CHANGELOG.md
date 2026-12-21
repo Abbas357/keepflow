@@ -79,8 +79,11 @@ declined), so a stale upload cannot undo an accept; `check_category_parent` refu
 in another top category, either way round, and lets a child arrive before its parent.
 `supabase/functions/notify-changes` pushes "<name> made changes in <category>", no more.
 
-**The mark.** `assets/brand/logo.svg`: a note sheet with a folded corner and a flowing line on
-a green tile. The app icons, splash and web icons are made from it (`README.md`, "Icons").
+**The mark.** `assets/brand/logo.svg`: a green note sheet with a light folded corner and a
+white leaf, on nothing (redrawn after the phase, at the user's request). Where a platform needs a
+filled square (iOS, Android's adaptive background, macOS, the web's maskable icons) it sits on
+white. The app icons, splash and web icons are made from it (`README.md`, "Icons");
+`tool/make_icons.dart` alone makes the web icons and favicon.
 
 **Tests** (30, plus the pictures): `categories_test` (the tree, names, moving, trash and
 restore, backup at every depth), `sync_outbox_test` (the outbox; a fresh database is version

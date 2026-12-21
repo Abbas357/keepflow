@@ -71,22 +71,21 @@ flutter:
 
 # App icons for every platform: `dart run tool/make_icons.dart`, then
 # `dart run flutter_launcher_icons`. Source: assets/brand/app_icon.png.
+# The web icons and favicon are make_icons.dart's alone: this package would
+# overwrite them with the bare sheet, with no white behind the maskable ones.
 flutter_launcher_icons:
   image_path: "assets/brand/app_icon.png"
   android: "ic_launcher"
   min_sdk_android: 21
-  adaptive_icon_background: "#006B3C"
+  adaptive_icon_background: "#FFFFFF"
   adaptive_icon_foreground: "assets/brand/app_icon_adaptive_fg.png"
   adaptive_icon_foreground_inset: 0
   ios: true
   image_path_ios: "assets/brand/app_icon_square.png"
   remove_alpha_ios: true
-  background_color_ios: "#006B3C"
+  background_color_ios: "#FFFFFF"
   web:
-    generate: true
-    image_path: "assets/brand/app_icon.png"
-    background_color: "#F4F6F5"
-    theme_color: "#006B3C"
+    generate: false
   windows:
     generate: true
     image_path: "assets/brand/app_icon.png"

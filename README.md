@@ -45,7 +45,9 @@ build, follow `docs/SUPABASE_SYNC.md`.
 
 **Icons** are made from `assets/brand/logo.svg`: draw it at 512 px into
 `assets/brand/app_icon.png`, then `dart run tool/make_icons.dart`,
-`dart run flutter_launcher_icons` and `dart run tool/inline_logo.dart`.
+`dart run flutter_launcher_icons`, `dart run tool/inline_logo.dart` and
+`dart run tool/make_privacy_html.dart`. The web icons and favicon come from `make_icons.dart`
+only.
 
 Nothing is published by a push: the Pages workflow runs only when started by hand.
 
