@@ -3,9 +3,9 @@
 Notes and lists that open at once, work offline, and sync through Supabase after Sign in with
 Google. For Android and the web, in Flutter.
 
-**Where it stands:** nothing of KeepFlow is built yet. This repository is a copy of the Cash
-Flow project (a cash book) with safe settings, and the code is still Cash Flow's until Phase 1
-of the build prompt strips it to the shell. See `docs/prompt/CHANGELOG.md`, "Before Phase 1".
+**Where it stands:** nothing of KeepFlow is built yet. The code here is starter code, not yet
+a notes app, until Phase 1 of the build prompt strips it to the shell. See
+`docs/prompt/CHANGELOG.md`, "Before Phase 1".
 
 ## Building it
 
