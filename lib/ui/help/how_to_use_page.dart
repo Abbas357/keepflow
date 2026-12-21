@@ -19,7 +19,7 @@ const helpTopics = [
     'Two categories in the same place cannot share a name; in different places they can.',
   ]),
   HelpTopic(Icons.sticky_note_2_outlined, 'Notes', [
-    'Open a category and choose New note on a phone, or Take a note on a computer. Ctrl+N starts one from anywhere (Alt+N in a browser).',
+    'Open a category and choose New note on a phone, or Take a note on a computer. Ctrl+N starts one from anywhere (Alt+N in a browser). New list, beside it, starts a note whose first line is an item to tick (Ctrl+L, or Alt+L in a browser).',
     'Type a title and the note. Enter starts a new line. There is no Save button: the note is saved by itself as you type and when you leave it.',
     'The top of an open note shows where it lives; tap a part of the path to go there. Esc or the back arrow closes it.',
     'A category shows its own notes under its tiles, pinned ones first. The button beside the count shows them as a grid or as a list.',
@@ -28,6 +28,16 @@ const helpTopics = [
     'A note begun on Home goes to the category you last wrote in. Before the first word, tap the place at its top to choose another.',
     'More than 100 notes are shown 100 to a page, with the pages under the cards.',
     'A line holds up to 10,000 characters and a note up to 2,000 lines. Past that the app says so and keeps what you wrote.',
+  ]),
+  HelpTopic(Icons.checklist_rounded, 'Lists', [
+    'Any line of a note can be an item with a box to tick, and items sit between lines of text. The box button under the note, or Ctrl+Shift+C, turns the line you are in (or the lines you selected) into items and back. Typing [] or [ ] and a space at the start of a line does the same.',
+    'Tap the box, or press Ctrl+Enter, to tick an item. You can tick items on the card too, without opening the note; the card shows how many are done, as in 3 of 8.',
+    'Enter starts the next item. Enter in an empty item steps it out a level, then turns it into text. Backspace at the start of an item turns it into text. Pasting many lines into an item makes an item of each.',
+    'Tab and Shift+Tab, or the buttons under the note, move an item in and out, up to three levels below the top. Ticking an item ticks the ones under it; unticking one unticks the items above it.',
+    'Drag an item by its handle, or press Alt+Up and Alt+Down, to move it with the items under it. Removing an item removes them too, with Undo.',
+    'The list button under the note chooses where ticked items go: they stay in place, move to the bottom under a Ticked line you can fold, or hide. Unticked, an item goes back where it was.',
+    'The same button has Untick all and Delete ticked, each with Undo, and turns every line into an item or every item into text.',
+    'Two people can tick the same list at the same time: each tick changes only its own item, so none is lost.',
   ]),
   HelpTopic(Icons.delete_outline_rounded, 'Archive and trash', [
     'Archive puts a note away: it leaves its category and waits in Archive, in the menu. Unarchive puts it back.',
@@ -47,7 +57,7 @@ const helpTopics = [
     'Undo shows for a few seconds after a delete and brings all of it back.',
   ]),
   HelpTopic(Icons.search_rounded, 'Search', [
-    'The search box at the top finds categories by name, and notes that have every word you type in their title or text, in the one you are in and everything under it.',
+    'The search box at the top finds categories by name, and notes that have every word you type in their title, text or items, in the one you are in and everything under it.',
     'On Home it looks in every category. Inside one, choose Everywhere to look in all of them.',
     'On a computer, Ctrl+F or / opens the search box, and Ctrl+K searches the menu.',
   ]),

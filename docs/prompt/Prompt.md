@@ -74,8 +74,8 @@ that the user has not approved yet.
 | --- | --- | --- | --- |
 | 1 The shell and categories | `phase-01-shell.md` | Done (2026-12-21) | |
 | 2 Notes | `phase-02-notes.md` | Done (2026-12-21) | |
-| 3 Checklists | `phase-03-checklists.md` | Next | Decision 11 |
-| 4 Formatting | `phase-04-formatting.md` | Not started | Decision 7 |
+| 3 Checklists | `phase-03-checklists.md` | Done (2026-12-21) | |
+| 4 Formatting | `phase-04-formatting.md` | Next | Decision 7 |
 | 5 Order and many at once | `phase-05-order.md` | Not started | Decision 14 |
 | 6 Search | `phase-06-search.md` | Not started | Decision 15 |
 | 7 Reminders | `phase-07-reminders.md` | Not started | Decision 17 |

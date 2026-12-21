@@ -3,8 +3,8 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 and 2 of 14 are done: the shell, its home screen of categories,
-and plain notes. Checklists come with Phase 3.
+**Where it stands:** Phases 1 to 3 of 14 are done: the shell, its home screen of categories,
+notes, and checklists. Formatting comes with Phase 4.
 
 ## What it does now
 
@@ -22,17 +22,25 @@ and plain notes. Checklists come with Phase 3.
   on a computer. Cards in a grid or a list, pinned ones first, 100 to a page. From 900 px wide
   an open note sits beside the list; on a phone it has the page to itself. Each line takes
   the direction of its first letter, so Urdu and English mix.
+- **Lists.** Any line can be an item with a box, among lines of text. New list (Ctrl+L, Alt+L
+  in a browser), the box button, Ctrl+Shift+C or typing `[] ` makes items; Ctrl+Enter or a tap
+  ticks one, in the note or on its card, which shows "3 of 8". Items go three levels deep
+  (Tab and Shift+Tab, or buttons on a phone); ticking a parent ticks its children, and moving
+  or removing it takes them along (drag by the handle, or Alt+Up and Alt+Down). Each note
+  keeps its ticked items in place, at the bottom under a Ticked line that folds, or hidden.
+  Untick all and Delete ticked come with Undo.
 - **A note's actions:** Pin, Colour, Move to (inside its top category), Archive and Delete,
   with Undo for the last two. A tile shows how many notes are in it and under it.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
   30 days, then is gone for good on every device. Restore puts it back where it was, or in the
   nearest place above it that is still there.
-- **Search** in the top bar finds categories by name and notes that have every word typed,
-  where you are and everything under it, or everywhere.
+- **Search** in the top bar finds categories by name and notes that have every word typed, in
+  their lines or items, where you are and everything under it, or everywhere.
 - **Sharing:** a top category is shared, with everything in it, by Gmail address or QR code,
   as Can edit or View only.
 - **Backup and restore** to a file, notes included; **cloud sync** after Sign in with Google,
-  each line of a note on its own, so two devices that change different lines keep both.
+  each line of a note on its own, so two devices that change different lines keep both, and
+  ticks made on two devices at once are all kept.
 - Light and dark, phone and desktop layouts.
 
 ## Running it

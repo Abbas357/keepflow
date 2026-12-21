@@ -249,3 +249,114 @@ the archive and the trash. `test/settle.dart` lets the database answer in widget
   note did not place the cursor; a second click did. Without it, it works.
 - The pictures cannot show Urdu (no Arabic font in the test); the browser check did.
 - Not run on an Android device; the save on going to the background is untested there.
+
+## Phase 3: Checklists (2026-12-21)
+
+Checklist items among lines of text, ticked in the note or on its card, three levels deep,
+moved with their children, and shown in place, at the bottom or hidden. Decision 11 was
+approved as written at its start.
+
+**Data.** `keepflow.db` is version 3: `AppDatabase._checklists` adds `notes.checked_mode`
+(`TEXT NOT NULL DEFAULT 'stay'`). An item is a block of kind `check` with `checked` and
+`indent` (0 to 3), columns there since Phase 2. `AppDatabase.laterColumns` names columns
+added to a table that already syncs, with their defaults (see Sync).
+`supabase/migrations/0003_checklists.sql` adds the column if it is not there, with a check on
+the shape of the value only, so a later mode needs no migration, and reloads PostgREST's
+schema.
+
+**Models.** `CheckedMode` (`stay`, `bottom`, `hide`; `known()` reads anything else as
+`stay`), `Note.checkedMode`, `BlockKind.check`, `BlockKind.maxIndent` (3),
+`BlockKind.wordsOnly`, and `CardLine` (a card's line: text, kind, ticked, indent).
+`NoteItem.lines` are `CardLine`s, and `NoteItem` adds `items` and `ticked`.
+
+**The document** (`lib/state/note_doc.dart`). An item's children are the items under it
+indented further: `childrenEnd`, `parentsOf`. `setKind`, `toggleItems`, `everyLineToItem`,
+`itemsToText`, `typed` (`[] ` or `[ ] ` at the start of a line), `tick` (its children follow;
+unticking unticks the items above it), `untickAll` and `tickAgain`, `indent` (throws
+`tooDeep` past three levels and `notUnder` past one level under the line above), `moveUnit`
+(Alt+Up and Alt+Down, with children), `moveUnitTo` (a drag, to a depth), `removeItem`,
+`removeTicked` and `removeWhere` (each gives copies for Undo), `bringBack`, `tally`, and
+`view(mode, folded:)`, the `ViewRow`s to show: in place; each list's open items, then a
+"Ticked" row and its ticked items; or the open items only. Showing never changes the order of
+the blocks, so an item unticked is back where it was. In Bottom and Hide, `indent` and
+`moveUnit` go by the lines that show. `NoteDoc.fresh(list:)` starts with an item. Enter in an
+empty item steps it out a level, then makes it text; `joinTo` joins two blocks that are not
+next to each other. A tick, a move or an indent is not a word: only the items' rows are
+written, and the note's row and `edited_at` stay as they were (decision 12). `merge` takes a
+row for the line being typed in at once when its words and place are unchanged (a tick or
+indent from elsewhere).
+
+**State.** `NoteRepository`: cards get their first lines as `CardLine`s (Bottom and Hide
+leave ticked items out) and their counts from one GROUP BY; `setCheckedMode`.
+`AppController`: `startNote(list:)`, `startsAsList`, `tickItem`, `changeNote(id, change)` (a
+change made on the note as the database has it), `wroteOutside` (an open editor takes such
+rows in as it does sync's), `setCheckedMode`, and `openForTicks`/`closedForTicks`: a card
+tick on the note that is open goes through its editor, so words typed and not yet written
+stay.
+
+**Screens.**
+- `note_editor.dart`: lines come from the view rows. `_Line` has a drag handle, the box, and
+  a remove button that shows on hover or focus; each level is 28 px in. `_TickedLine` is
+  "Ticked 3", which folds that list's ticked items. A row of buttons under the note: box
+  (Ctrl+Shift+C), Indent (Tab), Outdent (Shift+Tab), Move up (Alt+Up), Move down (Alt+Down),
+  and the list menu (where ticked items go, Untick all, Delete ticked, Turn every line into an
+  item, Turn items into text). Ctrl+Enter ticks. Backspace at the start of an item makes it
+  text first. Arrows and joins follow the lines as they show. A selection of whole lines ends
+  when what shows changes; deleting one takes the children of its items, with Undo. An Undo
+  pressed after the note closed is made on the note as it is then.
+- `note_card.dart`: `_CardItem` ticks without opening the note, for owners and editors and
+  not in the trash. The foot shows "3 of 8". `NoteCards.onTick`.
+- `place_page.dart`: "Take a note" has a New list button (`newListKey`: Ctrl+L, Alt+L on the
+  web); on a phone a small New list button sits beside New note.
+- Help: a Lists topic; Notes names New list; Search names items; a question on two people
+  ticking one list.
+
+**Sync.** On `PGRST204` or `42703` naming a column of `laterColumns`, rows holding its
+default go up without it and the others stay in the outbox, read past with a `seq` cursor and
+not counted in `pending`, until the column is asked about again (30 minutes, or the next
+start). Nothing else fails.
+
+**Tests** (63, plus the pictures). New: `checklists_test` (depth and parents, three levels at
+most, ticks with children and parents, Enter and Backspace in items, `[] `, the shortcut,
+pasting many lines, the three ways of showing ticked items with fold, Untick all and Delete
+ticked with Undo, moving with children by key and by drag, moves and Tab in Bottom and Hide,
+a mixed note after a restart and a tick on its card, the upgrade from version 2 with a backup
+made before it). `cloud_sync_test` adds the mixed note on a second device, two devices
+ticking different items offline, and a cloud without `checked_mode`. `screenshots_test` adds
+the `lists` scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes.
+- `0003_checklists.sql` on Postgres 16 after `0001` and `0002` with Supabase's parts stubbed:
+  it ran twice, then 11 checks passed: an existing note reads `stay`; the owner sets `bottom`;
+  a new note with `hide`; a note sent without the column gets `stay`; an older change loses;
+  a later unknown mode is kept; `Bottom!` is refused; an item at depth 3; a viewer reads but
+  changes neither the note nor a tick; a stranger sees nothing; an older app's upload without
+  the column keeps `bottom`. Not the live project.
+- The `code-review` skill: 8 findings, all fixed (a selection over lines that stopped
+  showing, the cursor sent to a hidden first line, moves and Tab past items that show
+  elsewhere, children deleted with no Undo, held rows counted as changes to sync, a card tick
+  dropping words typed in the open note, an Undo after closing writing an old copy, a tick
+  from elsewhere hiding the line being typed in).
+- Pictures (`lists` scene, phone and desktop, light and dark): the cards with progress, a
+  mixed note, three levels, Bottom open and folded, the list menu, Hide, Stay, a new list.
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 3,602,639 bytes, up
+  from 3,554,305 after Phase 2.
+- In headless Chromium on the release build: Alt+L, items typed with Enter, Tab, Ctrl+Enter,
+  Enter out of an empty item into text, `[] Tea`, Alt+Up twice past text and an item, Move to
+  the bottom from the menu, the card's preview and count, a reload, a tick on the card without
+  opening the note, a tick on the card of the open note keeping words typed a moment before,
+  and Enter in the title of a note in Hide landing on the first line that shows. No errors in
+  the console.
+
+**Left open.**
+- Later wins per row: a tick on one device and new words in the same item on another keep
+  only the later.
+- In headless Chromium with the screen reader mode on, a mouse click on the New list button
+  did not put the cursor in the first item; Alt+L, and Enter on the button, did. Without that
+  mode the click works.
+- Browsers may keep Ctrl+Shift+C for their own tools; the box button does the same.
+- Which lists have their ticked items folded is not kept once the note closes.
+- A drag scrolls the note near its edges only while the pointer moves.
+- A card shows its first 8 lines (3 in the list view); items past them are ticked in the note.
+- Not run on an Android device.

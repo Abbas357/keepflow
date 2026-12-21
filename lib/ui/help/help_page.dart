@@ -23,6 +23,10 @@ const _faq = [
     'No. A note is saved by itself a moment after you stop typing, when you leave it, and when the app goes to the background.',
   ),
   (
+    'Two of us tick the same shopping list. Will one undo the other?',
+    'No. A tick changes only its own item, so ticks made on two devices at the same time are all kept once they sync.',
+  ),
+  (
     'Can two people use the same category?',
     'Yes, once you sign in with Google. Share a top category with their Gmail address or a QR code, and choose whether they can edit or only view. '
         'They accept the invitation, then see it and every sub-category in it.',

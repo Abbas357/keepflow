@@ -57,7 +57,7 @@ decisions they belong to.
   leaves its category's list and is still found by search.
 - [x] **10. Colours.** Ten quiet colours of the app's own, each tuned for light and dark,
   used for notes and for category tiles. No background pictures.
-- [ ] **11. Checklists that do more.** Indent three levels (Keep: one). Ticking a parent ticks
+- [x] **11. Checklists that do more.** Indent three levels (Keep: one). Ticking a parent ticks
   its children. For each note: ticked items stay in place, move to the bottom, or hide.
   Untick all and Delete ticked, each with Undo. Drag to reorder, or Alt+Up and Alt+Down.
 - [x] **12. Two people, one note.** Each block syncs on its own, so two people editing

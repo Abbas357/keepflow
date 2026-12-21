@@ -35,7 +35,8 @@ Flow's. Do these once, in order.
    safe (the app never needs it). The free tier is enough.
 2. **Run the migrations, in order.** SQL editor, New query: paste all of
    `supabase/migrations/0001_shell.sql` and Run, then the same with
-   `supabase/migrations/0002_notes.sql`. Each is safe to run again. With the Supabase CLI
+   `supabase/migrations/0002_notes.sql` and `supabase/migrations/0003_checklists.sql`. Each is
+   safe to run again. With the Supabase CLI
    instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
    make a project for KeepFlow, then APIs and Services:
@@ -91,7 +92,7 @@ Until step 7 the app runs exactly as before, fully on the device.
 
 ## How sync works (`lib/services/cloud_sync.dart`)
 
-1. **Outbox.** Triggers on the synced tables (`lib/data/db/app_database.dart`, version 2)
+1. **Outbox.** Triggers on the synced tables (`lib/data/db/app_database.dart`, version 3)
    record every insert, update and delete in `sync_outbox`, one row per changed record.
    Changes made offline, or before signing in, wait there. The order of the tiles on Home
    (`accounts.sort_order`) is each person's own on each device: changing it queues nothing.
@@ -160,6 +161,26 @@ and lines added on both appear on both, in the same order (ties broken by `id`).
 table a later phase adds comes with its own migration, which may not have been run yet. When
 the cloud answers that such a table does not exist, its rows stay in the outbox without an
 error and the table is asked about again later.
+
+**Columns newer than the cloud.** `AppDatabase.laterColumns` names the columns a later phase
+adds to a table that already syncs, with their defaults. When the cloud answers that one of
+them does not exist (`PGRST204`, or `42703` from Postgres), rows that hold the default go up
+without it, and the others stay in the outbox, not counted as changes to sync, while
+everything else goes on. The column is asked about again after 30 minutes, or at the next
+start.
+
+## Lists (`0003_checklists.sql`)
+
+A checklist item is a line (`note_blocks` row) of kind `check`, with `checked` and `indent`
+(0 to 3), columns that exist since `0002`. The migration only adds `notes.checked_mode`
+(`stay`, `bottom` or `hide`; `stay` by default), where ticked items show. It changes only the
+showing, so it is one value for everyone who opens the note.
+
+* **A tick is its item's row.** Ticking, indenting and moving change only the rows of the
+  items concerned, never the note's row, so two people ticking different items of one list
+  at once both keep their ticks.
+* **Before 0003 is run** a note whose ticked items move to the bottom or hide keeps that on
+  its device and waits to upload it; its lines, and every other note, sync as before.
 
 ## Sharing
 
