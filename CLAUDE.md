@@ -6,6 +6,9 @@ as a copy of the Cash Flow project and is its own app.
 - **Work follows the build prompt in `docs/prompt/`.** Start at `docs/prompt/Prompt.md`.
   The rules for every phase are in `docs/prompt/rules.md`: read that file before building.
   One phase per conversation, on the branch `main`.
+- **Shape.** Home is a screen of category tiles, like a phone's apps screen. Categories nest
+  as deep as wanted, a note lives in exactly one, and a top category is what is shared
+  (`docs/prompt/decisions.md`, 1 and 13).
 - **A large new request gets a written prompt first.** Add it to `docs/prompt/` and wait for
   the user's approval before building anything.
 - **A push publishes nothing.** The Pages workflow runs only when started by hand, until the

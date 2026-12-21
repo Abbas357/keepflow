@@ -48,7 +48,7 @@ Decisions 6, 11 and 12 in `decisions.md` apply. A checklist item is a block of k
 
 ## 3.6 With the rest
 
-- The filter box of Phase 2 finds text inside items.
+- The search box of Phase 2 finds text inside items.
 - Help: a topic for lists. Pictures: a mixed note, three levels, each ticked mode, a card
   with progress, phone and desktop, light and dark.
 

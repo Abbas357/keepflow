@@ -21,6 +21,11 @@ phases done), with no history, and these changes only:
 - Cash Flow's build prompt (`docs/prompt/` there) was not brought over; this folder replaces
   it. `docs/SUPABASE_SYNC.md` and `README.md`'s body still describe Cash Flow until Phase 1.
 
+The plan was changed the same day, before any phase ran: Home is a screen of category tiles
+with sub-categories to any depth in place of notebooks and labels, notes also hold video and
+files, long lists come in numbered pages, and search knows which category it is in
+(decisions 1, 13, 18, 24 and 25). No code was changed for it.
+
 Everything else is still Cash Flow: its 14 account types, its 23 cloud migrations, its tests
 (`flutter analyze` clean, `flutter test` passing on 2026-12-21) and its words on screen. Not
 brought over because they were never in git: `android/key.properties`, the release keystore

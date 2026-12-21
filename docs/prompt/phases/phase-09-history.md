@@ -9,7 +9,8 @@ Decisions 12 and 16 in `decisions.md` apply.
 
 - `note_versions`: `id`, `account_id`, `note_id`, `made_at`, `made_by`, `reason` (`edit`,
   `restore`, `conflict`, `import`), `title`, `content` (the blocks as JSON: kind, text,
-  marks, checked, indent, and for an image its file id), and the usual stamps.
+  marks, checked, indent, and for a picture, a video or a file its file id), and the usual
+  stamps.
 - Local version up by one; one migration; synced; policies as on `notes`.
 
 ## 9.2 When a version is kept
@@ -37,8 +38,8 @@ forever takes its versions with it.
 - A version opens read only, with what changed since: lines added, lines removed, and the
   words changed inside a line. "Show changes" can be turned off to read it plainly.
 - "Put this version back" for editors, and "Copy" for anyone who can read it.
-- A picture removed since then shows again if its file is still kept, else a placeholder
-  saying it is gone.
+- A picture, a video or a file removed since then shows again if it is still kept, else a
+  placeholder saying it is gone.
 
 ## 9.5 Undo while writing
 
@@ -51,8 +52,8 @@ forever takes its versions with it.
 
 ## 9.6 Who did what
 
-- An Activity page for a shared notebook: who made, changed, archived, deleted or restored
-  which note, and when. Titles only, never a note's text.
+- An Activity page for a shared top category: who made, changed, moved, archived, deleted or
+  restored which note or sub-category, and when. Titles and names only, never a note's text.
 - Help: a topic. Pictures: History, a version with its changes, a conflict, Activity, phone
   and desktop, light and dark.
 

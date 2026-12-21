@@ -16,8 +16,8 @@ Nothing here is published by the agent. The agent prepares; the user publishes.
 
 ## 14.2 The whole app, looked at
 
-- A first run: the welcome, an empty app with one line of help, Sign in, the first note. No
-  sample notes are put in.
+- A first run: the welcome, Home with its one tile "My notes" and one line of help, Sign in,
+  the first category, the first note. No sample notes or categories are put in.
 - Every screen at phone and desktop width, light and dark, as an owner, an editor and a
   viewer.
 - With the system's text size at 200 percent nothing is cut off or overlaps.
@@ -28,8 +28,9 @@ Nothing here is published by the agent. The agent prepares; the user publishes.
 
 ## 14.3 Speed and size
 
-- With 5,000 notes: the time to the first screen, to a new note with the keyboard up, and to
-  search results. Record them in `CHANGELOG.md`.
+- With 5,000 notes in 200 categories, some of them six levels deep: the time to the first
+  screen, to a category's first page, to a new note with the keyboard up, and to search
+  results. Record them in `CHANGELOG.md`.
 - The first download of the web app (`main.dart.js` and what loads before the first screen),
   with `tool/measure_start.mjs`. Anything a first screen does not need is in a later part.
 
@@ -65,7 +66,7 @@ Nothing here is published by the agent. The agent prepares; the user publishes.
       fixed or listed.
 - [ ] A first run reaches a first note in under ten seconds of the person's time, signed out.
 - [ ] No screen is cut off at 200 percent text size, in either theme, at either width.
-- [ ] The three speeds and the first download size are recorded.
+- [ ] The four speeds and the first download size are recorded.
 - [ ] Help, the privacy policy and the store texts match what the app does.
 - [ ] `flutter analyze` is clean, `flutter test` passes, and the release web build succeeds
       with `--base-href /keepflow/`.

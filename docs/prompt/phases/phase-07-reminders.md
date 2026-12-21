@@ -9,9 +9,9 @@ app closed and offline; on the web they show while the app is open.
 ## 7.1 Table
 
 - `reminders`: `id`, `account_id`, `note_id`, `block_id` (empty for the whole note),
-  `user_id` (whose it is; empty when it is for everyone in the notebook), `at` (the next
-  time), `repeat` (the rule as text, empty for once), `until` (a day, optional), `done_at`,
-  `snoozed_until`, `created_by`, and the usual stamps.
+  `user_id` (whose it is; empty when it is for everyone who shares the category), `at` (the
+  next time), `repeat` (the rule as text, empty for once), `until` (a day, optional),
+  `done_at`, `snoozed_until`, `created_by`, and the usual stamps.
 - Local version up by one; one migration; synced.
 - Policies: any member, a viewer too, may write reminders that are their own (`user_id` is
   theirs). Only editors and owners may write one for everyone.
@@ -31,14 +31,15 @@ Plain functions, apart from the screens:
 ## 7.3 Setting one
 
 - A bell in the note: quick choices (later today, tomorrow morning, next week), a date and
-  time, a repeat, and "for everyone in this notebook" when the notebook is shared and the
-  person may edit. The note lists its reminders; each can be changed or removed.
+  time, a repeat, and "for everyone who shares this category" when the note's top category
+  is shared and the person may edit. The note lists its reminders; each can be changed or
+  removed.
 - A checklist item has a small bell of its own: the notice names the item.
 - A note or an item can hold several reminders.
 
 ## 7.4 When it rings
 
-- The notice shows the note's title (or the item's text) and the notebook. It is made on the
+- The notice shows the note's title (or the item's text) and its category. It is made on the
   device; no note text passes through a server (rule 10).
 - From the notice: Done, Snooze, and a tap opens the note at that line.
 - Missed while the phone was off: shown when it starts again, once.
@@ -47,7 +48,9 @@ Plain functions, apart from the screens:
 
 ## 7.5 Seeing them
 
-- A Reminders page in the menu: overdue, today, coming up, done.
+- A Reminders page in the menu: overdue, today, coming up, done, from every category, each
+  with its path.
+- A reminder on a note that is in the trash, or in a trashed category, does not ring.
 - A small chip with the time on the card and in the note; red when overdue.
 - Search gets its "has a reminder" filter (Phase 6 left the place).
 - Help: a topic, saying how notices behave on Android and on the web. Pictures: the bell

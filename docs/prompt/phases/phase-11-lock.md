@@ -27,13 +27,13 @@ the device and in the cloud. The help page and the Lock settings say so in plain
 - `notes.private` (0 or 1), a new column: local version up by one, one migration that only
   adds it.
 - "Make private" in a note's menu. A private note's card shows its title and a lock, never
-  its text or its pictures. It opens after the same check as the app lock, which the person
-  is asked to set up if they have not.
+  its text, its pictures or its files. It opens after the same check as the app lock, which
+  the person is asked to set up if they have not.
 - Once opened, private notes stay open until the app is left for the "ask again" time.
 - Search finds a private note by its title only, unless private notes are open at that
   moment. Its notices show "A private note". History, Send and Export ask for the check
   first.
-- In a shared notebook, private is a property of the note for every member; each passes the
+- In a shared category, private is a property of the note for every member; each passes the
   check on their own device.
 - The Backup page warns that a backup file holds private notes in plain text.
 

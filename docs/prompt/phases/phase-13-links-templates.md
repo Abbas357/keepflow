@@ -21,8 +21,8 @@ lines of the project's own Kotlin in `MainActivity`, as the shell already has.
 
 - `notes.template` (0 or 1), a new column: local version up by one, one migration that only
   adds it.
-- "Keep as template" in a note's menu. A template leaves the main list and lives on a
-  Templates page.
+- "Keep as template" in a note's menu. A template leaves its category's list and lives on
+  a Templates page.
 - "New from template": beside New note (a long press on a phone, a small arrow on desktop).
   The new note is a copy with every tick cleared and today's date as edited.
 - "Add starter templates" on an empty Templates page offers four: Shopping list, To do,
@@ -32,8 +32,9 @@ lines of the project's own Kotlin in `MainActivity`, as the shell already has.
 ## 13.3 Quick capture
 
 - **Android, sharing in**: KeepFlow appears in the share sheet for text, links and pictures.
-  A small sheet opens: the notebook, labels, "new note" or "add to" a recent note, then Save,
-  without opening the whole app. Shared text whose first line is short becomes the title.
+  A small sheet opens: the category (the one last written in, changeable), "new note" or
+  "add to" a recent note, then Save, without opening the whole app. Shared text whose first
+  line is short becomes the title.
 - **Android, the app icon**: a long press offers New note and New list.
 - **The web**: the installed web app declares the same two shortcuts and a share target in
   `manifest.json`, and `/?new=note` and `/?new=list` open straight into a new one.
@@ -43,8 +44,8 @@ lines of the project's own Kotlin in `MainActivity`, as the shell already has.
 
 - A Keyboard shortcuts page in Help, listing every shortcut of the app; `?` opens it on
   desktop when no text field has the cursor.
-- "Note details" in a note's menu: made and edited, by whom, the notebook, counts of words,
-  letters, items and pictures.
+- "Note details" in a note's menu: made and edited, by whom, where it lives, counts of
+  words, letters, items, pictures and files.
 
 ## 13.5 With the rest
 
@@ -58,8 +59,8 @@ lines of the project's own Kotlin in `MainActivity`, as the shell already has.
 - [ ] "Linked from" on "Trip plan" lists the two notes that link to it.
 - [ ] A note made from the Shopping list template has every item unticked, and the template
       is unchanged.
-- [ ] Templates do not show in the main list, in "All notebooks" or as search results
-      unless Templates is chosen.
+- [ ] Templates do not show in a category, in "All notes" or as search results unless
+      Templates is chosen.
 - [ ] Text shared from another Android app is saved as a note with the phone offline (the
       Kotlin and the reader of what arrives are in place and tested as far as a cloud
       session can; a real phone is the user's to try).

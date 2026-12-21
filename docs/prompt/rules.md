@@ -6,10 +6,12 @@ needs is in that phase's file. Nothing here is repeated there.
 ## Product
 
 KeepFlow is an offline-first notes app for Android and the web (also buildable for iOS,
-Windows, macOS and Linux). People keep notes and lists in notebooks, share a notebook with
-others by email or QR code with a role (owner, can edit, view only), and sign in with Google to
-sync. It is for someone who has used Google Keep for years and wants the same speed without its
-gaps: `decisions.md` lists each gap and what KeepFlow does about it.
+Windows, macOS and Linux). Home is a screen of category tiles, like a phone's apps screen. A
+category holds sub-categories, as deep as the person wants, and notes; a note holds text,
+lists, pictures, video and files. People share a top category with others by email or QR code
+with a role (owner, can edit, view only), and sign in with Google to sync. It is for someone
+who has used Google Keep for years and wants the same speed without its gaps: `decisions.md`
+lists each gap and what KeepFlow does about it.
 
 It is not released yet. The user keeps real notes in it from Phase 2 on, so from then their
 data is treated as live.
@@ -24,9 +26,12 @@ its commit `df87b43`. Phase 1 removes the money and leaves the shell. What the s
 listed in Phase 1's file and, once it is Done, in `CHANGELOG.md`.
 
 Words that stay from Cash Flow, on purpose:
-- **A notebook is an `account` in code and in tables** (`accounts`, `account_members`,
-  `Account`, `account_id`, `account_role`). Only the words on screen say "notebook". The
-  sharing, roles and sync were built and tested on these names; renaming them buys nothing.
+- **A top category is an `account` in code and in tables** (`accounts`, `account_members`,
+  `Account`, `account_id`, `account_role`). It is a tile on Home and the thing that is
+  shared. Only the words on screen say "category". The sharing, roles and sync were built and
+  tested on these names; renaming them buys nothing.
+- **A sub-category is a row of `categories`**, inside one account. On screen both are
+  "category", and one screen serves both (see "Place" in the data model).
 - No other money word stays in a name after Phase 1: no ledger, cash, entry, amount, currency.
 
 ## The codebase
@@ -54,22 +59,40 @@ Flutter, Dart, `provider` for state, `go_router` for addresses.
 One shape for the whole app, so every phase fits the others. A phase adds only its own tables
 and columns, with these names.
 
-- **Notebook**: `accounts` and `account_members` from the shell.
-- **Note**: `notes` (`id`, `account_id`, `title`, `color`, `pinned`, `position`, `edited_at`,
-  `archived_at`, `trashed_at`, `created_by`, and the usual stamps). `edited_at` is when a
-  person last changed the note's words; it is what "last edited" shows and sorts by.
-  `updated_at` belongs to sync and changes for any reason, so it is never shown.
+- **Top category**: `accounts` and `account_members` from the shell, with `icon`, `color` and
+  `trashed_at` added to `accounts`.
+- **Sub-category**: `categories` (`id`, `account_id`, `parent_id`, `name`, `icon`, `color`,
+  `position`, `trashed_at`, and the usual stamps). `parent_id` is empty for one that sits
+  directly in the top category, else the `id` of the sub-category it sits in. There is no
+  limit of depth. `icon` is a name from the app's set and `color` a name from the ten
+  colours; a name this version does not know shows the default, so an older app copes with a
+  newer set.
+- **Place**: where a sub-category or a note sits: an `account_id`, and a `category_id` that
+  is empty when it sits directly in the top category. Home is the place above every account.
+  Tiles, the path, the plus, pages and search all take a place, so one screen serves every
+  depth.
+- **Note**: `notes` (`id`, `account_id`, `category_id`, `title`, `color`, `pinned`,
+  `position`, `edited_at`, `archived_at`, `trashed_at`, `created_by`, and the usual stamps).
+  A note is in exactly one place (decision 13). `edited_at` is when a person last changed the
+  note's words; it is what "last edited" shows and sorts by. `updated_at` belongs to sync and
+  changes for any reason, so it is never shown.
 - **Block**: `note_blocks`. A note's content is an ordered list of blocks, one row each:
   `id`, `account_id`, `note_id`, `kind` (`text`, `h1`, `h2`, `check`, `bullet`, `number`,
-  `image`), `text`, `marks` (formatting, Phase 4), `checked`, `indent`, `position`.
-  Text and checklist items mix freely in one note. Because each block is its own row, two
+  `image`, `video`, `file`), `text`, `marks` (formatting, Phase 4), `checked`, `indent`,
+  `position`. Every kind mixes freely in one note. Because each block is its own row, two
   people changing different lines of one note while offline both keep their work.
-- **Order**: `position` is a real number. A block or note put between two others takes a
-  number between theirs; ties are broken by `id`. A phase that reorders never renumbers more
-  rows than it must.
-- **Later tables**: `labels`, `note_labels` (Phase 5), `reminders` (Phase 7), `note_files`
-  (Phase 8), `note_versions` (Phase 9). Their columns are in their phases. Later columns on
-  `notes`: `checked_mode` (Phase 3), `private` (Phase 11), `template` (Phase 13).
+- **Order**: `position` is a real number. A block, a note or a sub-category put between two
+  others takes a number between theirs; ties are broken by `id`. A phase that reorders never
+  renumbers more rows than it must. The order of the top categories on Home is each person's
+  own, kept on the device as the shell keeps it.
+- **Pages**: a list of notes is read from the database 100 at a time, in its order, and never
+  whole (decision 24). Counts come from the database too, not from rows held in memory.
+- **Trash**: `trashed_at` on a note, a sub-category or a top category puts it in the trash
+  (decision 9). What is inside a trashed category shows nowhere else: not in lists, counts,
+  search or reminders. It all comes back when the category is restored.
+- **Later tables**: `reminders` (Phase 7), `note_files` (Phase 8), `note_versions` (Phase 9).
+  Their columns are in their phases. Later columns on `notes`: `checked_mode` (Phase 3),
+  `private` (Phase 11), `template` (Phase 13).
 - **Gone for good** means the words go too: a note deleted forever, or whose trash days ran
   out, has its title and its blocks' text blanked and `deleted_at` set. Only the empty row is
   left, so other devices learn of it.
@@ -88,7 +111,8 @@ and columns, with these names.
      been committed is never edited. It is safe to run on a project with data and safe to run
      twice (`if not exists`, `create or replace`).
    - Deleting is soft everywhere (`deleted_at`). A note leaves for good only from the trash,
-     by the person's own tap or when its days run out (decision 9).
+     by the person's own tap or when its days run out (decision 9). The same holds for a
+     category and everything in it.
    - Phase 1 is the one exception to all of this: it runs before any note exists, so it
      starts the database and the migrations again from 1.
 2. **Safe to deploy in any order.** A new app must keep syncing with a cloud project that
@@ -106,9 +130,9 @@ and columns, with these names.
 6. **Any language.** A note may be in Urdu, Arabic, English or a mix. Text in a right to
    left script types, shows, searches, sorts and exports correctly; each block takes its
    direction from its own first letters. Nothing assumes Latin letters or one byte a letter.
-7. **Fast.** The app opens on the notes, not on a spinner. A new note is one tap or one key
-   away from anywhere, and the keyboard is up at once. A list of 2,000 notes scrolls smoothly:
-   lists are built lazily.
+7. **Fast.** The app opens on Home, not on a spinner. A new note is one tap or one key away
+   from anywhere, and the keyboard is up at once. A category with 5,000 notes opens as fast
+   as one with 50: notes are read and shown a page at a time (decision 24).
 8. **Build once, reuse.** Before writing something, look for it in `CHANGELOG.md` and in the
    shell. Match the names and structure of sibling files.
 9. **Look.** Green palette, no gradients, no em dashes in any text, light and dark themes,
@@ -124,7 +148,8 @@ and columns, with these names.
    help pages, and list the change for the Play Store data safety form in the hand-over.
 11. **Few tests.** Write a small number of tests, only where a mistake would silently lose or
     scramble what someone wrote:
-    - ordering and merging (positions, two devices changing one note, checklists);
+    - ordering and merging (positions, pages, the category tree, two devices changing one
+      note, checklists);
     - anything that parses or converts text (formatting marks, import, export, search);
     - reminders' next times; the database upgrade of a phase that changes tables.
 
