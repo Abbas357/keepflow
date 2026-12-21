@@ -477,12 +477,16 @@ class AppController extends ChangeNotifier {
     final mine = await notes.within(ids, allowed);
     final before = await notes.snapshot(mine, values.keys.toList());
     await notes.setMany(mine, values);
-    await notesChanged();
+    // An open note among them takes the change in, as it does a sync.
+    await wroteOutside();
     return before;
   }
 
   /// One Undo for a change to many notes.
-  Future<void> undoMany(ManyUndo rows) => _then(notes.putBack(rows));
+  Future<void> undoMany(ManyUndo rows) async {
+    await notes.putBack(rows);
+    await wroteOutside();
+  }
 
   Future<ManyUndo> pinNotes(List<String> ids, bool pinned) => _many(ids, {'pinned': pinned ? 1 : 0});
   Future<ManyUndo> colorNotes(List<String> ids, String? color) => _many(ids, {'color': color});
@@ -505,9 +509,11 @@ class AppController extends ChangeNotifier {
   Future<List<TrashedCategory>> trashedCategories() async {
     final kept = await notes.keptCounts();
     final rows = {for (final c in _categories) c.id: c};
+    final breaks = CategoryTree.loopBreaks(_categories);
+    String? parentOf(Category c) => breaks.contains(c.id) ? null : c.parentId;
     final children = <String?, List<Category>>{};
     for (final c in _categories) {
-      (children[c.parentId] ??= []).add(c);
+      (children[parentOf(c)] ??= []).add(c);
     }
     List<Category> below(String id) => [
       for (final c in children[id] ?? const <Category>[]) ...[c, ...below(c.id)],
@@ -537,12 +543,13 @@ class AppController extends ChangeNotifier {
       if (at == null || account == null) continue;
       // Under another category in the trash: it is part of that entry.
       var hidden = false;
-      for (var up = rows[c.parentId]; up != null && !hidden; up = rows[up.parentId]) {
+      for (var up = rows[parentOf(c)]; up != null && !hidden; up = rows[parentOf(up)]) {
         hidden = up.trashedAt != null;
       }
       if (hidden) continue;
       final inside = below(c.id);
-      final parent = c.parentId != null && rows.containsKey(c.parentId) ? Place.sub(c.accountId, c.parentId!) : Place.top(c.accountId);
+      final over = parentOf(c);
+      final parent = over != null && rows.containsKey(over) ? Place.sub(c.accountId, over) : Place.top(c.accountId);
       out.add(TrashedCategory(
         place: Place.sub(c.accountId, c.id),
         name: c.name,

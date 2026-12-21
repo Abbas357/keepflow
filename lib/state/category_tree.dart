@@ -33,8 +33,9 @@ class CategoryTree {
   final Map<String, Account> _accounts;
   final Map<String, Category> _live;
   final Map<(String, String?), List<Category>> _children;
+  final Set<String> _breaks;
 
-  CategoryTree._(this.tops, this._accounts, this._live, this._children);
+  CategoryTree._(this.tops, this._accounts, this._live, this._children, this._breaks);
 
   static final empty = CategoryTree(const [], const []);
 
@@ -70,7 +71,7 @@ class CategoryTree {
     for (final a in tops) {
       visit(a.id, null);
     }
-    return CategoryTree._(tops, byAccount, live, children);
+    return CategoryTree._(tops, byAccount, live, children, breaks);
   }
 
   /// The categories at which loops of parents are broken: each goes directly in its top category. Two devices
@@ -111,6 +112,9 @@ class CategoryTree {
     return c != 0 ? c : a.id.compareTo(b.id);
   }
 
+  /// The parent [c] shows under: none where a loop is broken.
+  String? _up(Category c) => _breaks.contains(c.id) ? null : c.parentId;
+
   Account? account(String? id) => _accounts[id];
   Category? category(String? id) => _live[id];
 
@@ -127,7 +131,8 @@ class CategoryTree {
 
   Place parentOf(Place p) {
     if (p.isHome || p.isTop) return const Place.home();
-    final parent = _live[p.categoryId]?.parentId;
+    final c = _live[p.categoryId];
+    final parent = c == null ? null : _up(c);
     return parent == null ? Place.top(p.accountId!) : Place.sub(p.accountId!, parent);
   }
 
@@ -136,7 +141,7 @@ class CategoryTree {
     if (!contains(p) || p.isHome) return const [];
     final a = _accounts[p.accountId]!;
     final out = <Crumb>[];
-    for (var c = _live[p.categoryId]; c != null; c = _live[c.parentId]) {
+    for (var c = _live[p.categoryId]; c != null; c = _live[_up(c)]) {
       out.add(Crumb(Place.sub(c.accountId, c.id), c.name, c.icon, c.color));
     }
     out.add(Crumb(Place.top(a.id), a.name, a.icon, a.color));

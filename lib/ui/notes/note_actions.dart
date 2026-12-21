@@ -195,11 +195,16 @@ Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) 
   if (context.mounted) toast(context, markdown ? 'Copied as Markdown' : 'Copied as plain text');
 }
 
-/// Pin, colour, move, archive and delete, from a card's menu, and copying it, which a viewer can do too.
-Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at}) async {
+/// Pin, colour, move, archive and delete, from a card's menu, and copying it, which a viewer can do too. [byHand]:
+/// the list is in the order by hand, so the note can go to its top or bottom, across the pages.
+Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand = false}) async {
   final app = context.read<AppController>();
   final edit = app.tree.account(n.accountId)?.canEdit ?? false;
   final actions = <(IconData, String, Future<void> Function())>[
+    if (edit && byHand && n.archivedAt == null && n.trashedAt == null) ...[
+      (Icons.vertical_align_top_rounded, 'Move to top', () => app.noteToEdge(n, top: true)),
+      (Icons.vertical_align_bottom_rounded, 'Move to bottom', () => app.noteToEdge(n, top: false)),
+    ],
     if (edit && n.archivedAt == null)
       (
         n.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,

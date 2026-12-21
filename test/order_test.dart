@@ -369,6 +369,9 @@ void main() {
       final account = Account(id: 'a', name: 'Work', ownerId: 'me', createdAt: t0, updatedAt: t0);
       final tree = CategoryTree([account], [c('A', 'B', 5), c('B', 'A', 9), c('C', 'A', 20)]);
       expect(tree.under(Place.top('a')).map((x) => x.id), ['B', 'A', 'C']);
+      // A viewer's device keeps the loop in its rows: its paths still end.
+      expect(tree.path(Place.sub('a', 'C')).map((x) => x.name), ['Work', 'B', 'A', 'C']);
+      expect(tree.parentOf(Place.sub('a', 'B')), Place.top('a'));
     });
 
     test('a loop that arrives in the database is broken there, so it syncs and its notes show', () async {

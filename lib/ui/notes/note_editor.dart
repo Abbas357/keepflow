@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart' show DateFormat;
 import 'package:provider/provider.dart';
 
 import '../../core/category_icons.dart';
@@ -2203,7 +2202,7 @@ class _NoteEditorState extends State<NoteEditor> {
     final note = _note;
     final shared = account?.sharedLook ?? false;
     final parts = [
-      if (edited != null) 'Edited ${_when(edited)}',
+      if (edited != null) 'Edited ${Fmt.when(edited)}',
       if (_readOnly && note?.trashedAt == null) 'Read only',
     ];
     if (parts.isEmpty && !(shared && note != null)) return const SizedBox(height: 8);
@@ -2224,14 +2223,6 @@ class _NoteEditorState extends State<NoteEditor> {
     );
   }
 
-  static final _dayMonth = DateFormat('d MMM');
-
-  static String _when(DateTime d) {
-    final local = d.toLocal();
-    final now = DateTime.now();
-    if (local.year == now.year && local.month == now.month && local.day == now.day) return Fmt.time(local);
-    return local.year == now.year ? _dayMonth.format(local) : Fmt.dayShort(local);
-  }
 }
 
 class _Banner extends StatelessWidget {

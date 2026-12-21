@@ -22,8 +22,8 @@ const helpTopics = [
     'Open a category and choose New note on a phone, or Take a note on a computer. Ctrl+N starts one from anywhere (Alt+N in a browser). New list, beside it, starts a note whose first line is an item to tick (Ctrl+L, or Alt+L in a browser).',
     'Type a title and the note. Enter starts a new line. There is no Save button: the note is saved by itself as you type and when you leave it.',
     'The top of an open note shows where it lives; tap a part of the path to go there. Esc or the back arrow closes it.',
-    'A category shows its own notes under its tiles, pinned ones first. The button beside the count shows them as a grid or as a list.',
-    'Pin, Colour, Move to, Archive and Delete are at the top of an open note, and in the menu of a card (hold it on a phone, right click it on a computer). On a computer: Alt+P, Alt+C, Alt+M, Alt+A and Alt+Delete.',
+    'A category shows its own notes under its tiles, pinned ones first. The View button beside the count shows them as a grid or a list, as roomy or compact cards, and with or without the time each was last edited.',
+    'Pin, Colour, Move to, Archive and Delete are at the top of an open note, and in the menu of a card: right click it on a computer, or on a phone hold it and choose More for this note. On a computer: Alt+P, Alt+C, Alt+M, Alt+A and Alt+Delete.',
     'Move to puts a note in another category of the same top category. A tile shows how many notes are in it and in everything under it.',
     'A note begun on Home goes to the category you last wrote in. Before the first word, tap the place at its top to choose another.',
     'More than 100 notes are shown 100 to a page, with the pages under the cards.',
@@ -49,6 +49,15 @@ const helpTopics = [
     'Copy and paste inside KeepFlow keeps the formatting and the kinds of lines. Words pasted from elsewhere come in plain.',
     'Copy as Markdown and Copy as plain text are in the menu at the top of a note, and in a card\'s menu.',
   ]),
+  HelpTopic(Icons.swap_vert_rounded, 'Order and many at once', [
+    'The order button beside the count sorts the notes of a category by hand, last edited, date created or title. Each category keeps its own order on this device, and pinned notes stay on top in every order.',
+    'Title order ignores capitals, puts Note 2 before Note 10, and puts notes with no title last, by their first line.',
+    'In the order by hand, drag a card between two others (on a phone, hold it first). Move to top and Move to bottom in a card\'s menu reach across the pages. The order by hand is the same on every device.',
+    'The coloured dots above the cards keep only the notes of one colour, and the pages count only those. Tap it again, or Show all, for every note.',
+    'To choose many, hold a card on a phone, or Ctrl+click it on a computer, then tap the others. Shift+click chooses every card in between. Ctrl+A, or Select all, takes the page, and then offers every note in the category.',
+    'Pin, Colour, Move to, Archive and Delete at the top then do all of them at once, and one Undo puts every one back. Delete does the same as the bin, and Esc lets the choice go.',
+    'The Archive has its own order: last archived, last edited, date created or title.',
+  ]),
   HelpTopic(Icons.delete_outline_rounded, 'Archive and trash', [
     'Archive puts a note away: it leaves its category and waits in Archive, in the menu. Unarchive puts it back.',
     'Delete puts a note in Trash, in the menu. Undo shows for a few seconds after an archive or a delete.',
@@ -60,10 +69,14 @@ const helpTopics = [
   HelpTopic(Icons.drag_indicator_rounded, 'Arranging tiles', [
     'On a phone, hold a tile and drag it to a new place. On a computer, drag it with the mouse.',
     'The order of sub-categories is the same on every device. The order of the tiles on Home is your own, on each device.',
+    'The three dots at the top sort the tiles by hand or by name, for Home and for each category on its own. By name, capitals are ignored and Item 2 comes before Item 10.',
+    'Move to, in a sub-category\'s menu, puts it with everything in it into another category of the same top category, or straight into the top category. It cannot go inside itself.',
+    'In the menu, under Home, the categories show as a tree. Open a level with its arrow, and tap a category to go straight there. The one you are in is marked.',
   ]),
   HelpTopic(Icons.more_horiz_rounded, 'Renaming and deleting', [
     'Hold a tile on a phone, or right click it or use its small button on a computer, for its menu.',
     'Rename and Icon and colour change how it looks. Delete puts it in the trash, with everything in it. Deleting a top category that holds notes asks you to type its name.',
+    'Details shows how many sub-categories and notes are in it and under it, when it was made, and who shares it.',
     'Undo shows for a few seconds after a delete and brings all of it back.',
   ]),
   HelpTopic(Icons.search_rounded, 'Search', [
