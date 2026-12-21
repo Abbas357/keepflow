@@ -10,12 +10,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:keepflow/app.dart';
+import 'package:keepflow/core/routing/app_router.dart';
 import 'package:keepflow/core/theme/app_theme.dart';
 import 'package:keepflow/data/db/app_database.dart';
 import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
 import 'package:keepflow/ui/parts.dart';
@@ -140,6 +142,84 @@ Future<(SettingsController, AppController)> _seed({bool dark = false, bool many 
   await db.update('accounts', {'is_shared': 1}, where: 'id = ?', whereArgs: [family.accountId]);
   await app.reload();
   return (settings, app);
+}
+
+/// A note as the editor writes it.
+Future<Note> _note(AppController app, Place p, String title, List<String> lines, {String? color, bool pinned = false}) async {
+  final doc = NoteDoc.fresh(
+    id: AppRepository.newId(),
+    accountId: p.accountId!,
+    categoryId: p.categoryId,
+    newId: AppRepository.newId,
+  )..setTitle(title);
+  if (lines.isNotEmpty) doc.paste(0, 0, 0, lines.join('\n'));
+  await app.saveDoc(doc.takeSave()!);
+  var n = (await app.notes.note(doc.id))!;
+  if (color != null) await app.colorNote(n, color);
+  if (pinned) await app.pinNote(n, true);
+  return (await app.notes.note(doc.id))!;
+}
+
+/// Work holds notes of every kind; Reading holds 250, for the pages.
+Future<Map<String, Object>> _notes(AppController app) async {
+  final work = Place.top(app.accounts.firstWhere((a) => a.name == 'Work').id);
+  Place sub(Place p, String name) {
+    final c = app.tree.children(p).firstWhere((c) => c.name == name);
+    return Place.sub(c.accountId, c.id);
+  }
+
+  final meetings = sub(work, 'Meetings');
+  final reading = sub(work, 'Reading');
+  final open = await _note(app, work, 'Quarter plan', [
+    'Hire two people for support',
+    'Move the office before June',
+    'Budget review with Sara on Thursday',
+    'Ask the bank about the new account',
+  ], pinned: true, color: 'amber');
+  await _note(app, work, 'Passwords to change', ['Email', 'Bank', 'The shared drive'], pinned: true);
+  await _note(app, work, 'Lunch places', ['Green bowl', 'The corner cafe', 'Noodle bar on Main Street'], color: 'fern');
+  await _note(app, work, 'Call back', ['Ahmed about the invoice', 'The landlord'], color: 'harbor');
+  await _note(app, work, 'Desk', ['A lamp', 'A second screen', 'Cable tray']);
+  await _note(app, work, '', ['Ask about the parking card before Friday']);
+  await _note(app, work, 'Training', ['First aid course in March', 'Book the room'], color: 'plum');
+  for (var i = 0; i < 4; i++) {
+    await _note(app, meetings, 'Minutes ${i + 1}', ['Present: everyone', 'Next time: the budget']);
+  }
+  final archived = [
+    await _note(app, work, 'Old supplier list', ['Paper Co', 'Ink and more'], color: 'pebble'),
+    await _note(app, meetings, 'Last year\'s goals', ['Grow by a third', 'Open a second shop']),
+  ];
+  for (final n in archived) {
+    await app.archiveNote(n, true);
+  }
+  final db = app.repo.db;
+  final batch = db.batch();
+  final now = isoNow();
+  for (var i = 1; i <= 250; i++) {
+    final id = AppRepository.newId();
+    batch.insert('notes', {
+      'id': id,
+      'account_id': reading.accountId,
+      'category_id': reading.categoryId,
+      'title': 'Book $i',
+      'position': i.toDouble(),
+      'edited_at': now,
+      'created_at': now,
+      'updated_at': now,
+    });
+    batch.insert('note_blocks', {
+      'id': AppRepository.newId(),
+      'account_id': reading.accountId,
+      'note_id': id,
+      'text': 'Chapter notes for book $i',
+      'position': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+  }
+  await batch.commit(noResult: true);
+  await app.notesChanged();
+  return {'work': work, 'meetings': meetings, 'reading': reading, 'open': open};
 }
 
 final _frame = GlobalKey();
@@ -296,6 +376,51 @@ void main() {
     await tester.tap(find.text('Share'));
     await _shot(tester, 'sharing_category_$tag');
     expect(family.isShared, isTrue);
+  });
+
+  scene('notes', (tester, tag, phone, dark) async {
+    final (s, a, places) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      return (s, a, await _notes(a));
+    }))!;
+    final work = places['work']! as Place;
+    final meetings = places['meetings']! as Place;
+    final reading = places['reading']! as Place;
+    final open = places['open']! as Note;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(work)));
+    await _shot(tester, 'notes_category_$tag');
+
+    go(tester, Routes.place(reading, page: 2));
+    await _shot(tester, 'notes_page2_$tag');
+
+    go(tester, Routes.place(work, note: open.id));
+    await _shot(tester, 'note_open_$tag');
+    await tester.tap(find.byTooltip(RegExp('^Colour')));
+    await _shot(tester, 'note_colours_$tag');
+    await tester.tap(find.byTooltip('Amber'));
+    await _shot(tester, 'note_open_${tag}_after');
+    await tester.tap(find.byTooltip(RegExp('^Move to')));
+    await _shot(tester, 'note_move_$tag');
+    await tester.tap(find.text('Cancel'));
+    await _shot(tester, 'note_open_${tag}_back');
+
+    go(tester, Routes.place(work));
+    await _shot(tester, 'notes_category_${tag}_closed');
+    if (phone) await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'budget');
+    await _shot(tester, 'notes_search_$tag');
+
+    go(tester, Routes.archive);
+    await _shot(tester, 'archive_$tag');
+
+    await tester.runAsync(() async {
+      await a.trash(meetings);
+      final n = (await a.notes.inPlace(work)).items.firstWhere((i) => i.note.title == 'Desk').note;
+      await a.trashNote(n);
+    });
+    go(tester, Routes.trash);
+    await _shot(tester, 'trash_$tag');
   });
 
   scene('welcome', (tester, tag, phone, dark) async {

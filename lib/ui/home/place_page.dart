@@ -12,6 +12,12 @@ import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
 import '../../state/category_tree.dart';
 import '../navigation/app_menu.dart';
+import '../../state/settings_controller.dart';
+import '../notes/archive_page.dart';
+import '../notes/new_note.dart';
+import '../notes/note_actions.dart';
+import '../notes/note_card.dart';
+import '../notes/note_frame.dart';
 import '../sharing/notifications_page.dart';
 import '../widgets/common.dart';
 import 'category_grid.dart';
@@ -21,7 +27,13 @@ import 'category_sheet.dart';
 class PlacePage extends StatefulWidget {
   final Place place;
 
-  const PlacePage({super.key, required this.place});
+  /// The page of notes, from `?page=`.
+  final int page;
+
+  /// The note open over the place, from `?note=`.
+  final String? noteId;
+
+  const PlacePage({super.key, required this.place, this.page = 1, this.noteId});
 
   @override
   State<PlacePage> createState() => _PlacePageState();
@@ -55,6 +67,20 @@ class _PlacePageState extends State<PlacePage> {
 
   void _go(Place p) => context.go(Routes.place(p));
 
+  void _openNote(Note n) => context.go(Routes.place(_place, page: widget.page, note: n.id));
+
+  void _closeNote() {
+    context.go(Routes.place(_place, page: widget.page));
+    // The keys of the page (Esc, search) work again at once.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _pageFocus.requestFocus();
+    });
+  }
+
+  void _toPage(int page) => context.go(Routes.place(_place, page: page, note: widget.noteId));
+
+  void _newNote() => startNote(context, _place, page: widget.page);
+
   void _up() {
     final p = _place;
     if (!p.isHome) _go(context.read<AppController>().tree.parentOf(p));
@@ -80,7 +106,9 @@ class _PlacePageState extends State<PlacePage> {
     final keys = HardwareKeyboard.instance;
     final key = e.logicalKey;
     if (key == LogicalKeyboardKey.escape) {
-      if (_searching) {
+      if (widget.noteId != null) {
+        _closeNote();
+      } else if (_searching) {
         _closeSearch();
       } else if (!_place.isHome) {
         _up();
@@ -122,11 +150,13 @@ class _PlacePageState extends State<PlacePage> {
     final drawer = context.width < Breakpoints.desktop;
     final still = MediaQuery.disableAnimationsOf(context);
     final query = _query.text.trim();
+    final canNew = place.isHome ? app.newNotePlace != null : app.canWriteNotes(place);
 
-    return PopScope(
-      canPop: place.isHome && !_searching,
+    final list = PopScope(
+      canPop: place.isHome && !_searching && widget.noteId == null,
       onPopInvokedWithResult: (popped, _) {
-        if (popped) return;
+        // An open note closes itself first.
+        if (popped || widget.noteId != null) return;
         _searching ? _closeSearch() : _up();
       },
       child: Focus(
@@ -135,6 +165,14 @@ class _PlacePageState extends State<PlacePage> {
         onKeyEvent: _onKey,
         child: Scaffold(
           drawer: drawer ? const AppMenu() : null,
+          floatingActionButton: canNew && context.isPhone && !_searching
+              ? FloatingActionButton.extended(
+                  tooltip: 'New note',
+                  onPressed: _newNote,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('New note'),
+                )
+              : null,
           appBar: _TopBar(
             place: place,
             tree: app.tree,
@@ -153,11 +191,21 @@ class _PlacePageState extends State<PlacePage> {
           body: AnimatedSwitcher(
             duration: still ? Duration.zero : const Duration(milliseconds: 160),
             child: query.isEmpty
-                ? _Content(key: ValueKey(place), place: place, app: app)
+                ? _Content(
+                    key: ValueKey(place),
+                    place: place,
+                    app: app,
+                    page: widget.page,
+                    openId: widget.noteId,
+                    canNew: canNew,
+                    onNew: _newNote,
+                    onOpen: _openNote,
+                    onPage: _toPage,
+                  )
                 : _Results(
                     key: const ValueKey('search'),
                     place: place,
-                    tree: app.tree,
+                    app: app,
                     query: query,
                     everywhere: _everywhere,
                     onEverywhere: (v) => setState(() => _everywhere = v),
@@ -165,10 +213,22 @@ class _PlacePageState extends State<PlacePage> {
                       _closeSearch();
                       _go(p);
                     },
+                    onOpenNote: (n) {
+                      _closeSearch();
+                      context.go(Routes.place(app.nearest(n.place), note: n.id));
+                    },
                   ),
           ),
         ),
       ),
+    );
+
+    return NoteFrame(
+      list: list,
+      noteId: widget.noteId,
+      newIn: place.isHome ? app.newNotePlace : place,
+      onClose: _closeNote,
+      onGo: _go,
     );
   }
 }
@@ -207,7 +267,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
-  String get _hint => place.isHome ? 'Search categories' : 'Search in ${tree.name(place)}';
+  String get _hint => place.isHome ? 'Search notes and categories' : 'Search in ${tree.name(place)}';
 
   @override
   Widget build(BuildContext context) {
@@ -379,19 +439,38 @@ class _Breadcrumb extends StatelessWidget {
 class _Content extends StatelessWidget {
   final Place place;
   final AppController app;
+  final int page;
+  final String? openId;
+  final bool canNew;
+  final VoidCallback onNew;
+  final ValueChanged<Note> onOpen;
+  final ValueChanged<int> onPage;
 
-  const _Content({super.key, required this.place, required this.app});
+  const _Content({
+    super.key,
+    required this.place,
+    required this.app,
+    required this.page,
+    required this.openId,
+    required this.canNew,
+    required this.onNew,
+    required this.onOpen,
+    required this.onPage,
+  });
 
   @override
   Widget build(BuildContext context) {
     final tree = app.tree;
+    TileData tile(Place p, String name, String? icon, String? color, {bool shared = false}) =>
+        TileData(p, name, icon, color, shared: shared, notes: app.noteCount(p));
     final tiles = place.isHome
-        ? [for (final a in tree.tops) TileData(Place.top(a.id), a.name, a.icon, a.color, shared: a.sharedLook)]
-        : [for (final c in tree.children(place)) TileData(Place.sub(c.accountId, c.id), c.name, c.icon, c.color)];
+        ? [for (final a in tree.tops) tile(Place.top(a.id), a.name, a.icon, a.color, shared: a.sharedLook)]
+        : [for (final c in tree.children(place)) tile(Place.sub(c.accountId, c.id), c.name, c.icon, c.color)];
     final canEdit = app.canEdit(place);
+    final takeNote = canNew && !context.isPhone ? _TakeANote(onTap: onNew) : null;
 
-    if (tiles.isEmpty) {
-      return place.isHome
+    if (tiles.isEmpty && (place.isHome || app.noteCount(place) == 0)) {
+      final empty = place.isHome
           ? const EmptyState(
               icon: Icons.grid_view_rounded,
               title: 'No categories',
@@ -400,57 +479,183 @@ class _Content extends StatelessWidget {
           : EmptyState(
               icon: Icons.sticky_note_2_outlined,
               title: 'Nothing here yet',
-              message: canEdit
-                  ? 'The plus adds a sub-category. Notes arrive with the next update.'
-                  : 'Notes arrive with the next update.',
+              message: [
+                if (canNew) context.isPhone ? 'New note starts one here.' : 'Take a note, or press $newNoteKey.',
+                if (canEdit) 'The plus adds a sub-category.',
+                if (!canNew) 'Notes written here by the people who share it show up here.',
+              ].join(' '),
             );
+      if (takeNote == null) return empty;
+      return Column(
+        children: [
+          _padded(context, takeNote, top: 12),
+          Expanded(child: empty),
+        ],
+      );
     }
 
-    final t = Theme.of(context).textTheme;
     final pad = context.isPhone ? 8.0 : 20.0;
     return ListView(
-      padding: EdgeInsets.fromLTRB(pad, 12, pad, 24).clearOfSystemBars(context),
+      padding: EdgeInsets.fromLTRB(pad, 12, pad, context.isPhone ? 96 : 32).clearOfSystemBars(context),
       children: [
-        CategoryGrid(tiles: tiles, canReorder: canEdit),
-        if (!place.isHome) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 24, 12, 6),
-            child: Text('Notes', style: t.titleSmall),
+        if (takeNote != null) _padded(context, takeNote),
+        if (page == 1) CategoryGrid(tiles: tiles, canReorder: canEdit),
+        if (!place.isHome)
+          PagedNotes(
+            what: (place, page),
+            read: () => app.notes.inPlace(place, page: page),
+            builder: (context, p) => _Notes(page: p, openId: openId, onOpen: onOpen, onPage: onPage),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text('Notes arrive with the next update.', style: t.bodyMedium?.copyWith(color: context.tone.muted)),
-          ),
-        ],
       ],
+    );
+  }
+
+  Widget _padded(BuildContext context, Widget child, {double top = 0}) => Padding(
+    padding: EdgeInsets.fromLTRB(context.isPhone ? 12 : 32, top, context.isPhone ? 12 : 32, 12),
+    child: Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: child),
+    ),
+  );
+}
+
+/// The line above the cards that begins a note, on a wide screen.
+class _TakeANote extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _TakeANote({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = context.tone.muted;
+    return Tooltip(
+      message: 'New note ($newNoteKey)',
+      child: Material(
+        color: scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: context.tone.hairline),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Icon(Icons.edit_outlined, color: scheme.primary, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text('Take a note', style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: muted)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
 
-class _Results extends StatelessWidget {
+/// A place's own notes: Pinned first, grid or list, and the pages.
+class _Notes extends StatelessWidget {
+  final NotePage page;
+  final String? openId;
+  final ValueChanged<Note> onOpen;
+  final ValueChanged<int> onPage;
+
+  const _Notes({required this.page, required this.openId, required this.onOpen, required this.onPage});
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<SettingsController>();
+    final asList = settings.notesAsList;
+    final t = Theme.of(context).textTheme;
+    if (page.total == 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: Text(plural(page.total, 'note'), style: t.titleSmall),
+                  ),
+                ),
+                IconButton(
+                  tooltip: asList ? 'Show as a grid' : 'Show as a list',
+                  icon: Icon(asList ? Icons.grid_view_rounded : Icons.view_agenda_outlined),
+                  onPressed: () => settings.setNotesAsList(!asList),
+                ),
+              ],
+            ),
+          ),
+          NoteCards(
+            items: page.items,
+            asList: asList,
+            sections: true,
+            openId: openId,
+            onOpen: (i) => onOpen(i.note),
+            onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
+          ),
+          Pager(page: page, onPage: onPage),
+        ],
+      ),
+    );
+  }
+}
+
+class _Results extends StatefulWidget {
   final Place place;
-  final CategoryTree tree;
+  final AppController app;
   final String query;
   final bool everywhere;
   final ValueChanged<bool> onEverywhere;
   final ValueChanged<Place> onOpen;
+  final ValueChanged<Note> onOpenNote;
 
   const _Results({
     super.key,
     required this.place,
-    required this.tree,
+    required this.app,
     required this.query,
     required this.everywhere,
     required this.onEverywhere,
     required this.onOpen,
+    required this.onOpenNote,
   });
+
+  @override
+  State<_Results> createState() => _ResultsState();
+}
+
+class _ResultsState extends State<_Results> {
+  int _page = 1;
+
+  @override
+  void didUpdateWidget(_Results old) {
+    super.didUpdateWidget(old);
+    if (old.query != widget.query || old.everywhere != widget.everywhere || old.place != widget.place) _page = 1;
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scope = everywhere ? const Place.home() : place;
-    final hits = tree.search(scope, query);
+    final app = widget.app;
+    final tree = app.tree;
+    final place = widget.place;
+    final query = widget.query;
+    final scope = widget.everywhere ? const Place.home() : place;
+    final hits = _page == 1 ? tree.search(scope, query) : const <SearchHit>[];
     final where = scope.isHome ? 'any category' : '"${tree.name(scope)}"';
+    final asList = context.select<SettingsController, bool>((s) => s.notesAsList);
+    final pad = context.isPhone ? 12.0 : 20.0;
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 8).clearOfSystemBars(context),
       children: [
@@ -462,24 +667,15 @@ class _Results extends StatelessWidget {
               children: [
                 ChoiceChip(
                   label: Text('In ${tree.name(place)}'),
-                  selected: !everywhere,
-                  onSelected: (_) => onEverywhere(false),
+                  selected: !widget.everywhere,
+                  onSelected: (_) => widget.onEverywhere(false),
                 ),
                 ChoiceChip(
                   label: const Text('Everywhere'),
-                  selected: everywhere,
-                  onSelected: (_) => onEverywhere(true),
+                  selected: widget.everywhere,
+                  onSelected: (_) => widget.onEverywhere(true),
                 ),
               ],
-            ),
-          ),
-        if (hits.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              'No category called "$query" in $where.',
-              textAlign: TextAlign.center,
-              style: t.bodyMedium?.copyWith(color: context.tone.muted),
             ),
           ),
         for (final hit in hits)
@@ -487,8 +683,48 @@ class _Results extends StatelessWidget {
             leading: _SmallTile(icon: hit.icon, color: hit.color),
             title: Text(hit.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(hit.pathText, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => onOpen(hit.place),
+            onTap: () => widget.onOpen(hit.place),
           ),
+        PagedNotes(
+          what: ('search', scope, query, _page),
+          read: () => app.notes.search(scope, query, page: _page),
+          builder: (context, p) {
+            if (p.total == 0 && hits.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Nothing in $where has "$query".',
+                  textAlign: TextAlign.center,
+                  style: t.bodyMedium?.copyWith(color: context.tone.muted),
+                ),
+              );
+            }
+            if (p.total == 0) return const SizedBox.shrink();
+            return Padding(
+              padding: EdgeInsets.fromLTRB(pad, 8, pad, 32),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+                    child: Text(plural(p.total, 'note'), style: t.titleSmall),
+                  ),
+                  NoteCards(
+                    items: p.items,
+                    asList: asList,
+                    path: (i) => [
+                      notePath(app, i.note),
+                      if (i.note.archivedAt != null) 'Archived',
+                    ].join('  ·  '),
+                    onOpen: (i) => widget.onOpenNote(i.note),
+                    onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
+                  ),
+                  Pager(page: p, onPage: (n) => setState(() => _page = n)),
+                ],
+              ),
+            );
+          },
+        ),
       ],
     );
   }

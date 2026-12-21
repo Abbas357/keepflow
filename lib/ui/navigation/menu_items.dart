@@ -34,6 +34,22 @@ const menu = [
   MenuSection(null, [
     MenuItem(Icons.home_outlined, Icons.home_rounded, 'Home', Routes.home, keywords: 'start categories tiles'),
   ]),
+  MenuSection('Notes', [
+    MenuItem(
+      Icons.archive_outlined,
+      Icons.archive_rounded,
+      'Archive',
+      Routes.archive,
+      keywords: 'archived notes put away',
+    ),
+    MenuItem(
+      Icons.delete_outline_rounded,
+      Icons.delete_rounded,
+      'Trash',
+      Routes.trash,
+      keywords: 'deleted notes categories restore empty bin',
+    ),
+  ]),
   MenuSection('Manage', [
     MenuItem(
       Icons.group_outlined,

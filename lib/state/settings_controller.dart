@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../data/models/models.dart';
+
 class SettingsController extends ChangeNotifier {
   final SharedPreferences _prefs;
 
@@ -123,6 +125,41 @@ class SettingsController extends ChangeNotifier {
 
   Future<void> setWeekStart(int d) => _set(_prefs.setInt(_kWeekStart, d));
   Future<void> setOnboarded() => _set(_prefs.setBool(_kOnboarded, true));
+
+  static const _kLastPlace = 'last_place';
+
+  /// The category last written in: where a note begun on Home goes.
+  Place? get lastPlace {
+    final v = _prefs.getString(_kLastPlace);
+    if (v == null) return null;
+    final at = v.indexOf('/');
+    if (at <= 0) return null;
+    final category = v.substring(at + 1);
+    return category.isEmpty ? Place.top(v.substring(0, at)) : Place.sub(v.substring(0, at), category);
+  }
+
+  /// Quiet: nothing on screen depends on it.
+  Future<void> setLastPlace(Place p) async {
+    if (p.isHome) return;
+    final v = '${p.accountId}/${p.categoryId ?? ''}';
+    if (_prefs.getString(_kLastPlace) != v) await _prefs.setString(_kLastPlace, v);
+  }
+
+  static const _kListView = 'notes_as_list';
+
+  bool get notesAsList => _prefs.getBool(_kListView) ?? false;
+  Future<void> setNotesAsList(bool v) => _set(_prefs.setBool(_kListView, v));
+
+  static const _kDraft = 'note_draft:';
+
+  /// Edits not yet in the database, by note id: one key each, so two notes open one after the other never wipe
+  /// each other's. On the web these are written at once, so closing the tab loses nothing.
+  Map<String, String> get noteDrafts => {
+    for (final k in _prefs.getKeys())
+      if (k.startsWith(_kDraft)) k.substring(_kDraft.length): ?_prefs.getString(k),
+  };
+  Future<void> setNoteDraft(String noteId, String? json) =>
+      json == null ? _prefs.remove('$_kDraft$noteId') : _prefs.setString('$_kDraft$noteId', json);
 
   static const _kSidebarWidth = 'sidebar_width';
   static const _kSidebarCollapsed = 'sidebar_collapsed';

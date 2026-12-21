@@ -4,6 +4,7 @@ import 'package:keepflow/data/db/app_database.dart';
 import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,8 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'settle.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -32,6 +35,10 @@ void main() {
       final notes = Place.top(a.accounts.single.id);
       final work = await a.addCategory(notes, name: 'Work');
       await a.addCategory(work, name: 'Meetings');
+      final doc = NoteDoc.fresh(id: AppRepository.newId(), accountId: work.accountId!, categoryId: work.categoryId, newId: AppRepository.newId)
+        ..setTitle('Agenda');
+      doc.paste(0, 0, 0, 'Budget\nHiring');
+      await a.saveDoc(doc.takeSave()!);
       // Shared with them by someone else, to look at only.
       await db.update('accounts', {'role': AccountRole.viewer.name, 'owner_id': 'someone-else'});
       await a.reload();
@@ -52,7 +59,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
       await tester.pump(const Duration(milliseconds: 50));
     }
-    await tester.pumpAndSettle();
+    await settle(tester);
     return app;
   }
 
@@ -68,24 +75,46 @@ void main() {
     expect(find.byTooltip('Add category'), findsOneWidget);
 
     await tester.tap(find.text('My notes'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(location(tester), Routes.category(top.id));
     expect(find.byTooltip('Add sub-category'), findsNothing);
 
     await tester.tap(find.text('Work'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(location(tester), Routes.category(top.id, work.id));
     expect(find.text('Meetings'), findsOneWidget);
     expect(find.byTooltip('Add sub-category'), findsNothing);
 
+    // Their notes are there to read, with nothing that would change them.
+    expect(find.text('Take a note'), findsNothing);
+    expect(find.text('New note'), findsNothing);
+    await tester.tap(find.text('Agenda'));
+    await settle(tester);
+    expect(find.text('Read only'), findsOneWidget);
+    expect(find.text('Hiring'), findsWidgets);
+    for (final action in ['Pin', 'Colour', 'Move to', 'Archive', 'Delete']) {
+      expect(find.byTooltip(RegExp('^$action \\(')), findsNothing, reason: action);
+    }
+    await tester.enterText(find.widgetWithText(TextField, 'Hiring'), 'Changed');
+    await settle(tester);
+    expect(find.text('Changed'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(find.text('Read only'), findsNothing);
+    // Shown as a list, the card is still there, its own height.
+    await tester.tap(find.byTooltip('Show as a list'));
+    await settle(tester);
+    expect(find.text('Agenda'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
     // A tile's menu would hold only what fails for a viewer, so it does not open.
     await tester.tap(find.text('Meetings'), buttons: kSecondaryButton);
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Rename'), findsNothing);
     expect(find.text('Delete'), findsNothing);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(location(tester), Routes.category(top.id));
   });
 
@@ -96,7 +125,7 @@ void main() {
     final top = app.accounts.single;
     final router = GoRouter.of(tester.element(find.byType(Navigator).first));
     router.go(Routes.category(top.id, 'deleted-long-ago'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(location(tester), Routes.category(top.id));
   });
 }

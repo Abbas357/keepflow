@@ -134,7 +134,7 @@ class _CategorySheetState extends State<CategorySheet> {
                       runSpacing: 8,
                       children: [
                         for (final name in TileColors.names)
-                          _ColourDot(name: name, selected: name == _color, onTap: () => setState(() => _color = name)),
+                          ColourDot(name: name, selected: name == _color, onTap: () => setState(() => _color = name)),
                       ],
                     ),
                     const SizedBox(height: 16),
@@ -176,12 +176,13 @@ class _CategorySheetState extends State<CategorySheet> {
   }
 }
 
-class _ColourDot extends StatelessWidget {
+/// One of the ten colours, to choose.
+class ColourDot extends StatelessWidget {
   final String name;
   final bool selected;
   final VoidCallback onTap;
 
-  const _ColourDot({required this.name, required this.selected, required this.onTap});
+  const ColourDot({super.key, required this.name, required this.selected, required this.onTap});
 
   @override
   Widget build(BuildContext context) {

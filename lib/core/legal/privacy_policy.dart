@@ -28,9 +28,9 @@ const privacySections = <PolicySection>[
   PolicySection(
     'The short version',
     bullets: [
-      'Until you sign in, your categories and everything in them stay on your device.',
+      'Until you sign in, your categories and notes stay on your device.',
       'To count users per country, the app sends a small usage record with no name and nothing you wrote in it. You can delete it in Settings.',
-      'If you sign in with Google, your categories are also stored in the cloud, so they stay safe and reach your other devices and the people you share with.',
+      'If you sign in with Google, your categories and notes are also stored in the cloud, so they stay safe and reach your other devices and the people you share with.',
       'KeepFlow shows no ads, and your data is not sold.',
     ],
   ),
@@ -38,7 +38,9 @@ const privacySections = <PolicySection>[
     'What stays on your device',
     intro: 'These are kept in the app on your device:',
     bullets: [
-      'Your categories and sub-categories, with the names, icons and colours you give them, until you sign in.',
+      'Your categories and sub-categories, with the names, icons and colours you give them.',
+      'Your notes: their titles and text, colours, which are pinned, archived or in the trash, and when each was written or changed.',
+      'A note you are typing that is not saved yet, kept with your settings so it is not lost if the app closes.',
       'Your name, if you enter it. If you sign in, it is shown to the people you share with, as described below.',
       'Your settings, such as the theme and the order of the tiles on your home screen.',
     ],
@@ -62,10 +64,11 @@ const privacySections = <PolicySection>[
   ),
   PolicySection(
     'If you sign in with Google',
-    intro: 'Signing in is optional. If you do, the following is stored in the cloud so your categories stay in step on every device:',
+    intro: 'Signing in is optional. If you do, the following is stored in the cloud so your categories and notes stay in step on every device:',
     bullets: [
       'From Google: your name, email address, profile photo and account ID. KeepFlow never sees your Google password.',
       'Your categories and sub-categories, with their names, icons, colours and order, and when each was made, changed or deleted.',
+      'Your notes, line by line, with their titles, colours, pins, place, who began each one, and when each was made, changed, archived or deleted.',
     ],
   ),
   PolicySection(
@@ -117,8 +120,8 @@ const privacySections = <PolicySection>[
     'How long data is kept, and deleting it',
     bullets: [
       'On your device: until you use Settings, Erase everything on this device, or remove the app. Signing out removes the copy on that device.',
-      'In the cloud: until you delete your account, so your categories are there when you sign in again. A category you delete is kept marked as deleted so the deletion can reach your other devices, and it is removed for good when your account is deleted.',
-      'Deleting your account: use Settings, Delete account in the app, or visit $deleteAccountUrl. It happens at once and cannot be undone. Sub-categories you added to categories other people own stay there. Technical logs at Supabase may mention your account until they expire shortly afterwards.',
+      'In the cloud: until you delete your account, so your categories and notes are there when you sign in again. A note or category you delete waits in the trash for 30 days. After that, or when you delete it forever, its words are erased and it is kept only as an empty record marked as deleted, so the deletion can reach your other devices. That record is removed when your account is deleted.',
+      'Deleting your account: use Settings, Delete account in the app, or visit $deleteAccountUrl. It happens at once and cannot be undone. Sub-categories and notes you added to categories other people own stay there. Technical logs at Supabase may mention your account until they expire shortly afterwards.',
       'Usage statistics: kept until you delete them in Settings, and removed when you delete your account. Removing the app does not remove them, so delete them in Settings first if you want them gone.',
     ],
   ),

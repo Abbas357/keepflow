@@ -1,4 +1,5 @@
 import '../data/models/models.dart';
+import 'positions.dart';
 
 /// One step of a path: a top category, or a sub-category inside it.
 class Crumb {
@@ -165,30 +166,9 @@ class CategoryTree {
 
   static String fold(String s) => s.trim().toLowerCase();
 
-  /// A position between two others; either may be missing, at either end.
-  static double between(double? before, double? after) => switch ((before, after)) {
-    (null, null) => 1,
-    (final b?, null) => b + 1,
-    (null, final a?) => a - 1,
-    (final b?, final a?) => b + (a - b) / 2,
-  };
+  static double between(double? before, double? after) => Positions.between(before, after);
 
   /// New positions for moving [id] to [index] among [siblings] (in order). Only the moved one changes, unless its neighbours leave no room between them: then the run after it is moved on, and nothing more.
-  static Map<String, double> moveTo(List<Category> siblings, String id, int index) {
-    final rest = [for (final c in siblings) if (c.id != id) c];
-    final to = index.clamp(0, rest.length);
-    final before = to > 0 ? rest[to - 1].position : null;
-    final after = to < rest.length ? rest[to].position : null;
-    final mid = between(before, after);
-    final roomy = (before == null || mid > before) && (after == null || mid < after);
-    if (roomy) return {id: mid};
-    final out = <String, double>{id: before! + 1};
-    var last = before + 1;
-    for (final c in rest.skip(to)) {
-      if (c.position > last) break;
-      last += 1;
-      out[c.id] = last;
-    }
-    return out;
-  }
+  static Map<String, double> moveTo(List<Category> siblings, String id, int index) =>
+      Positions.moveTo([for (final c in siblings) (c.id, c.position)], id, index);
 }

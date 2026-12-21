@@ -36,6 +36,13 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   /// Postgres errors that mean the cloud will never take this row; it is skipped so it cannot hold back everything queued after it.
   static const _rejectCodes = {'42501', '23503', '23505', '23514', '23502', '22P02', '22003'};
 
+  /// Tables where the later change wins. Here updated_at is the device's stamp of the change; the cloud keeps it
+  /// as changed_at and has its own updated_at to page by (see 0002_notes.sql).
+  static const _changeStamped = {'notes', 'note_blocks'};
+
+  /// Changes that tell no one: members are told by their invitation, and notices of note edits come with Phase 10.
+  static const _quiet = {'account_members', 'notes', 'note_blocks'};
+
   SyncState status = SyncState.unavailable;
   DateTime? lastSynced;
 
@@ -331,6 +338,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     await _db.transaction((txn) async {
       await txn.rawUpdate('UPDATE accounts SET owner_id = ? WHERE owner_id = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE account_members SET user_id = ? WHERE user_id = ?', [u.id, old]);
+      await txn.rawUpdate('UPDATE notes SET created_by = ? WHERE created_by = ?', [u.id, old]);
       await _setMeta(txn, 'fresh', '1');
     });
     await settings.setCloudUser(u.id);
@@ -490,6 +498,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     if (await _meta(_db, 'fresh') == null) return false;
     final cloud = await _client.from('accounts').select('id').limit(1);
     final untouched =
+        await _count('SELECT COUNT(*) FROM notes') == 0 &&
         await _count('SELECT COUNT(*) FROM categories') == 0 &&
         await _count("SELECT COUNT(*) FROM account_members WHERE role != 'owner'") == 0 &&
         await _count('SELECT COUNT(*) FROM accounts') <= 1;
@@ -497,9 +506,9 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     await _db.transaction((txn) async {
       if (drop) {
         await _applying(txn, () async {
-          await txn.delete('categories');
-          await txn.delete('account_members');
-          await txn.delete('accounts');
+          for (final t in AppDatabase.syncedTables.reversed) {
+            await txn.delete(t);
+          }
           await txn.delete('sync_outbox');
         });
       }
@@ -530,7 +539,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           final owned = table == 'categories' ? const <String>{} : await _ownedAccounts();
           final payload = [for (final r in rows) ?_toCloud(table, r, owned)];
           if (!await _upload(table, payload)) break;
-          if (table != 'account_members') {
+          if (!_quiet.contains(table)) {
             changed.addAll([for (final r in payload) (r['account_id'] ?? r['id']) as String]);
           }
         }
@@ -592,6 +601,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         final user = r['user_id'] as String;
         if (user.startsWith('email:')) r['user_id'] = null;
     }
+    if (_changeStamped.contains(table)) r['changed_at'] = r['updated_at'];
     return r;
   }
 
@@ -788,6 +798,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     if (table == 'account_members' && r['user_id'] == null) {
       r['user_id'] = 'email:${(r['email'] as String? ?? '').toLowerCase()}';
     }
+    final changed = row['changed_at'];
+    if (_changeStamped.contains(table) && changed is String) r['updated_at'] = toIso(DateTime.parse(changed));
     return r;
   }
 
@@ -805,6 +817,11 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     }
     final old = existing.first;
     if (row.entries.every((e) => old[e.key] == e.value)) return false;
+    // An older change than the one here: this device's newer one is in the cloud already, or on its way.
+    if (_changeStamped.contains(table) &&
+        DateTime.parse(row['updated_at'] as String).isBefore(DateTime.parse(old['updated_at'] as String))) {
+      return false;
+    }
     await txn.update(table, row, where: 'id = ?', whereArgs: [row['id']]);
     return true;
   }

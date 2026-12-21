@@ -5,32 +5,41 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 1;
+  static const version = 2;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
 
   /// Parents first. A table after [baseTables] comes with a migration that may not have been run yet.
-  static const syncedTables = [...baseTables];
+  static const syncedTables = [...baseTables, 'notes', 'note_blocks'];
 
   static Future<Database> open() async {
     final (factory, path) = await openFactory(fileName);
     return openWith(factory, path);
   }
 
-  static Future<Database> openWith(DatabaseFactory factory, String path) {
+  /// [upTo] below [version] only for a test that starts from an older database.
+  static Future<Database> openWith(DatabaseFactory factory, String path, {int upTo = version}) {
     return factory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: version,
+        version: upTo,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-        onCreate: (db, _) => _create(db),
+        onCreate: (db, v) => _upgrade(db, 0, v),
+        onUpgrade: _upgrade,
       ),
     );
   }
 
-  static Future<void> _create(Database db) async {
+  /// Each step only adds: rows written by an older version read exactly as before.
+  static Future<void> _upgrade(Database db, int from, int to) async {
     final batch = db.batch();
+    if (from < 1) _shell(batch);
+    if (from < 2 && to >= 2) _notes(batch);
+    await batch.commit(noResult: true);
+  }
+
+  static void _shell(Batch batch) {
     // sort_order is this device's own order of the tiles on Home; it never goes to the cloud.
     batch.execute('''
       CREATE TABLE accounts (
@@ -88,11 +97,60 @@ class AppDatabase {
         key TEXT PRIMARY KEY,
         value TEXT
       )''');
-    for (final t in syncedTables) {
+    for (final t in baseTables) {
       // Reordering the tiles on Home changes only sort_order, which stays on this device.
       _outboxTriggers(batch, t, updateOf: t == 'accounts' ? _accountColumnsSynced : null);
     }
-    await batch.commit(noResult: true);
+  }
+
+  /// No foreign key on category_id or note_id: either may arrive from the cloud before what it points to.
+  static void _notes(Batch batch) {
+    batch.execute('''
+      CREATE TABLE notes (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        category_id TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        color TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        position REAL NOT NULL DEFAULT 0,
+        edited_at TEXT NOT NULL,
+        archived_at TEXT,
+        trashed_at TEXT,
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )''');
+    batch.execute('''
+      CREATE TABLE note_blocks (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        note_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'text',
+        text TEXT NOT NULL DEFAULT '',
+        marks TEXT,
+        checked INTEGER NOT NULL DEFAULT 0,
+        indent INTEGER NOT NULL DEFAULT 0,
+        position REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )''');
+    // The lists read a page at a time: a place's notes in their order, the archive and the trash.
+    batch.execute('''
+      CREATE INDEX idx_notes_place ON notes(account_id, category_id, pinned DESC, position, id)
+      WHERE deleted_at IS NULL AND archived_at IS NULL AND trashed_at IS NULL''');
+    batch.execute('''
+      CREATE INDEX idx_notes_archive ON notes(archived_at DESC, id)
+      WHERE deleted_at IS NULL AND archived_at IS NOT NULL AND trashed_at IS NULL''');
+    batch.execute('''
+      CREATE INDEX idx_notes_trash ON notes(trashed_at DESC, id)
+      WHERE deleted_at IS NULL AND trashed_at IS NOT NULL''');
+    batch.execute('CREATE INDEX idx_notes_category ON notes(category_id)');
+    batch.execute('CREATE INDEX idx_blocks_note ON note_blocks(note_id, position, id) WHERE deleted_at IS NULL');
+    _outboxTriggers(batch, 'notes');
+    _outboxTriggers(batch, 'note_blocks');
   }
 
   static const _accountColumnsSynced =

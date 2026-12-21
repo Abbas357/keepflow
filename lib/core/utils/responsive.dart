@@ -5,6 +5,9 @@ class Breakpoints {
 
   static const double tablet = 760;
 
+  /// From here an open note sits beside its list.
+  static const double pane = 900;
+
   static const double desktop = 1080;
 
   static const double wide = 1400;

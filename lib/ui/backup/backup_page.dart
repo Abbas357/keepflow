@@ -103,7 +103,7 @@ class _BackupPageState extends State<BackupPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Save every category, at every depth, to a single file. '
+                  'Save every category, at every depth, and every note to a single file. '
                   'Keep it on a USB drive, email it to yourself, or move it to a new phone.',
                   style: t.bodySmall,
                 ),
@@ -148,13 +148,13 @@ class _CloudCard extends StatelessWidget {
 
     final lines = on
         ? [
-            (Icons.cloud_done_outlined, 'Your categories are saved online, so they are not lost if this phone is lost, broken or replaced.'),
-            (Icons.devices_outlined, 'Sign in with the same Google account on another phone or the web and the same categories appear.'),
+            (Icons.cloud_done_outlined, 'Your categories and notes are saved online, so they are not lost if this phone is lost, broken or replaced.'),
+            (Icons.devices_outlined, 'Sign in with the same Google account on another phone or the web and the same categories and notes appear.'),
             (Icons.wifi_off_rounded, 'Keeps working offline. Changes are saved here first and go online when there is internet.'),
           ]
         : [
-            (Icons.cloud_upload_outlined, 'Sign in with Google to save your categories online, so they are not lost if this phone is lost, broken or replaced.'),
-            (Icons.devices_outlined, 'Then sign in on another phone or the web and the same categories appear.'),
+            (Icons.cloud_upload_outlined, 'Sign in with Google to save your categories and notes online, so they are not lost if this phone is lost, broken or replaced.'),
+            (Icons.devices_outlined, 'Then sign in on another phone or the web and the same categories and notes appear.'),
             (Icons.wifi_off_rounded, 'Keeps working offline. Changes are saved here first and go online when there is internet.'),
           ];
 

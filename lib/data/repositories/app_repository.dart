@@ -29,8 +29,8 @@ class AppRepository {
     return rows.map(Account.fromRow).toList();
   }
 
-  Future<int> accountCount() async =>
-      _firstInt(await db.rawQuery('SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL'));
+  /// Every top category this device has had, those gone for good too: none means a new person.
+  Future<int> accountCount() async => _firstInt(await db.rawQuery('SELECT COUNT(*) FROM accounts'));
 
   Future<Account> createAccount(String name, {String? icon, String? color}) async {
     final now = DateTime.now();
@@ -140,6 +140,14 @@ class AppRepository {
     whereArgs: [id],
   );
 
+  /// Out of the trash; [toTop] when the category it sat in is gone, so it sits directly in its top category.
+  Future<void> untrashCategory(String id, {bool toTop = false}) => db.update(
+    'categories',
+    {'trashed_at': null, if (toTop) 'parent_id': null, 'updated_at': isoNow()},
+    where: 'id = ?',
+    whereArgs: [id],
+  );
+
   Future<List<AccountMember>> members(String accountId) async {
     final rows = await db.query(
       'account_members',
@@ -221,7 +229,10 @@ class AppRepository {
   }
 
   /// Parents first. A backup made before a table existed has no rows for it, and still restores.
-  static const backupTables = ['accounts', 'account_members', 'categories'];
+  static const backupTables = ['accounts', 'account_members', 'categories', 'notes', 'note_blocks'];
+
+  /// Rows of these are judged by their stamp in the cloud (0002_notes.sql), so restored ones are stamped now and win.
+  static const _stampedTables = {'notes', 'note_blocks'};
 
   Future<Map<String, List<Map<String, Object?>>>> dump() async => {
     for (final t in backupTables) t: await db.query(t),
@@ -235,9 +246,13 @@ class AppRepository {
       for (final t in backupTables) {
         final columns = {for (final r in await txn.rawQuery('PRAGMA table_info($t)')) r['name'] as String};
         final batch = txn.batch();
+        final now = isoNow();
         for (final row in data[t] ?? const <Map<String, Object?>>[]) {
           // A column a newer version added is left out here rather than refusing the whole file.
-          batch.insert(t, {for (final e in row.entries) if (columns.contains(e.key)) e.key: e.value});
+          batch.insert(t, {
+            for (final e in row.entries) if (columns.contains(e.key)) e.key: e.value,
+            if (_stampedTables.contains(t)) 'updated_at': now,
+          });
         }
         await batch.commit(noResult: true);
       }

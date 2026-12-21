@@ -13,6 +13,7 @@ import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
 import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
+import '../notes/note_actions.dart';
 import '../sharing/sharing_page.dart';
 import '../widgets/common.dart';
 import 'category_sheet.dart';
@@ -24,7 +25,10 @@ class TileData {
   final String? color;
   final bool shared;
 
-  const TileData(this.place, this.name, this.icon, this.color, {this.shared = false});
+  /// Its notes and those of everything under it.
+  final int notes;
+
+  const TileData(this.place, this.name, this.icon, this.color, {this.shared = false, this.notes = 0});
 }
 
 /// The tiles of one place, like the apps on a phone's screen: a fixed size, as many across as fit, four at least.
@@ -198,7 +202,11 @@ class _TileCellState extends State<_TileCell> {
 
     return Semantics(
       button: true,
-      label: widget.tile.shared ? '${widget.tile.name}, shared' : widget.tile.name,
+      label: [
+        widget.tile.name,
+        if (widget.tile.shared) 'shared',
+        if (widget.tile.notes > 0) plural(widget.tile.notes, 'note'),
+      ].join(', '),
       onLongPressHint: 'Options',
       excludeSemantics: true,
       onTap: _open,
@@ -251,6 +259,25 @@ class _TileFace extends StatelessWidget {
                     ),
                     child: Icon(categoryIcon(tile.icon), color: swatch.ink, size: square * 0.46),
                   ),
+                  if (tile.notes > 0)
+                    Positioned(
+                      right: -6,
+                      top: -6,
+                      child: Container(
+                        constraints: const BoxConstraints(minWidth: 22),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: scheme.surface,
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: context.tone.hairline),
+                        ),
+                        child: Text(
+                          tile.notes > 9999 ? '9999+' : '${tile.notes}',
+                          textAlign: TextAlign.center,
+                          style: t.labelSmall?.copyWith(color: swatch.ink, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
                   if (tile.shared)
                     Positioned(
                       right: -4,
@@ -414,18 +441,24 @@ Future<void> _share(BuildContext context, Place p) async {
 }
 
 /// To the trash with everything under it, asking first when there is something under it. Undo brings all of it back.
+/// A top category that holds notes is its owner's to delete, and they type its name to go on.
 Future<void> deleteCategory(BuildContext context, Place p) async {
   final app = context.read<AppController>();
   final name = app.tree.name(p);
   final under = app.countUnder(p);
-  if (under > 0) {
-    final ok = await confirm(
-      context,
-      title: 'Delete "$name"?',
-      message: under == 1
-          ? 'Its sub-category goes to the trash with it.'
-          : 'Its $under sub-categories go to the trash with it.',
-    );
+  final notes = await app.notesGoingWith(p);
+  if (!context.mounted) return;
+  final going = [
+    if (under > 0) plural(under, 'sub-category', 'sub-categories'),
+    if (notes > 0) plural(notes, 'note'),
+  ];
+  if (going.isNotEmpty) {
+    final message =
+        '${going.join(' and ')} go${going.length == 1 && (under + notes) == 1 ? 'es' : ''} to the trash with it. '
+        'Everything in it can be restored from the trash for 30 days.';
+    final ok = p.isTop && notes > 0
+        ? await confirmByName(context, name: name, message: message)
+        : await confirm(context, title: 'Delete "$name"?', message: message);
     if (!ok || !context.mounted) return;
   }
   final messenger = ScaffoldMessenger.of(context);

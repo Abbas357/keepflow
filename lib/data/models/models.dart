@@ -225,3 +225,159 @@ class AccountMember {
     'joined_at': toIso(joinedAt),
   };
 }
+
+/// A moment for `updated_at` after [previous]: a device's own change always comes after the version it last saw, whatever its clock says.
+String stampAfter(String? previous) {
+  final now = DateTime.now().toUtc();
+  final last = previous == null ? null : DateTime.tryParse(previous)?.toUtc();
+  return (last != null && !now.isAfter(last) ? last.add(const Duration(milliseconds: 1)) : now).toIso8601String();
+}
+
+/// A note sits in exactly one place: its top category, or one sub-category in it.
+class Note {
+  final String id;
+  final String accountId;
+  final String? categoryId;
+  final String title;
+  final String? color;
+  final bool pinned;
+  final double position;
+
+  /// When a person last changed its words; what "Edited" shows.
+  final DateTime editedAt;
+  final DateTime? archivedAt;
+  final DateTime? trashedAt;
+  final String createdBy;
+  final DateTime createdAt;
+
+  /// Sync's own stamp, as stored: never shown.
+  final String updatedAt;
+  final DateTime? deletedAt;
+
+  const Note({
+    required this.id,
+    required this.accountId,
+    this.categoryId,
+    this.title = '',
+    this.color,
+    this.pinned = false,
+    this.position = 0,
+    required this.editedAt,
+    this.archivedAt,
+    this.trashedAt,
+    this.createdBy = '',
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  Place get place => categoryId == null ? Place.top(accountId) : Place.sub(accountId, categoryId!);
+
+  factory Note.fromRow(Map<String, Object?> r) => Note(
+    id: r['id'] as String,
+    accountId: r['account_id'] as String,
+    categoryId: r['category_id'] as String?,
+    title: r['title'] as String? ?? '',
+    color: r['color'] as String?,
+    pinned: (r['pinned'] as int? ?? 0) == 1,
+    position: (r['position'] as num? ?? 0).toDouble(),
+    editedAt: fromIso(r['edited_at'] as String),
+    archivedAt: r['archived_at'] == null ? null : fromIso(r['archived_at'] as String),
+    trashedAt: r['trashed_at'] == null ? null : fromIso(r['trashed_at'] as String),
+    createdBy: r['created_by'] as String? ?? '',
+    createdAt: fromIso(r['created_at'] as String),
+    updatedAt: r['updated_at'] as String,
+    deletedAt: r['deleted_at'] == null ? null : fromIso(r['deleted_at'] as String),
+  );
+}
+
+/// What a block holds. A name this version does not know is kept as it is and shown as text.
+abstract final class BlockKind {
+  static const text = 'text';
+}
+
+/// One line of a note's content: one row, so each syncs on its own.
+class Block {
+  final String id;
+  final String accountId;
+  final String noteId;
+  final String kind;
+  final String text;
+  final String? marks;
+  final bool checked;
+  final int indent;
+  final double position;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+
+  const Block({
+    required this.id,
+    required this.accountId,
+    required this.noteId,
+    this.kind = BlockKind.text,
+    this.text = '',
+    this.marks,
+    this.checked = false,
+    this.indent = 0,
+    required this.position,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  factory Block.fromRow(Map<String, Object?> r) => Block(
+    id: r['id'] as String,
+    accountId: r['account_id'] as String,
+    noteId: r['note_id'] as String,
+    kind: r['kind'] as String? ?? BlockKind.text,
+    text: r['text'] as String? ?? '',
+    marks: r['marks'] as String?,
+    checked: (r['checked'] as int? ?? 0) == 1,
+    indent: r['indent'] as int? ?? 0,
+    position: (r['position'] as num? ?? 0).toDouble(),
+    createdAt: r['created_at'] as String,
+    updatedAt: r['updated_at'] as String,
+    deletedAt: r['deleted_at'] as String?,
+  );
+
+  Map<String, Object?> toRow() => {
+    'id': id,
+    'account_id': accountId,
+    'note_id': noteId,
+    'kind': kind,
+    'text': text,
+    'marks': marks,
+    'checked': checked ? 1 : 0,
+    'indent': indent,
+    'position': position,
+    'created_at': createdAt,
+    'updated_at': updatedAt,
+    'deleted_at': deletedAt,
+  };
+}
+
+/// A note as a card shows it: the row and its first lines.
+class NoteItem {
+  final Note note;
+  final List<String> lines;
+
+  const NoteItem(this.note, this.lines);
+}
+
+/// One page of a list of notes, and how many there are in all.
+class NotePage {
+  static const size = 100;
+
+  final List<NoteItem> items;
+  final int total;
+  final int page;
+
+  const NotePage(this.items, this.total, this.page);
+
+  static const empty = NotePage([], 0, 1);
+
+  int get pages => total == 0 ? 1 : (total + size - 1) ~/ size;
+  int get first => (page - 1) * size + 1;
+  int get last => first + items.length - 1;
+}

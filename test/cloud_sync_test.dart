@@ -7,6 +7,7 @@ import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -16,17 +17,20 @@ const _ali = '00000000-0000-4000-8000-00000000000a';
 const _sara = '00000000-0000-4000-8000-00000000000b';
 const _people = {_ali: ('Ali', 'ali@example.com'), _sara: ('Sara', 'sara@example.com')};
 
-/// Just enough of PostgREST and the rules of 0001_shell.sql: members read, owners and editors write.
+/// Just enough of PostgREST and the rules of 0001_shell.sql and 0002_notes.sql: members read, owners and
+/// editors write, and a note or block older than the stored one is not kept.
 class _FakeCloud {
-  final HttpServer server;
-  final tables = <String, Map<String, Map<String, dynamic>>>{'accounts': {}, 'account_members': {}, 'categories': {}};
+  final tables = <String, Map<String, Map<String, dynamic>>>{
+    'accounts': {},
+    'account_members': {},
+    'categories': {},
+    'notes': {},
+    'note_blocks': {},
+  };
   final notified = <List<String>>[];
-  var _clock = DateTime.utc(2026, 12, 21, 9);
+  // A minute ahead of the devices' clocks: no device's own later change may lose to the cloud's stamp.
+  var _clock = DateTime.now().toUtc().add(const Duration(minutes: 1));
   var _ids = 0;
-
-  _FakeCloud(this.server) {
-    server.listen(_answer);
-  }
 
   String _now() => (_clock = _clock.add(const Duration(milliseconds: 1))).toIso8601String();
 
@@ -46,7 +50,11 @@ class _FakeCloud {
         return _membership(uid, row['account_id'])?['role'] == 'owner';
       default:
         bool edits(Object? account) => const {'owner', 'editor'}.contains(_membership(uid, account)?['role']);
-        final parent = tables['categories']![row['parent_id']];
+        final parent = switch (table) {
+          'notes' => tables['categories']![row['category_id']],
+          'note_blocks' => tables['notes']![row['note_id']],
+          _ => tables['categories']![row['parent_id']],
+        };
         return edits(row['account_id']) &&
             (old == null || edits(old['account_id'])) &&
             (parent == null || parent['account_id'] == row['account_id']);
@@ -54,8 +62,12 @@ class _FakeCloud {
   }
 
   void _write(String uid, String table, Map<String, dynamic> row) {
-    final fresh = !tables[table]!.containsKey(row['id']);
-    tables[table]![row['id'] as String] = {...?tables[table]![row['id']], ...row, 'updated_at': _now()};
+    final old = tables[table]![row['id']];
+    final fresh = old == null;
+    final stamped = const {'notes', 'note_blocks'}.contains(table);
+    // As 0002_notes.sql: the device's changed_at decides, and updated_at is the cloud's own.
+    final older = stamped && old != null && DateTime.parse(row['changed_at']).isBefore(DateTime.parse(old['changed_at']));
+    tables[table]![row['id'] as String] = {...?old, if (!older) ...row, 'updated_at': _now()};
     if (table == 'accounts' && fresh) {
       final id = 'member-${++_ids}';
       tables['account_members']![id] = {
@@ -91,7 +103,7 @@ class _FakeCloud {
     }
   }
 
-  Future<void> _answer(HttpRequest req) async {
+  Future<void> answer(HttpRequest req) async {
     final body = await utf8.decoder.bind(req).join();
     final uid = (req.headers.value('authorization') ?? '').replaceFirst('Bearer ', '');
     final segments = req.uri.pathSegments;
@@ -170,6 +182,8 @@ class _FakeCloud {
 class _Prefs implements SharedPreferences {
   final _values = <String, Object>{};
 
+  @override
+  Set<String> getKeys() => _values.keys.toSet();
   @override
   Object? get(String key) => _values[key];
   @override
@@ -250,6 +264,16 @@ class _Device {
     return sync;
   }
 
+  /// Opens the note as the editor does, lets [edit] change it, and saves it.
+  Future<void> edit(String noteId, void Function(NoteDoc doc) edit) async {
+    final doc = NoteDoc.load((await app.notes.note(noteId))!, await app.notes.blocks(noteId), newId: AppRepository.newId);
+    edit(doc);
+    final (stamps, stamp) = await app.saveDoc(doc.takeSave()!);
+    doc.saved(stamps, stamp);
+  }
+
+  Future<List<String>> lines(String noteId) async => [for (final b in await app.notes.blocks(noteId)) b.text];
+
   List<String> paths() => [
     for (final a in app.accounts) a.name,
     for (final c in app.tree.under(const Place.home()))
@@ -270,17 +294,21 @@ void main() {
   HttpOverrides.global = null;
   sqfliteFfiInit();
 
-  test('a shared category and its sub-categories reach a second person, who as a viewer cannot write', () async {
+  late _FakeCloud cloud;
+  setUpAll(() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) => cloud.answer(req));
     addTearDown(() => server.close(force: true));
-    final cloud = _FakeCloud(server);
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'http://127.0.0.1:${server.port}',
       publishableKey: 'test',
       authOptions: const FlutterAuthClientOptions(localStorage: EmptyLocalStorage(), detectSessionInUri: false),
     );
+  });
+  setUp(() => cloud = _FakeCloud());
 
+  test('a shared category and its sub-categories reach a second person, who as a viewer cannot write', () async {
     // Ali, on his phone: a top category, sub-categories two deep, and an invitation for Sara to view.
     final phone = await _Device.open();
     var sync = await phone.signIn(_ali);
@@ -337,5 +365,56 @@ void main() {
     sync = await laptop.signIn(_sara);
     expect(laptop.paths(), contains('Work > Ideas'));
     sync.dispose();
+  });
+  test('two devices offline, one note: every line kept, in one order; a move reaches both', () async {
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final work = await phone.app.addCategory(const Place.home(), name: 'Work');
+    final doc = NoteDoc.fresh(id: AppRepository.newId(), accountId: work.accountId!, newId: AppRepository.newId)
+      ..setTitle('Plan');
+    doc.paste(0, 0, 0, 'one\ntwo\nthree');
+    await phone.app.saveDoc(doc.takeSave()!);
+    await sync.sync();
+    expect(cloud.tables['note_blocks'], hasLength(3));
+    sync.dispose();
+
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_ali);
+    expect(await laptop.lines(doc.id), ['one', 'two', 'three']);
+    sync.dispose();
+
+    // Both offline now.
+    // Lines added with Enter at the end of "three", which stays the line it was.
+    await phone.edit(doc.id, (d) => d
+      ..setText(0, 'one, on the phone')
+      ..split(2, 5)
+      ..setText(3, 'added on the phone'));
+    await laptop.edit(doc.id, (d) => d
+      ..setText(2, 'three, on the laptop')
+      ..split(2, 20)
+      ..setText(3, 'added on the laptop'));
+
+    for (final device in [phone, laptop, phone]) {
+      sync = await device.signIn(_ali);
+      expect(sync.error, isNull);
+      sync.dispose();
+    }
+    final both = [await phone.lines(doc.id), await laptop.lines(doc.id)];
+    expect(both[0], both[1]);
+    expect(both[0].take(3), ['one, on the phone', 'two', 'three, on the laptop']);
+    expect(both[0].skip(3).toSet(), {'added on the phone', 'added on the laptop'});
+    expect(phone.app.noteCount(work), 1);
+    expect(laptop.app.noteCount(work), 1);
+
+    // Moved on the phone into "Work > Ideas": only there on the laptop, still counted by "Work".
+    final ideas = await phone.app.addCategory(work, name: 'Ideas');
+    await phone.app.moveNote((await phone.app.notes.note(doc.id))!, ideas);
+    for (final device in [phone, laptop]) {
+      sync = await device.signIn(_ali);
+      sync.dispose();
+    }
+    expect((await laptop.app.notes.note(doc.id))!.categoryId, ideas.categoryId);
+    expect(laptop.app.noteCount(ideas), 1);
+    expect(laptop.app.noteCount(work), 1);
   });
 }

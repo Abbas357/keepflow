@@ -8,6 +8,8 @@ import '../../state/app_controller.dart';
 import '../../ui/backup/backup_page.dart';
 import '../../ui/home/place_page.dart';
 import '../../ui/navigation/app_shell.dart';
+import '../../ui/notes/archive_page.dart';
+import '../../ui/notes/trash_page.dart';
 import '../../ui/parts.dart';
 import '../../ui/settings/delete_account_page.dart';
 import '../../ui/settings/settings_page.dart';
@@ -31,13 +33,27 @@ class Routes {
   static const privacyPolicy = '/privacy-policy';
   static const sharing = '/sharing';
   static const notifications = '/notifications';
+  static const archive = '/archive';
+  static const trash = '/trash';
 
   static String join(String code) => '/join/$code';
 
   static String category(String accountId, [String? categoryId]) =>
       categoryId == null ? '/c/$accountId' : '/c/$accountId/$categoryId';
 
-  static String place(Place p) => p.isHome ? home : category(p.accountId!, p.categoryId);
+  /// A place, the page of its notes and the note open in it.
+  static String place(Place p, {int page = 1, String? note}) =>
+      withNotes(p.isHome ? home : category(p.accountId!, p.categoryId), page: page, note: note);
+
+  /// [path] with the page and the open note, as `?page=2&note=<id>`.
+  static String withNotes(String path, {int page = 1, String? note}) {
+    final query = {if (page > 1) 'page': '$page', 'note': ?note};
+    return query.isEmpty ? path : Uri(path: path, queryParameters: query).toString();
+  }
+
+  static int pageOf(GoRouterState state) => math.max(1, int.tryParse(state.uri.queryParameters['page'] ?? '') ?? 1);
+
+  static String? noteOf(GoRouterState state) => state.uri.queryParameters['note'];
 
   /// Home or a category, the screens of tiles.
   static bool isPlace(String path) => path == home || path.startsWith('/c/');
@@ -97,12 +113,20 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
     () => PartView(part, build, frame: (body) => Scaffold(appBar: AppBar(), body: body)),
   );
 
-  // A fixed key, so moving between categories changes the page in place instead of stacking a new one.
-  Page<void> placePage(GoRouterState state) => MaterialPage(
-    key: const ValueKey('place'),
-    name: state.uri.path,
-    child: PlacePage(place: Routes.placeOf(state)),
-  );
+  // A fixed key, so moving between categories changes the page in place instead of stacking a new one. Under a
+  // page of its own (/archive?note=...), Home is only behind it: the page and the note are that page's.
+  Page<void> placePage(GoRouterState state) {
+    final mine = state.uri.path == state.matchedLocation;
+    return MaterialPage(
+      key: const ValueKey('place'),
+      name: state.uri.path,
+      child: PlacePage(
+        place: Routes.placeOf(state),
+        page: mine ? Routes.pageOf(state) : 1,
+        noteId: mine ? Routes.noteOf(state) : null,
+      ),
+    );
+  }
 
   // A category that is gone (deleted, or no longer shared) opens the nearest one above it.
   String? placeRedirect(GoRouterState state) {
@@ -130,6 +154,16 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
               later(Routes.privacyPolicy, privacyPart, privacyPolicyPage),
               page(Routes.sharing, () => const SharingHubPage()),
               page(Routes.notifications, () => const NotificationsPage()),
+              GoRoute(
+                path: Routes.archive.substring(1),
+                pageBuilder: (_, state) =>
+                    material(state, ArchivePage(page: Routes.pageOf(state), noteId: Routes.noteOf(state))),
+              ),
+              GoRoute(
+                path: Routes.trash.substring(1),
+                pageBuilder: (_, state) =>
+                    material(state, TrashPage(page: Routes.pageOf(state), noteId: Routes.noteOf(state))),
+              ),
               GoRoute(
                 path: 'join/:code',
                 pageBuilder: (_, state) => material(state, JoinPage(code: state.pathParameters['code']!)),

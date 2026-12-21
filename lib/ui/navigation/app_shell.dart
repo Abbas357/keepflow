@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/platform.dart';
 import '../../core/utils/responsive.dart';
 import '../../state/settings_controller.dart';
+import '../notes/new_note.dart';
 import 'app_menu.dart';
 import 'menu_search.dart';
 
@@ -16,7 +17,9 @@ class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.location, required this.child});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => NewNoteKeys(child: _layout(context));
+
+  Widget _layout(BuildContext context) {
     if (context.width < Breakpoints.desktop) return child;
     if (!isDesktopLike) {
       return Row(

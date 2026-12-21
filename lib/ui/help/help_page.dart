@@ -14,8 +14,13 @@ const _faq = [
         'never your name or your notes. You can see and delete this in Settings.',
   ),
   (
-    'I deleted a category by mistake.',
-    'Tap Undo in the message that shows after a delete: the category comes back with everything in it.',
+    'I deleted a category or a note by mistake.',
+    'Tap Undo in the message that shows after a delete. Later, open Trash in the menu: everything deleted waits there for 30 days, '
+        'and Restore brings it back with everything in it.',
+  ),
+  (
+    'Do I need to save a note?',
+    'No. A note is saved by itself a moment after you stop typing, when you leave it, and when the app goes to the background.',
   ),
   (
     'Can two people use the same category?',
@@ -25,7 +30,7 @@ const _faq = [
   (
     'How do I delete my account?',
     'While signed in, open Settings and choose Delete account, or tap your name at the bottom of the menu. '
-        'Your account, your categories and the Google details KeepFlow holds are removed from the cloud and this device for good.',
+        'Your account, your categories, your notes and the Google details KeepFlow holds are removed from the cloud and this device for good.',
   ),
 ];
 

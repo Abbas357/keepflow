@@ -2,7 +2,9 @@ import 'package:flutter/widgets.dart';
 
 import '../data/models/models.dart';
 import '../data/repositories/app_repository.dart';
+import '../data/repositories/note_repository.dart';
 import 'category_tree.dart';
+import 'note_doc.dart';
 import 'settings_controller.dart';
 
 /// Why a name was refused, in words for the person.
@@ -14,9 +16,39 @@ class NameProblem implements Exception {
   String toString() => message;
 }
 
+/// A category in the trash as the Trash page lists it, with what would come back with it.
+class TrashedCategory {
+  final Place place;
+  final String name;
+  final String? icon;
+  final String? color;
+  final DateTime trashedAt;
+  final int subCategories;
+  final int notes;
+
+  /// Where it sat, as a path; empty for a top category.
+  final String from;
+
+  /// Restore and Delete forever: the owner's for a top category, an editor's for a sub-category.
+  final bool canChange;
+
+  const TrashedCategory({
+    required this.place,
+    required this.name,
+    required this.icon,
+    required this.color,
+    required this.trashedAt,
+    required this.subCategories,
+    required this.notes,
+    required this.from,
+    required this.canChange,
+  });
+}
+
 class AppController extends ChangeNotifier {
   final AppRepository repo;
   final SettingsController settings;
+  late final NoteRepository notes = NoteRepository(repo);
 
   AppController(this.repo, this.settings) {
     settings.addListener(_onSettings);
@@ -31,6 +63,11 @@ class AppController extends ChangeNotifier {
 
   /// Bumped on every write so pages that load their own data know to reload.
   int revision = 0;
+
+  /// Bumped when sync brings rows: an open note takes them in then.
+  int arrivals = 0;
+
+  Map<(String, String?), int> _counts = const {};
 
   /// The top categories that show, in Home's order.
   List<Account> get accounts => tree.tops;
@@ -57,13 +94,32 @@ class AppController extends ChangeNotifier {
     _accounts = await repo.accounts();
     _categories = await repo.categories();
     tree = CategoryTree(_accounts, _categories);
+    _counts = await notes.counts();
   }
 
   Future<void> load() async {
     await _starter();
+    await _replayDraft();
     await _read();
+    await purgeExpired();
     loading = false;
     notifyListeners();
+  }
+
+  /// Edits that were typed but not yet written when the app last stopped, a note at a time.
+  Future<void> _replayDraft() async {
+    for (final MapEntry(key: id, value: json) in settings.noteDrafts.entries) {
+      try {
+        final draft = DocSave.fromJson(json);
+        final here = await repo.db.query('accounts', where: 'id = ?', whereArgs: [draft.accountId]);
+        if (here.isNotEmpty) await notes.save(draft);
+      } on Object catch (e) {
+        // Not a draft this version can read, or not written now: kept as it is, it holds someone's words.
+        debugPrint('KeepFlow: a draft was kept for later (${e.runtimeType})');
+        continue;
+      }
+      await settings.setNoteDraft(id, null);
+    }
   }
 
   Future<void> reload() async {
@@ -77,6 +133,15 @@ class AppController extends ChangeNotifier {
   Future<void> syncArrived() async {
     await _starter();
     await _read();
+    await purgeExpired();
+    revision++;
+    arrivals++;
+    notifyListeners();
+  }
+
+  /// After a note changed: the counts are read again and lists reload.
+  Future<void> notesChanged() async {
+    _counts = await notes.counts();
     revision++;
     notifyListeners();
   }
@@ -172,6 +237,217 @@ class AppController extends ChangeNotifier {
   /// How many sub-categories go with [p] if it is deleted.
   int countUnder(Place p) => tree.under(p).length;
 
+  /// The notes that show in [p] and everything under it; on Home, in every category.
+  int noteCount(Place p) {
+    if (p.isHome) return tree.tops.fold(0, (n, a) => n + noteCount(Place.top(a.id)));
+    var n = _counts[(p.accountId!, p.categoryId)] ?? 0;
+    for (final c in tree.under(p)) {
+      n += _counts[(c.accountId, c.id)] ?? 0;
+    }
+    return n;
+  }
+
+  /// The notes, archived ones too, that go to the trash with [p].
+  Future<int> notesGoingWith(Place p) async {
+    final kept = await notes.keptCounts();
+    var n = 0;
+    for (final MapEntry(key: (account, category), value: count) in kept.entries) {
+      if (account != p.accountId) continue;
+      if (p.isTop || category == p.categoryId || tree.under(p).any((c) => c.id == category)) n += count;
+    }
+    return n;
+  }
+
+  // ---------------------------------------------------------------- notes
+
+  /// Where a note begun on Home goes: the category last written in, else the first one this person may write in.
+  Place? get newNotePlace {
+    final last = settings.lastPlace;
+    if (last != null && tree.contains(last) && canWriteNotes(last)) return last;
+    for (final a in tree.tops) {
+      if (a.canEdit) return Place.top(a.id);
+    }
+    return null;
+  }
+
+  final _fresh = <String>{};
+
+  /// A new note's id. The editor opens it empty, and it is written once it holds a word.
+  String startNote() {
+    final id = AppRepository.newId();
+    _fresh.add(id);
+    return id;
+  }
+
+  /// Whether [id] is a new note begun on this device: any other id that is not in the database is closed.
+  bool isFresh(String id) => _fresh.contains(id);
+
+  /// Notes are written by owners and editors; Home holds none.
+  bool canWriteNotes(Place p) => !p.isHome && (tree.account(p.accountId)?.canEdit ?? false);
+
+  Future<(Map<String, String>, String)> saveDoc(DocSave s) async {
+    final stamps = await notes.save(s);
+    if (s.words) {
+      await settings.setLastPlace(s.categoryId == null ? Place.top(s.accountId) : Place.sub(s.accountId, s.categoryId!));
+    }
+    await notesChanged();
+    return stamps;
+  }
+
+  Future<void> pinNote(Note n, bool pinned) => _then(notes.setPinned(n.id, pinned));
+  Future<void> colorNote(Note n, String? color) => _then(notes.setColor(n.id, color));
+  Future<void> moveNote(Note n, Place to) => _then(notes.moveTo(n.id, to.categoryId));
+  Future<void> archiveNote(Note n, bool archived) => _then(notes.setArchived(n.id, archived ? DateTime.now() : null));
+  Future<void> trashNote(Note n) => _then(notes.setTrashed(n.id, DateTime.now()));
+
+  /// Undo of a delete: back where it was, as if it had never gone.
+  Future<void> untrashNote(Note n) => _then(notes.setTrashed(n.id, null));
+
+  /// Back to its category if that still shows, else to the nearest one above it that does.
+  Future<void> restoreNote(Note n) => _then(notes.restore(n.id, nearest(n.place).categoryId));
+
+  Future<void> deleteNoteForever(Note n) => _then(notes.purge(notes: [n.id]));
+
+  Future<void> _then(Future<void> write) async {
+    await write;
+    await notesChanged();
+  }
+
+  // ---------------------------------------------------------------- the trash
+
+  /// Top-level entries only: a category in the trash inside another one goes with it.
+  Future<List<TrashedCategory>> trashedCategories() async {
+    final kept = await notes.keptCounts();
+    final rows = {for (final c in _categories) c.id: c};
+    final children = <String?, List<Category>>{};
+    for (final c in _categories) {
+      (children[c.parentId] ??= []).add(c);
+    }
+    List<Category> below(String id) => [
+      for (final c in children[id] ?? const <Category>[]) ...[c, ...below(c.id)],
+    ];
+    int notesIn(String account, Iterable<String?> categories) => categories.fold(0, (n, c) => n + (kept[(account, c)] ?? 0));
+
+    final out = <TrashedCategory>[];
+    for (final a in _accounts) {
+      final at = a.trashedAt;
+      if (at == null) continue;
+      final inside = [for (final c in _categories) if (c.accountId == a.id) c];
+      out.add(TrashedCategory(
+        place: Place.top(a.id),
+        name: a.name,
+        icon: a.icon,
+        color: a.color,
+        trashedAt: at,
+        subCategories: inside.length,
+        notes: notesIn(a.id, [null, ...inside.map((c) => c.id)]),
+        from: '',
+        canChange: a.canManage,
+      ));
+    }
+    for (final c in _categories) {
+      final at = c.trashedAt;
+      final account = tree.account(c.accountId);
+      if (at == null || account == null) continue;
+      // Under another category in the trash: it is part of that entry.
+      var hidden = false;
+      for (var up = rows[c.parentId]; up != null && !hidden; up = rows[up.parentId]) {
+        hidden = up.trashedAt != null;
+      }
+      if (hidden) continue;
+      final inside = below(c.id);
+      final parent = c.parentId != null && rows.containsKey(c.parentId) ? Place.sub(c.accountId, c.parentId!) : Place.top(c.accountId);
+      out.add(TrashedCategory(
+        place: Place.sub(c.accountId, c.id),
+        name: c.name,
+        icon: c.icon,
+        color: c.color,
+        trashedAt: at,
+        subCategories: inside.length,
+        notes: notesIn(c.accountId, [c.id, ...inside.map((x) => x.id)]),
+        from: tree.path(parent).map((x) => x.name).join(' > '),
+        canChange: account.canEdit,
+      ));
+    }
+    out.sort((a, b) => b.trashedAt.compareTo(a.trashedAt));
+    return out;
+  }
+
+  /// Out of the trash with everything in it; into the top category when the one it sat in is gone.
+  Future<void> restoreCategory(Place p) async {
+    if (p.isTop) {
+      await repo.trashAccount(p.accountId!, null);
+    } else {
+      final c = _categories.where((x) => x.id == p.categoryId).firstOrNull;
+      if (c == null) return;
+      final parentGone = c.parentId != null && !_categories.any((x) => x.id == c.parentId);
+      await repo.untrashCategory(c.id, toTop: parentGone);
+    }
+    await _refresh();
+  }
+
+  /// Gone for good, with every sub-category and note in it.
+  Future<void> deleteCategoryForever(Place p) async {
+    if (p.isTop) {
+      await notes.purge(account: p.accountId);
+    } else {
+      await notes.purge(categories: _withBelow([p.categoryId!]));
+    }
+    await _refresh();
+  }
+
+  /// [ids] and every sub-category under them, those in the trash too.
+  List<String> _withBelow(List<String> ids) {
+    final out = [...ids];
+    final seen = {...ids};
+    for (var i = 0; i < out.length; i++) {
+      for (final c in _categories) {
+        if (c.parentId == out[i] && seen.add(c.id)) out.add(c.id);
+      }
+    }
+    return out;
+  }
+
+  /// Everything in the trash that this person may delete.
+  Future<void> emptyTrash() async {
+    final categories = await trashedCategories();
+    final loose = [
+      for (final n in await notes.trashedNotes())
+        if (tree.account(n.accountId)?.canEdit ?? false) n.id,
+    ];
+    await notes.purge(notes: loose);
+    for (final c in categories) {
+      if (c.canChange) await deleteCategoryForever(c.place);
+    }
+    await _refresh();
+  }
+
+  /// What has been in the trash for its 30 days goes for good, on this device first and then on every other.
+  /// Only where this person may write: a viewer's device waits for the others.
+  Future<void> purgeExpired() async {
+    final now = DateTime.now();
+    bool expired(DateTime at) => NoteRepository.daysLeft(at, now) == 0;
+    bool writes(String accountId) => _accounts.where((a) => a.id == accountId).firstOrNull?.canEdit ?? false;
+    final old = [
+      for (final n in await notes.trashedNotes())
+        if (expired(n.trashedAt!) && writes(n.accountId)) n.id,
+    ];
+    final categories = [
+      for (final c in _categories)
+        if (c.trashedAt case final at? when expired(at) && writes(c.accountId)) c.id,
+    ];
+    final accounts = [
+      for (final a in _accounts)
+        if (a.trashedAt case final at? when expired(at) && a.canManage) a.id,
+    ];
+    if (old.isEmpty && categories.isEmpty && accounts.isEmpty) return;
+    await notes.purge(notes: old, categories: _withBelow(categories));
+    for (final id in accounts) {
+      await notes.purge(account: id);
+    }
+    await _read();
+  }
+
   /// Into the trash with everything under it; [restore] brings it all back.
   Future<void> trash(Place p) async {
     final now = DateTime.now();
@@ -183,6 +459,7 @@ class AppController extends ChangeNotifier {
     await _refresh();
   }
 
+  /// Undo of [trash].
   Future<void> restore(Place p) async {
     if (p.isTop) {
       await repo.trashAccount(p.accountId!, null);
