@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../data/models/models.dart';
+import 'marked_text.dart';
 import 'positions.dart';
 
 /// Why an edit was refused, in words for the person. Nothing is ever cut to fit.
@@ -60,8 +61,16 @@ class DocBlock {
 
   bool get isItem => kind == BlockKind.check;
 
-  /// Its depth in a list; a line that is not an item is at the top.
-  int get level => isItem ? indent : 0;
+  /// An item, a bullet or a numbered line.
+  bool get isListed => BlockKind.listed(kind);
+
+  /// Its depth in a list; a line that is not in one is at the top.
+  int get level => isListed ? indent : 0;
+
+  /// Whether [b] can sit under this line in a list: items under items, bullets and numbered lines under those two.
+  bool holds(DocBlock b) => isListed && b.isListed && isItem == b.isItem;
+
+  MarkedText get marked => MarkedText.parse(text, marks);
 
   /// What it held, for an Undo that puts it back.
   DocBlock copy() => DocBlock(
@@ -98,6 +107,20 @@ class DocBlock {
     position = b.position;
     stamp = b.updatedAt;
   }
+
+  Block toBlock(String accountId, String noteId) => Block(
+    id: id,
+    accountId: accountId,
+    noteId: noteId,
+    kind: kind,
+    text: text,
+    marks: marks,
+    checked: checked,
+    indent: indent,
+    position: position,
+    createdAt: createdAt,
+    updatedAt: stamp,
+  );
 
   Map<String, Object?> row(String accountId, String noteId) => {
     'id': id,
@@ -184,9 +207,21 @@ class DocSave {
   }
 }
 
+/// A line copied inside KeepFlow: its words with their marks, and its kind, depth and tick.
+class DocLine {
+  final MarkedText text;
+  final String kind;
+  final int indent;
+  final bool checked;
+
+  const DocLine(this.text, {this.kind = BlockKind.text, this.indent = 0, this.checked = false});
+
+  factory DocLine.of(DocBlock b) => DocLine(b.marked, kind: b.kind, indent: b.indent, checked: b.checked);
+}
+
 /// What a merge changed on screen.
 class Merged {
-  /// Blocks whose text is new here, by id.
+  /// Blocks whose words or marks are new here, by id.
   final Set<String> texts;
   final bool order;
   final bool title;
@@ -225,7 +260,8 @@ class ViewRow {
   int get hashCode => Object.hash(block, depth, list, ticked, folded);
 
   @override
-  String toString() => isBlock ? 'ViewRow($block, $depth)' : 'ViewRow.ticked($list, $ticked${folded ? ', folded' : ''})';
+  String toString() =>
+      isBlock ? 'ViewRow($block, $depth)' : 'ViewRow.ticked($list, $ticked${folded ? ', folded' : ''})';
 }
 
 /// A note as it is being written: the title and the blocks in order, apart from any screen.
@@ -238,10 +274,23 @@ class NoteDoc {
   static const tooMany = LimitProblem('A note holds up to 2,000 lines. Start another note for the rest.');
   static const titleTooLong = LimitProblem('A title holds up to 10,000 characters.');
   static const tooDeep = LimitProblem('A list goes three levels deep, no further.');
-  static const notUnder = LimitProblem('An item goes at most one level further in than the item above it.');
+  static const notUnder = LimitProblem(
+    'Items go in under items, and bullets and numbers under bullets and numbers, one level at a time.',
+  );
 
   /// Typed at the start of a line, each makes it an item.
   static const boxes = ['[] ', '[ ] '];
+
+  /// Typed at the start of a line of text, each makes it the kind beside it and goes.
+  static const shortcuts = [
+    ('[] ', BlockKind.check),
+    ('[ ] ', BlockKind.check),
+    ('## ', BlockKind.h2),
+    ('# ', BlockKind.h1),
+    ('- ', BlockKind.bullet),
+    ('* ', BlockKind.bullet),
+    ('1. ', BlockKind.number),
+  ];
 
   final String id;
   final String accountId;
@@ -266,16 +315,8 @@ class NoteDoc {
   final _pending = <String, Block>{};
   (String, String)? _pendingTitle;
 
-  NoteDoc._(
-    this.id,
-    this.accountId,
-    this.categoryId,
-    this.title,
-    this.blocks,
-    this.exists,
-    this.noteStamp,
-    this._newId,
-  ) : _titleStamp = noteStamp;
+  NoteDoc._(this.id, this.accountId, this.categoryId, this.title, this.blocks, this.exists, this.noteStamp, this._newId)
+    : _titleStamp = noteStamp;
 
   /// [list]: its first line is an item.
   factory NoteDoc.fresh({
@@ -310,8 +351,7 @@ class NoteDoc {
   }
 
   /// No words. A block of a kind this version does not know is never taken for empty.
-  bool get isEmpty =>
-      title.trim().isEmpty && blocks.every((b) => BlockKind.wordsOnly(b.kind) && b.text.trim().isEmpty);
+  bool get isEmpty => title.trim().isEmpty && blocks.every((b) => BlockKind.wordsOnly(b.kind) && b.text.trim().isEmpty);
   bool get dirty => _titleDirty || _dirty.isNotEmpty || _removed.isNotEmpty;
 
   int indexOf(String blockId) => blocks.indexWhere((b) => b.id == blockId);
@@ -339,18 +379,39 @@ class NoteDoc {
     _words = true;
   }
 
-  void setText(int i, String text) {
-    if (text.length > maxChars) throw tooLong;
+  /// Block [i]'s words become [text]; its marks move with the letters they were on.
+  void setText(int i, String text) => setMarked(i, blocks[i].marked.edit(text));
+
+  void setMarked(int i, MarkedText m) {
+    if (m.text.length > maxChars) throw tooLong;
     final b = blocks[i];
-    if (b.text == text) return;
-    b.text = text;
+    final marks = m.json;
+    if (b.text == m.text && b.marks == marks) return;
+    b
+      ..text = m.text
+      ..marks = marks;
     _touch(b);
   }
 
-  /// Enter: the text after [offset] becomes a new block below, with the cursor at its start.
+  /// Line [i] as it was before a change that Undo takes back: its kind, words and marks.
+  void restoreLine(int i, DocLine was) {
+    final b = blocks[i];
+    setMarked(i, was.text);
+    final checked = was.kind == BlockKind.check && was.checked;
+    if (b.kind == was.kind && b.indent == was.indent && b.checked == checked) return;
+    b
+      ..kind = was.kind
+      ..indent = BlockKind.listed(was.kind) ? was.indent : 0
+      ..checked = checked;
+    _touch(b);
+    _fitDepths(i + 1);
+  }
+
+  /// Enter: the text after [offset] becomes a new block below, with the cursor at its start. Its marks go with it.
   Caret split(int i, int offset) {
-    final text = blocks[i].text;
-    return _lines(i, [text.substring(0, offset), text.substring(offset)], 1, 0);
+    final m = blocks[i].marked;
+    final (a, b) = m.split(m.letterOf(offset));
+    return _lines(i, [a, b], 1, 0);
   }
 
   /// Backspace at the start of block [i]: it joins the one before, and the cursor sits where they meet.
@@ -380,7 +441,10 @@ class NoteDoc {
       return Caret(bi > ai ? bi - 1 : bi, 0);
     }
     if (b.text.isNotEmpty) {
-      a.text += b.text;
+      final joined = a.marked + b.marked;
+      a
+        ..text = joined.text
+        ..marks = joined.json;
       _touch(a);
     }
     _drop(bi);
@@ -422,28 +486,33 @@ class NoteDoc {
     blocks.sort(_compare);
   }
 
-  /// [text] put in place of [start] to [end] of block [i], in one step: each of its lines is a block.
+  /// [text] put in place of [start] to [end] of block [i], in one step: each of its lines is a block. It comes
+  /// as plain words.
   Caret paste(int i, int start, int end, String text) {
-    final old = blocks[i].text;
+    final old = blocks[i].marked;
     final lines = _split(text);
-    final first = old.substring(0, start) + lines.first;
+    final first = old.text.substring(0, start) + lines.first;
     final caretInLast = lines.length == 1 ? first.length : lines.last.length;
-    final all = [first, ...lines.skip(1)];
-    all[all.length - 1] += old.substring(end);
+    final all = old.replace(old.letterOf(start), old.letterOf(end), text, on: const {}).lines();
     return _lines(i, all, all.length - 1, caretInLast);
   }
 
   /// A field's new text that holds line breaks (Enter, or a paste): each line is a block. [cursor] is the offset in
   /// [text].
-  Caret splitLines(int i, String text, int cursor) {
-    final lines = _split(text);
-    var offset = _normal(text.substring(0, cursor.clamp(0, text.length))).length;
+  Caret splitLines(int i, String text, int cursor) =>
+      splitMarked(i, blocks[i].marked.edit(text, cursor: cursor), cursor);
+
+  /// As [splitLines], with the marks the field holds. [styles], one for each line, gives lines copied inside
+  /// KeepFlow their own kind; a null keeps the kind of the line they come from.
+  Caret splitMarked(int i, MarkedText m, int cursor, {List<DocLine?>? styles}) {
+    final lines = m.lines();
+    var offset = _normal(m.text.substring(0, cursor.clamp(0, m.text.length))).length;
     var line = 0;
-    while (line < lines.length - 1 && offset > lines[line].length) {
-      offset -= lines[line].length + 1;
+    while (line < lines.length - 1 && offset > lines[line].text.length) {
+      offset -= lines[line].text.length + 1;
       line++;
     }
-    return _lines(i, lines, line, offset);
+    return _lines(i, lines, line, offset, styles);
   }
 
   static String _normal(String text) => text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
@@ -452,10 +521,12 @@ class NoteDoc {
 
   /// Block [i] becomes [lines], the cursor in the line at [line], at [offset]. Block [i] keeps the first line, or
   /// the last when the first is empty (Enter at the start of a line), so a line's id stays with its words; the
-  /// others are new blocks above and below it.
-  Caret _lines(int i, List<String> lines, int line, int offset) {
-    // Enter in an empty item steps out a level, and at the top turns it into text.
-    if (blocks[i].isItem && blocks[i].text.isEmpty && lines.length == 2 && lines.every((l) => l.isEmpty)) {
+  /// others are new blocks above and below it. A new line takes the kind of block [i], or its own from [styles];
+  /// one left empty by Enter on a heading is text.
+  Caret _lines(int i, List<MarkedText> lines, int line, int offset, [List<DocLine?>? styles]) {
+    // Enter in an empty list line steps out a level, and at the top turns it into text.
+    final plainEnter = lines.length == 2 && lines.every((l) => l.text.isEmpty) && styles == null;
+    if (blocks[i].isListed && blocks[i].text.isEmpty && plainEnter) {
       if (blocks[i].indent > 0) {
         indent(i, -1);
       } else {
@@ -463,35 +534,81 @@ class NoteDoc {
       }
       return Caret(i, 0);
     }
-    if (lines.any((l) => l.length > maxChars)) throw tooLong;
+    if (lines.any((l) => l.text.length > maxChars)) throw tooLong;
     if (blocks.length + lines.length - 1 > maxBlocks) throw tooMany;
     final start = i;
-    final keep = lines.first.isEmpty && lines.last.isNotEmpty ? lines.length - 1 : 0;
+    final keep = lines.first.text.isEmpty && lines.last.text.isNotEmpty ? lines.length - 1 : 0;
     final b = blocks[i];
-    if (b.text != lines[keep]) {
-      b.text = lines[keep];
+    final kind = b.kind;
+    final depth = b.indent;
+    DocLine? styleOf(int k) => styles == null || k >= styles.length ? null : styles[k];
+    final m = lines[keep];
+    final marks = m.json;
+    if (b.text != m.text || b.marks != marks) {
+      b
+        ..text = m.text
+        ..marks = marks;
       _touch(b);
     }
-    List<DocBlock> make(Iterable<String> texts, List<double> at) => [
-      for (final (k, line) in texts.indexed)
-        DocBlock(id: _newId(), kind: b.kind, indent: b.indent, text: line, position: at[k], createdAt: isoNow()),
+    if (styleOf(keep) case final s?) _style(b, s);
+    final made = <DocBlock>[];
+    List<DocBlock> make(Iterable<MarkedText> texts, List<double> at) => [
+      for (final (k, l) in texts.indexed)
+        DocBlock(
+          id: _newId(),
+          kind: BlockKind.heading(kind) && l.text.isEmpty ? BlockKind.text : kind,
+          indent: depth,
+          text: l.text,
+          marks: l.json,
+          position: at[k],
+          createdAt: isoNow(),
+        ),
     ];
     if (keep > 0) {
       final r = Positions.insert(i > 0 ? blocks[i - 1].position : null, _run(i), keep);
       _place(r.moved);
-      final made = make(lines.take(keep), r.fresh);
-      blocks.insertAll(i, made);
-      made.forEach(_touch);
+      final above = make(lines.take(keep), r.fresh);
+      blocks.insertAll(i, above);
+      made.addAll(above);
       i += keep;
     }
     if (keep < lines.length - 1) {
       final r = Positions.insert(b.position, _run(i + 1), lines.length - 1 - keep);
       _place(r.moved);
-      final made = make(lines.skip(keep + 1), r.fresh);
-      blocks.insertAll(i + 1, made);
-      made.forEach(_touch);
+      final below = make(lines.skip(keep + 1), r.fresh);
+      blocks.insertAll(i + 1, below);
+      made.addAll(below);
     }
+    for (final (k, n) in made.indexed) {
+      final s = styleOf(k < keep ? k : k + 1);
+      if (s != null) _style(n, s);
+      _touch(n);
+    }
+    if (styles != null) _fitDepths(start);
     return Caret(start + line, offset);
+  }
+
+  void _style(DocBlock b, DocLine s) {
+    b
+      ..kind = s.kind
+      ..indent = BlockKind.listed(s.kind) ? s.indent : 0
+      ..checked = s.kind == BlockKind.check && s.checked;
+    _touch(b);
+  }
+
+  /// Lines pasted with their depth go at most one level under the list line above them.
+  /// Lines from [from] on that sit further in than the line above allows come out to where they fit.
+  void _fitDepths(int from) {
+    for (var k = math.max(0, from); k < blocks.length; k++) {
+      final b = blocks[k];
+      if (!b.isListed) continue;
+      final most = k > 0 && blocks[k - 1].holds(b) ? blocks[k - 1].indent + 1 : 0;
+      final fit = math.max(0, math.min(b.indent, math.min(most, BlockKind.maxIndent)));
+      if (fit != b.indent) {
+        b.indent = fit;
+        _mark(b);
+      }
+    }
   }
 
   List<(String, double)> _run(int from) => [for (final b in blocks.skip(from)) (b.id, b.position)];
@@ -517,23 +634,23 @@ class NoteDoc {
 
   // ------------------------------------------------------------------ lists
 
-  /// The end (not included) of item [i]'s children: the items after it that are indented further.
+  /// The end (not included) of list line [i]'s children: the list lines after it that are indented further.
   int childrenEnd(int i) {
     final b = blocks[i];
     var end = i + 1;
-    if (!b.isItem) return end;
-    while (end < blocks.length && blocks[end].isItem && blocks[end].indent > b.indent) {
+    if (!b.isListed) return end;
+    while (end < blocks.length && b.holds(blocks[end]) && blocks[end].indent > b.indent) {
       end++;
     }
     return end;
   }
 
-  /// The items item [i] sits under, the nearest first.
+  /// The list lines line [i] sits under, the nearest first.
   List<int> parentsOf(int i) {
     final out = <int>[];
-    if (!blocks[i].isItem) return out;
+    if (!blocks[i].isListed) return out;
     var level = blocks[i].indent;
-    for (var k = i - 1; k >= 0 && blocks[k].isItem && level > 0; k--) {
+    for (var k = i - 1; k >= 0 && blocks[k].holds(blocks[i]) && level > 0; k--) {
       if (blocks[k].indent < level) {
         out.add(k);
         level = blocks[k].indent;
@@ -542,59 +659,73 @@ class NoteDoc {
     return out;
   }
 
-  /// Line [i] becomes [kind]. Text sits at the top and holds no tick.
-  void setKind(int i, String kind) {
+  /// Line [i] becomes [kind]. Only a list line has a depth, and only an item holds a tick. Lines from there on
+  /// that no longer fit under the line above come out ([fit] false when more kinds change first).
+  void setKind(int i, String kind, {bool fit = true}) {
     final b = blocks[i];
     if (b.kind == kind) return;
     b.kind = kind;
-    if (kind == BlockKind.text) {
-      b.indent = 0;
-      b.checked = false;
-    }
+    if (!BlockKind.listed(kind)) b.indent = 0;
+    if (kind != BlockKind.check) b.checked = false;
     _touch(b);
+    if (fit) _fitDepths(i);
   }
 
-  /// Lines [lines] (indexes) become items, or text when every one is an item already. A kind this version does
-  /// not know is left as it is.
-  void toggleItems(Iterable<int> lines) {
+  /// Lines [lines] (indexes) become [kind], or text when every one is [kind] already. A kind this version does not
+  /// know is left as it is.
+  void toggleKind(Iterable<int> lines, String kind) {
     final known = [
       for (final k in lines)
         if (BlockKind.wordsOnly(blocks[k].kind)) k,
     ];
-    final all = known.every((k) => blocks[k].isItem);
+    final all = known.every((k) => blocks[k].kind == kind);
     for (final k in known) {
-      setKind(k, all ? BlockKind.text : BlockKind.check);
+      setKind(k, all ? BlockKind.text : kind, fit: false);
     }
+    if (known.isNotEmpty) _fitDepths(known.reduce(math.min));
   }
 
-  /// Every line of text with words in it becomes an item.
+  void toggleItems(Iterable<int> lines) => toggleKind(lines, BlockKind.check);
+
+  /// Every line of text, bullet and numbered line with words in it becomes an item.
   void everyLineToItem() {
     for (final (k, b) in blocks.indexed) {
-      if (b.kind == BlockKind.text && b.text.trim().isNotEmpty) setKind(k, BlockKind.check);
+      final plain = b.kind == BlockKind.text || b.kind == BlockKind.bullet || b.kind == BlockKind.number;
+      if (plain && b.text.trim().isNotEmpty) setKind(k, BlockKind.check, fit: false);
     }
+    _fitDepths(0);
   }
 
   void itemsToText() {
     for (final (k, b) in blocks.indexed) {
-      if (b.isItem) setKind(k, BlockKind.text);
+      if (b.isItem) setKind(k, BlockKind.text, fit: false);
     }
+    _fitDepths(0);
   }
 
-  /// [text] typed into line [i]: "[] " or "[ ] " just typed at the start of a line of text makes it an item and
-  /// goes. Gives how many letters went from the start.
-  int typed(int i, String text) {
+  /// [text] typed into line [i]: one of [shortcuts] just typed at the start of a line of text makes it that kind
+  /// and goes. Gives how many letters went from the start. Not for a paste ([shortcut] false), whose "- " stays.
+  int typed(int i, String text) => typedMarked(i, blocks[i].marked.edit(text));
+
+  int typedMarked(int i, MarkedText m, {bool shortcut = true}) {
     final b = blocks[i];
-    if (b.kind == BlockKind.text) {
-      for (final box in boxes) {
-        if (text.startsWith(box) && !b.text.startsWith(box)) {
-          setText(i, text.substring(box.length));
-          setKind(i, BlockKind.check);
-          return box.length;
+    if (shortcut && b.kind == BlockKind.text) {
+      for (final (typed, kind) in shortcuts) {
+        if (m.text.startsWith(typed) && !b.text.startsWith(typed)) {
+          setMarked(i, m.slice(typed.length));
+          setKind(i, kind);
+          return typed.length;
         }
       }
     }
-    setText(i, text);
+    setMarked(i, m);
     return 0;
+  }
+
+  /// Undo right after a shortcut: line [i] is text again, with what was typed back at its start.
+  void untype(int i, String typed) {
+    setMarked(i, MarkedText(typed) + blocks[i].marked);
+    setKind(i, BlockKind.text);
   }
 
   /// Ticks or unticks item [i] (the other way from now when [to] is null) with its children. Unticking it
@@ -640,10 +771,10 @@ class NoteDoc {
   }
 
   /// Tab (+1) and Shift+Tab (-1): item [i] and its children a level in or out. Throws [tooDeep] past three levels,
-  /// and [notUnder] further in than one level below the line that shows above it in [mode].
+  /// and [notUnder] further in than one level below the line of its own list that shows above it in [mode].
   void indent(int i, int by, {String mode = CheckedMode.stay}) {
     final b = blocks[i];
-    if (!b.isItem || by == 0) return;
+    if (!b.isListed || by == 0) return;
     var from = i;
     var end = childrenEnd(i);
     if (by < 0) {
@@ -656,7 +787,7 @@ class NoteDoc {
       while (j >= 0 && _apart(i, j, mode)) {
         j--;
       }
-      final above = j >= 0 && blocks[j].isItem ? blocks[j].indent : -1;
+      final above = j >= 0 && blocks[j].holds(b) ? blocks[j].indent : -1;
       if (b.indent + by > above + 1) throw notUnder;
       // In under the line that shows above it, not under items that show elsewhere.
       if (j + 1 < i) {
@@ -717,11 +848,9 @@ class NoteDoc {
     final run = blocks.sublist(from, end);
     final rest = [...blocks.take(from), ...blocks.skip(end)];
     final at = to > from ? to - run.length : to;
-    final r = Positions.insert(
-      at > 0 ? rest[at - 1].position : null,
-      [for (final b in rest.skip(at)) (b.id, b.position)],
-      run.length,
-    );
+    final r = Positions.insert(at > 0 ? rest[at - 1].position : null, [
+      for (final b in rest.skip(at)) (b.id, b.position),
+    ], run.length);
     for (final (k, b) in run.indexed) {
       b.position = r.fresh[k];
       _mark(b);
@@ -731,13 +860,13 @@ class NoteDoc {
       ..addAll([...rest.take(at), ...run, ...rest.skip(at)]);
     _place(r.moved);
     final head = run.first;
-    if (head.isItem) {
-      final above = at > 0 && blocks[at - 1].isItem ? blocks[at - 1].indent + 1 : 0;
+    if (head.isListed) {
+      final above = at > 0 && blocks[at - 1].holds(head) ? blocks[at - 1].indent + 1 : 0;
       final want = math.min(depth ?? head.indent, math.min(above, BlockKind.maxIndent));
       final by = want - head.indent;
       if (by != 0) {
         for (final b in run) {
-          if (!b.isItem) continue;
+          if (!b.isListed) continue;
           b.indent = (b.indent + by).clamp(0, BlockKind.maxIndent);
           _mark(b);
         }
@@ -747,9 +876,7 @@ class NoteDoc {
   }
 
   /// Item [i] and its children out of the note. Gives copies of what went, for Undo.
-  List<DocBlock> removeItem(int i) => removeWhere(
-    {for (var k = i; k < childrenEnd(i); k++) blocks[k].id},
-  );
+  List<DocBlock> removeItem(int i) => removeWhere({for (var k = i; k < childrenEnd(i); k++) blocks[k].id});
 
   /// Every ticked item out of the note. Gives copies of what went, for Undo.
   List<DocBlock> removeTicked() => removeWhere({
@@ -817,7 +944,7 @@ class NoteDoc {
     var i = 0;
     while (i < blocks.length) {
       if (!blocks[i].isItem) {
-        rows.add(ViewRow.block(i, 0));
+        rows.add(ViewRow.block(i, blocks[i].level.clamp(0, BlockKind.maxIndent)));
         i++;
         continue;
       }
@@ -956,7 +1083,7 @@ class NoteDoc {
         continue;
       }
       if (local.position != r.position) order = true;
-      if (local.text != r.text) texts.add(r.id);
+      if (local.text != r.text || local.marks != r.marks || local.kind != r.kind) texts.add(r.id);
       local.take(r);
     }
     if (order) blocks.sort(_compare);
@@ -1007,7 +1134,7 @@ class NoteDoc {
       return const Merged({}, true, false);
     }
     final moved = local.position != p.position;
-    final text = local.text != p.text;
+    final text = local.text != p.text || local.marks != p.marks || local.kind != p.kind;
     local.take(p);
     if (moved) blocks.sort(_compare);
     return Merged({if (text) focus}, moved, false);

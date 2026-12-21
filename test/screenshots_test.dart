@@ -17,6 +17,7 @@ import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
@@ -215,6 +216,60 @@ Future<Map<String, Object>> _lists(AppController app) async {
   await _list(app, shop, 'For the party', ['Saturday at seven', '[x] Balloons', '[x] Candles', '[x] Cake']);
   await _note(app, shop, 'Gift ideas', ['A good pen for Sara', 'Tea set']);
   return {'shop': shop, 'mixed': mixed, 'levels': levels, 'bottom': bottom};
+}
+
+/// Ideas holds a note with every kind of line and mark, beside a plain one and a list.
+Future<Map<String, Object>> _formatting(AppController app) async {
+  final work = Place.top(app.accounts.firstWhere((a) => a.name == 'Work').id);
+  final c = app.tree.children(work).firstWhere((c) => c.name == 'Ideas');
+  final ideas = Place.sub(c.accountId, c.id);
+  final doc = NoteDoc.fresh(
+    id: AppRepository.newId(),
+    accountId: ideas.accountId!,
+    categoryId: ideas.categoryId,
+    newId: AppRepository.newId,
+  )..setTitle('Launch plan');
+  final lines = [
+    (BlockKind.h1, 0, 'Goals'),
+    (BlockKind.text, 0, 'Ship the new app by the end of March, and keep it simple.'),
+    (BlockKind.h2, 0, 'Before we start'),
+    (BlockKind.text, 0, 'Read the brief, and the notes on www.example.com/launch first.'),
+    (BlockKind.bullet, 0, 'Design'),
+    (BlockKind.bullet, 1, 'Colours'),
+    (BlockKind.bullet, 1, 'Icons for every screen'),
+    (BlockKind.bullet, 0, 'Build'),
+    (BlockKind.number, 0, 'Write the plan'),
+    (BlockKind.number, 1, 'Ask Sara'),
+    (BlockKind.number, 1, 'Check the budget'),
+    (BlockKind.number, 0, 'Start work'),
+    (BlockKind.text, 0, 'Old idea: a paid plan. Underlined words stand out.'),
+    (BlockKind.check, 0, 'Call the printer'),
+    (BlockKind.check, 0, 'Book the room'),
+  ];
+  doc.paste(0, 0, 0, [for (final l in lines) l.$3].join('\n'));
+  for (final (k, l) in lines.indexed) {
+    doc.blocks[k]
+      ..kind = l.$1
+      ..indent = l.$2
+      ..checked = k == 14;
+  }
+  void mark(int k, String words, String kind, [String? url]) {
+    final m = doc.blocks[k].marked;
+    final at = m.text.indexOf(words);
+    doc.setMarked(k, m.add(kind, at, at + words.length, url));
+  }
+
+  mark(1, 'end of March', MarkKind.bold);
+  mark(1, 'keep it simple', MarkKind.italic);
+  mark(3, 'the brief', MarkKind.link, 'https://example.com/brief');
+  mark(12, 'a paid plan', MarkKind.strike);
+  mark(12, 'Underlined', MarkKind.underline);
+  mark(13, 'printer', MarkKind.bold);
+  await app.saveDoc(doc.takeSave()!);
+  final plan = (await app.notes.note(doc.id))!;
+  await app.pinNote(plan, true);
+  await _note(app, ideas, 'Plain one', ['A line with no marks', 'And another']);
+  return {'ideas': ideas, 'plan': plan};
 }
 
 /// Work holds notes of every kind; Reading holds 250, for the pages.
@@ -513,6 +568,38 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(RegExp('^New list')));
     await _shot(tester, 'list_new_$tag');
+  });
+
+  scene('formatting', (tester, tag, phone, dark) async {
+    final (s, a, made) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      return (s, a, await _formatting(a));
+    }))!;
+    final ideas = made['ideas']! as Place;
+    final plan = made['plan']! as Note;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(ideas)));
+    await _shot(tester, 'format_cards_$tag');
+
+    go(tester, Routes.place(ideas, note: plan.id));
+    await _shot(tester, 'format_note_$tag');
+
+    // The cursor inside the bold words: Bold shows as on.
+    final line = find.byWidgetPredicate((w) => w is TextField && (w.controller?.text.startsWith('Ship') ?? false));
+    final field = tester.widget<TextField>(line);
+    await tester.showKeyboard(line);
+    field.controller!.selection = const TextSelection.collapsed(offset: 33);
+    await _shot(tester, 'format_bold_on_$tag');
+
+    // Words selected, then Link.
+    field.controller!.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(RegExp('^Link')));
+    await _shot(tester, 'format_link_$tag');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('More'));
+    await _shot(tester, 'format_more_$tag');
   });
 
   scene('welcome', (tester, tag, phone, dark) async {

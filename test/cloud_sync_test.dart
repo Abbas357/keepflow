@@ -7,6 +7,7 @@ import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -69,7 +70,8 @@ class _FakeCloud {
     final fresh = old == null;
     final stamped = const {'notes', 'note_blocks'}.contains(table);
     // As 0002_notes.sql: the device's changed_at decides, and updated_at is the cloud's own.
-    final older = stamped && old != null && DateTime.parse(row['changed_at']).isBefore(DateTime.parse(old['changed_at']));
+    final older =
+        stamped && old != null && DateTime.parse(row['changed_at']).isBefore(DateTime.parse(old['changed_at']));
     tables[table]![row['id'] as String] = {...?old, if (!older) ...row, 'updated_at': _now()};
     if (table == 'accounts' && fresh) {
       final id = 'member-${++_ids}';
@@ -279,7 +281,11 @@ class _Device {
 
   /// Opens the note as the editor does, lets [edit] change it, and saves it.
   Future<void> edit(String noteId, void Function(NoteDoc doc) edit) async {
-    final doc = NoteDoc.load((await app.notes.note(noteId))!, await app.notes.blocks(noteId), newId: AppRepository.newId);
+    final doc = NoteDoc.load(
+      (await app.notes.note(noteId))!,
+      await app.notes.blocks(noteId),
+      newId: AppRepository.newId,
+    );
     edit(doc);
     final (stamps, stamp) = await app.saveDoc(doc.takeSave()!);
     doc.saved(stamps, stamp);
@@ -403,14 +409,20 @@ void main() {
 
     // Both offline now.
     // Lines added with Enter at the end of "three", which stays the line it was.
-    await phone.edit(doc.id, (d) => d
-      ..setText(0, 'one, on the phone')
-      ..split(2, 5)
-      ..setText(3, 'added on the phone'));
-    await laptop.edit(doc.id, (d) => d
-      ..setText(2, 'three, on the laptop')
-      ..split(2, 20)
-      ..setText(3, 'added on the laptop'));
+    await phone.edit(
+      doc.id,
+      (d) => d
+        ..setText(0, 'one, on the phone')
+        ..split(2, 5)
+        ..setText(3, 'added on the phone'),
+    );
+    await laptop.edit(
+      doc.id,
+      (d) => d
+        ..setText(2, 'three, on the laptop')
+        ..split(2, 20)
+        ..setText(3, 'added on the laptop'),
+    );
 
     for (final device in [phone, laptop, phone]) {
       sync = await device.signIn(_ali);
@@ -473,6 +485,39 @@ void main() {
     expect(await laptop.ticked(doc.id), ['milk', 'eggs']);
     // A tick changes the item's row only.
     expect(cloud.tables['notes']![doc.id]!['changed_at'], noteChanged);
+  });
+
+  test('formatting and line kinds reach a second device as they were written', () async {
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final top = Place.top(phone.app.accounts.single.id);
+    final doc = NoteDoc.fresh(id: AppRepository.newId(), accountId: top.accountId!, newId: AppRepository.newId)
+      ..setTitle('Plan');
+    doc.paste(0, 0, 0, 'Goals\nShip it bold\nfirst\nsecond');
+    doc
+      ..setKind(0, BlockKind.h1)
+      ..setMarked(
+        1,
+        MarkedText('Ship it bold', [
+          const Mark(MarkKind.bold, 8, 12),
+          const Mark(MarkKind.link, 0, 4, 'https://a.example'),
+        ]),
+      )
+      ..setKind(2, BlockKind.bullet)
+      ..setKind(3, BlockKind.number);
+    await phone.app.saveDoc(doc.takeSave()!);
+    await sync.sync();
+    sync.dispose();
+
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_ali);
+    sync.dispose();
+    final blocks = await laptop.app.notes.blocks(doc.id);
+    expect(
+      [for (final b in blocks) '${b.kind} ${b.text}'],
+      ['h1 Goals', 'text Ship it bold', 'bullet first', 'number second'],
+    );
+    expect(MarkedText.parse(blocks[1].text, blocks[1].marks), doc.blocks[1].marked);
   });
 
   test('a cloud without the checked_mode column keeps syncing; a note that needs it waits for its migration', () async {

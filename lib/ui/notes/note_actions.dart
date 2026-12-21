@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/category_icons.dart';
@@ -6,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../../state/note_writers.dart';
 import '../home/category_sheet.dart';
 import '../widgets/common.dart';
 
@@ -185,25 +187,37 @@ Future<void> moveNote(BuildContext context, Note n) async {
   if (context.mounted) toast(context, 'Moved to "${app.tree.name(to)}"');
 }
 
-/// Pin, colour, move, archive and delete, from a card's menu.
+/// The note as Markdown or as plain text, on the clipboard.
+Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) async {
+  final blocks = await context.read<AppController>().notes.blocks(n.id);
+  final text = markdown ? noteToMarkdown(n.title, blocks) : noteToPlainText(n.title, blocks);
+  await Clipboard.setData(ClipboardData(text: text));
+  if (context.mounted) toast(context, markdown ? 'Copied as Markdown' : 'Copied as plain text');
+}
+
+/// Pin, colour, move, archive and delete, from a card's menu, and copying it, which a viewer can do too.
 Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at}) async {
   final app = context.read<AppController>();
-  if (!(app.tree.account(n.accountId)?.canEdit ?? false)) return;
+  final edit = app.tree.account(n.accountId)?.canEdit ?? false;
   final actions = <(IconData, String, Future<void> Function())>[
-    if (n.archivedAt == null)
+    if (edit && n.archivedAt == null)
       (
         n.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
         n.pinned ? 'Unpin' : 'Pin',
         () => app.pinNote(n, !n.pinned),
       ),
-    (Icons.palette_outlined, 'Colour', () => colourNote(context, n)),
-    (Icons.drive_file_move_outline, 'Move to', () => moveNote(context, n)),
-    (
-      n.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
-      n.archivedAt == null ? 'Archive' : 'Unarchive',
-      () => archiveNote(context, n),
-    ),
-    (Icons.delete_outline_rounded, 'Delete', () => trashNote(context, n)),
+    if (edit) ...[
+      (Icons.palette_outlined, 'Colour', () => colourNote(context, n)),
+      (Icons.drive_file_move_outline, 'Move to', () => moveNote(context, n)),
+      (
+        n.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
+        n.archivedAt == null ? 'Archive' : 'Unarchive',
+        () => archiveNote(context, n),
+      ),
+      (Icons.delete_outline_rounded, 'Delete', () => trashNote(context, n)),
+    ],
+    (Icons.code_rounded, 'Copy as Markdown', () => copyNoteAs(context, n, markdown: true)),
+    (Icons.short_text_rounded, 'Copy as plain text', () => copyNoteAs(context, n, markdown: false)),
   ];
 
   final int? chosen;

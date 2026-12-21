@@ -7,6 +7,7 @@ import '../../core/utils/platform.dart';
 import '../../core/utils/responsive.dart';
 import '../../state/settings_controller.dart';
 import '../notes/new_note.dart';
+import '../notes/note_editor.dart';
 import 'app_menu.dart';
 import 'menu_search.dart';
 
@@ -83,10 +84,8 @@ class _SidebaredState extends State<_Sidebared> {
   /// Listened to globally so the shortcuts work whatever has focus.
   bool _onKey(KeyEvent e) {
     if (e is! KeyDownEvent) return false;
-    final ctrl =
-        HardwareKeyboard.instance.isControlPressed ||
-        HardwareKeyboard.instance.isMetaPressed;
-    if (!ctrl || !mounted) return false;
+    final ctrl = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+    if (!ctrl || !mounted || NoteEditor.takes(e.logicalKey)) return false;
     if (e.logicalKey == LogicalKeyboardKey.keyK) {
       // Only when no popup is already open over the page.
       if (ModalRoute.of(context)?.isCurrent ?? true) showMenuSearch(context);
@@ -152,18 +151,12 @@ class _SidebaredState extends State<_Sidebared> {
       child: Row(
         children: [
           AnimatedContainer(
-            duration: _dragging
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
+            duration: _dragging ? Duration.zero : const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
             width: width,
             child: Material(
               color: scheme.surface,
-              child: AppSidebar(
-                location: widget.location,
-                collapsed: _collapsed,
-                onToggle: _toggle,
-              ),
+              child: AppSidebar(location: widget.location, collapsed: _collapsed, onToggle: _toggle),
             ),
           ),
           MouseRegion(
@@ -186,9 +179,7 @@ class _SidebaredState extends State<_Sidebared> {
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 120),
                       width: edgeActive ? 3 : 1,
-                      color: edgeActive
-                          ? scheme.primary.withValues(alpha: 0.6)
-                          : c.hairline,
+                      color: edgeActive ? scheme.primary.withValues(alpha: 0.6) : c.hairline,
                     ),
                   ),
                 ),
@@ -281,10 +272,7 @@ class AppSidebar extends StatelessWidget {
                   child: MenuList(location: location),
                 ),
               ),
-              if (footer) ...[
-                line,
-                const Padding(padding: EdgeInsets.all(8), child: ProfileFooter()),
-              ],
+              if (footer) ...[line, const Padding(padding: EdgeInsets.all(8), child: ProfileFooter())],
             ],
           ),
         );

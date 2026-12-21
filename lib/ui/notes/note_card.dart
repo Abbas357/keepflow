@@ -9,6 +9,8 @@ import '../../core/utils/responsive.dart';
 import '../../core/utils/text_direction.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../../state/marked_text.dart';
+import 'marked_field.dart';
 
 /// One note in a list: its title and first lines, in its colour.
 class NoteCard extends StatefulWidget {
@@ -58,9 +60,11 @@ class _NoteCardState extends State<NoteCard> {
     final ink = swatch?.ink ?? scheme.onSurface;
     final soft = swatch == null ? tone.muted : swatch.ink.withValues(alpha: 0.8);
     final fallback = Directionality.of(context);
+    final all = widget.item.lines;
+    final numbers = BlockKind.numbers([for (final l in all) (l.kind, l.indent)]);
     final lines = [
-      for (final l in widget.item.lines)
-        if (l.text.trim().isNotEmpty) l,
+      for (final (k, l) in all.indexed)
+        if (l.text.trim().isNotEmpty) (l, numbers[k]),
     ].take(widget.asList ? 3 : 8);
     final touch = context.isPhone || !isDesktopLike;
     final canTick =
@@ -83,24 +87,27 @@ class _NoteCardState extends State<NoteCard> {
               style: t.titleSmall?.copyWith(color: ink, fontWeight: FontWeight.w600),
             ),
           ),
-        for (final l in lines)
+        for (final (l, n) in lines)
           if (l.isItem)
             _CardItem(
               line: l,
               ink: ink,
               box: swatch?.ink ?? scheme.primary,
               soft: soft,
+              link: swatch?.ink ?? scheme.primary,
               oneLine: widget.asList,
               direction: directionOf(l.text, fallback),
               onTick: canTick ? () => widget.onTick!(l) : null,
             )
           else
-            Text(
-              l.text,
-              maxLines: widget.asList ? 1 : 2,
-              overflow: TextOverflow.ellipsis,
-              textDirection: directionOf(l.text, fallback),
-              style: t.bodyMedium?.copyWith(color: ink, height: 1.35),
+            _CardText(
+              line: l,
+              number: n,
+              ink: ink,
+              soft: soft,
+              link: swatch?.ink ?? scheme.primary,
+              oneLine: widget.asList,
+              direction: directionOf(l.text, fallback),
             ),
         if (note.title.trim().isEmpty && lines.isEmpty)
           Text(
@@ -449,12 +456,74 @@ class _PagedNotesState extends State<PagedNotes> {
   }
 }
 
+/// A line of a card that is not an item, its formatting in small: a heading a little heavier, a bullet or a
+/// number before a list line, and the marks in its words.
+class _CardText extends StatelessWidget {
+  final CardLine line;
+  final int number;
+  final Color ink;
+  final Color soft;
+  final Color link;
+  final bool oneLine;
+  final TextDirection direction;
+
+  const _CardText({
+    required this.line,
+    required this.number,
+    required this.ink,
+    required this.soft,
+    required this.link,
+    required this.oneLine,
+    required this.direction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final base = t.bodyMedium?.copyWith(color: ink, height: 1.35);
+    final style = switch (line.kind) {
+      BlockKind.h1 => base?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700),
+      BlockKind.h2 => base?.copyWith(fontWeight: FontWeight.w700),
+      _ => base,
+    };
+    final words = Text.rich(
+      markedSpan(MarkedText.parse(line.text, line.marks), style, link: link),
+      maxLines: oneLine ? 1 : 2,
+      overflow: TextOverflow.ellipsis,
+      textDirection: direction,
+    );
+    final mark = switch (line.kind) {
+      BlockKind.bullet => '•',
+      BlockKind.number => '$number.',
+      _ => null,
+    };
+    if (mark == null) return words;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: 14.0 * line.indent.clamp(0, BlockKind.maxIndent), bottom: 1),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 18),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: Text(mark, textAlign: TextAlign.end, style: style?.copyWith(color: soft)),
+            ),
+          ),
+          Expanded(child: words),
+        ],
+      ),
+    );
+  }
+}
+
 /// An item on a card: its box, which ticks it without opening the note, and its words.
 class _CardItem extends StatelessWidget {
   final CardLine line;
   final Color ink;
   final Color box;
   final Color soft;
+  final Color link;
   final bool oneLine;
   final TextDirection direction;
   final VoidCallback? onTick;
@@ -464,6 +533,7 @@ class _CardItem extends StatelessWidget {
     required this.ink,
     required this.box,
     required this.soft,
+    required this.link,
     required this.oneLine,
     required this.direction,
     required this.onTick,
@@ -497,17 +567,20 @@ class _CardItem extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(top: 1),
-              child: Text(
-                line.text,
+              child: Text.rich(
+                markedSpan(
+                  MarkedText.parse(line.text, line.marks),
+                  t.bodyMedium?.copyWith(
+                    color: line.checked ? ink.withValues(alpha: 0.55) : ink,
+                    height: 1.35,
+                    decoration: line.checked ? TextDecoration.lineThrough : null,
+                    decorationColor: ink.withValues(alpha: 0.55),
+                  ),
+                  link: link,
+                ),
                 maxLines: oneLine ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 textDirection: direction,
-                style: t.bodyMedium?.copyWith(
-                  color: line.checked ? ink.withValues(alpha: 0.55) : ink,
-                  height: 1.35,
-                  decoration: line.checked ? TextDecoration.lineThrough : null,
-                  decorationColor: ink.withValues(alpha: 0.55),
-                ),
               ),
             ),
           ),

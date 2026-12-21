@@ -101,7 +101,7 @@ class NoteRepository {
     for (final n in notes) {
       final open = n.checkedMode == CheckedMode.stay ? '' : "AND NOT (kind = '${BlockKind.check}' AND checked = 1)";
       batch.rawQuery(
-        '''SELECT id, kind, substr(text, 1, 300) AS text, checked, indent FROM note_blocks
+        '''SELECT id, kind, substr(text, 1, 300) AS text, marks, checked, indent FROM note_blocks
            WHERE note_id = ? AND deleted_at IS NULL $open ORDER BY position, id LIMIT $_previewLines''',
         [n.id],
       );
@@ -115,6 +115,7 @@ class NoteRepository {
               row['id'] as String,
               row['text'] as String? ?? '',
               kind: row['kind'] as String? ?? BlockKind.text,
+              marks: row['marks'] as String?,
               checked: (row['checked'] as int? ?? 0) == 1,
               indent: row['indent'] as int? ?? 0,
             ),
