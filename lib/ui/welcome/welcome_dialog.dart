@@ -10,10 +10,9 @@ import '../../state/settings_controller.dart';
 import '../parts.dart';
 import '../widgets/part.dart';
 import '../navigation/app_menu.dart';
-import '../widgets/currency_picker.dart';
 import '../widgets/google_button.dart';
 
-/// It can only be left through its buttons, which keep the currency showing.
+/// It can only be left through its buttons, so the choice between Google and offline is always made.
 Future<void> showWelcome(BuildContext context) {
   return showDialog(
     context: context,
@@ -33,15 +32,13 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
   static const _benefits = [
     'Keep your data after reinstalling the app or changing your phone',
     'See the same data on all your devices',
-    'Share an account and work on it with friends and family',
-    'Get a notification when someone adds, changes or removes an entry in a shared account',
+    'Share a category and work in it with friends and family',
+    'Get a notification when someone makes changes in a shared category',
   ];
 
   late final SettingsController _settings = context.read<SettingsController>();
   late final CloudSync? _cloud = context.read<CloudSync?>();
   late final _name = TextEditingController(text: _settings.name);
-  late final _address = TextEditingController(text: _settings.address);
-  final _currency = TextEditingController();
   bool _closed = false;
 
   @override
@@ -54,17 +51,12 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
   void dispose() {
     _cloud?.removeListener(_onCloud);
     _name.dispose();
-    _address.dispose();
-    _currency.dispose();
     super.dispose();
   }
 
   bool get _canSignIn => (_cloud?.available ?? false) && CloudConfig.signInSupported;
 
-  Future<void> _save() async {
-    await _settings.setProfile(name: _name.text, address: _address.text, phone: _settings.phone);
-    await _settings.keepCurrency();
-  }
+  Future<void> _save() => _settings.setName(_name.text);
 
   Future<void> _close() async {
     if (_closed) return;
@@ -90,7 +82,6 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = context.watch<SettingsController>();
     final t = Theme.of(context).textTheme;
     return PopScope(
       canPop: false,
@@ -110,32 +101,20 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
                     children: [
                       const Center(child: BrandMark(size: 44)),
                       const SizedBox(height: 10),
-                      Text('Welcome to Cash Flow', style: t.titleLarge, textAlign: TextAlign.center),
+                      Text('Welcome to KeepFlow', style: t.titleLarge, textAlign: TextAlign.center),
                       const SizedBox(height: 4),
                       Text(appTagline, style: t.bodyMedium, textAlign: TextAlign.center),
                       const SizedBox(height: 18),
                       TextField(
                         controller: _name,
                         textCapitalization: TextCapitalization.words,
-                        textInputAction: TextInputAction.next,
+                        textInputAction: TextInputAction.done,
                         decoration: const InputDecoration(
-                          labelText: 'Name or business name',
+                          labelText: 'Your name',
+                          helperText: 'Shown to the people you share categories with',
                           prefixIcon: Icon(Icons.person_outline_rounded),
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _address,
-                        minLines: 1,
-                        maxLines: 3,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: const InputDecoration(
-                          labelText: 'Address',
-                          prefixIcon: Icon(Icons.location_on_outlined),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      CurrencyPicker(settings: settings, controller: _currency, label: 'Currency'),
                       const SizedBox(height: 18),
                       if (_canSignIn) ...[
                         GoogleButton(onPressed: _continueWithGoogle),
@@ -161,7 +140,7 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
                             : const Text('Continue'),
                       ),
                       const SizedBox(height: 18),
-                      _OfflineNote(benefits: _canSignIn ? _benefits : const []),
+                      _OfflineNote(benefits: _canSignIn ? _benefits : const [], counted: _cloud?.available ?? false),
                     ],
                   ),
                 ),
@@ -177,7 +156,10 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
 class _OfflineNote extends StatelessWidget {
   final List<String> benefits;
 
-  const _OfflineNote({required this.benefits});
+  /// Whether this build reports the anonymous install count, which needs the cloud.
+  final bool counted;
+
+  const _OfflineNote({required this.benefits, required this.counted});
 
   @override
   Widget build(BuildContext context) {
@@ -199,7 +181,7 @@ class _OfflineNote extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Cash Flow works offline. Your entries are saved only on this device.',
+                  'KeepFlow works offline. Everything is saved on this device.',
                   style: t.bodyMedium,
                 ),
               ),
@@ -224,12 +206,14 @@ class _OfflineNote extends StatelessWidget {
                 ),
               ),
           ],
-          const SizedBox(height: 12),
-          Text(
-            'To count users per country, Cash Flow sends a random ID, your country, '
-            'currency and device type. Never your name or entries. You can delete it in Settings.',
-            style: t.bodySmall,
-          ),
+          if (counted) ...[
+            const SizedBox(height: 12),
+            Text(
+              'To count users per country, KeepFlow sends a random ID, your country and your device type. '
+              'Never your name or your notes. You can delete it in Settings.',
+              style: t.bodySmall,
+            ),
+          ],
           TextButton(
             style: TextButton.styleFrom(
               padding: EdgeInsets.zero,

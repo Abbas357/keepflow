@@ -60,7 +60,7 @@ class _InviteQrDialogState extends State<InviteQrDialog> {
       body = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_off_outlined, size: 40, color: context.cash.muted),
+          Icon(Icons.cloud_off_outlined, size: 40, color: context.tone.muted),
           const SizedBox(height: 12),
           Text('A QR code needs the internet. Check the connection and try again.',
               style: t.bodyMedium, textAlign: TextAlign.center),
@@ -86,7 +86,7 @@ class _InviteQrDialogState extends State<InviteQrDialog> {
           Text('"${widget.account.name}", ${widget.role.label.toLowerCase()}', style: t.titleSmall, textAlign: TextAlign.center),
           const SizedBox(height: 8),
           Text(
-            'In the Cash Flow app: Sharing, then Scan QR code. Or point any phone camera at it to open it in the browser.',
+            'In the KeepFlow app: Sharing, then Scan QR code. Or point any phone camera at it to open it in the browser.',
             style: t.bodySmall,
             textAlign: TextAlign.center,
           ),

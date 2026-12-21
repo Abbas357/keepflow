@@ -22,7 +22,7 @@ class AppShell extends StatelessWidget {
       return Row(
         children: [
           const SizedBox(width: 288, child: AppMenu(permanent: true)),
-          VerticalDivider(width: 1, color: context.cash.hairline),
+          VerticalDivider(width: 1, color: context.tone.hairline),
           Expanded(child: child),
         ],
       );
@@ -139,7 +139,7 @@ class _SidebaredState extends State<_Sidebared> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final c = context.cash;
+    final c = context.tone;
     final width = _collapsed ? SidebarSize.rail : _width;
     final edgeActive = _dragging || _hoverEdge;
 
@@ -218,7 +218,7 @@ class AppSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final c = context.cash;
+    final c = context.tone;
     final line = Divider(height: 1, color: c.hairline);
 
     final search = IconButton(
@@ -329,7 +329,7 @@ class _LogoButtonState extends State<_LogoButton> {
                 AnimatedOpacity(
                   opacity: button ? 1 : 0,
                   duration: time,
-                  child: SidebarIcon(color: context.cash.muted),
+                  child: SidebarIcon(color: context.tone.muted),
                 ),
               ],
             ),

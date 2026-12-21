@@ -1,55 +1,55 @@
 import 'package:keepflow/data/db/app_database.dart';
 import 'package:keepflow/data/models/models.dart';
-import 'package:keepflow/data/repositories/ledger_repository.dart';
+import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   sqfliteFfiInit();
 
-  late LedgerRepository repo;
+  late AppRepository repo;
 
   setUp(() async {
     final db = await AppDatabase.openWith(databaseFactoryFfi, inMemoryDatabasePath);
-    repo = LedgerRepository(db, const Actor('user-1', 'Ali'));
+    repo = AppRepository(db, const Actor('user-1', 'Ali'));
   });
 
   tearDown(() => repo.db.close());
 
   Future<List<(String, String)>> outbox() async => [
-    for (final r in await repo.db.query('sync_outbox', orderBy: 'seq'))
-      (r['tbl'] as String, r['op'] as String),
+    for (final r in await repo.db.query('sync_outbox', orderBy: 'seq')) (r['tbl'] as String, r['op'] as String),
   ];
 
-  test('every local write waits in the outbox for upload', () async {
-    final a = await repo.createAccount('Home');
-    final e = await repo.addEntry(
-      accountId: a.id,
-      type: EntryType.cashOut,
-      amount: 100,
-      note: 'Milk',
-      occurredAt: DateTime(2026, 10, 15),
-    );
-    await repo.updateEntry(e.copyWith(amount: 120));
+  test('every local write waits in the outbox, and Home\'s order of tiles does not', () async {
+    final a = await repo.createAccount('Work');
+    final b = await repo.createAccount('Home');
+    final c = await repo.createCategory(Place.top(a.id), name: 'Meetings', position: 1);
+    await repo.updateCategory(c.id, name: 'Meetings 2026');
+    await repo.createCategory(Place.sub(a.id, c.id), name: 'Weekly', position: 1);
 
     final queued = await outbox();
-    expect(queued.where((q) => q.$1 == 'accounts'), hasLength(1));
-    expect(queued.where((q) => q.$1 == 'account_members'), hasLength(1));
-    // Added then edited: still one upload of the latest row.
-    expect(queued.where((q) => q.$1 == 'entries'), hasLength(1));
-    expect(queued.where((q) => q.$1 == 'entry_changes'), hasLength(2));
+    expect(queued.where((q) => q.$1 == 'accounts'), hasLength(2));
+    expect(queued.where((q) => q.$1 == 'account_members'), hasLength(2));
+    // Added then renamed: still one upload of the latest row.
+    expect(queued.where((q) => q.$1 == 'categories'), hasLength(2));
     expect(queued.every((q) => q.$2 == 'upsert'), isTrue);
+
+    await repo.db.delete('sync_outbox');
+    await repo.orderAccounts([b.id, a.id]);
+    expect(await outbox(), isEmpty);
+    expect((await repo.accounts()).map((x) => x.name), ['Home', 'Work']);
   });
 
   test('removing a person queues a delete', () async {
     final a = await repo.createAccount('Flat');
-    await repo.invite(accountId: a.id, name: 'Sara', phone: '03001234567', role: AccountRole.viewer);
+    await repo.inviteByEmail(accountId: a.id, email: 'sara@example.com', role: AccountRole.viewer);
     await repo.db.delete('sync_outbox');
 
     final invited = (await repo.members(a.id)).firstWhere((m) => m.role == AccountRole.viewer);
     await repo.removeMember(invited);
 
     expect(await outbox(), contains(('account_members', 'delete')));
+    expect((await repo.accounts()).single.isShared, isFalse);
   });
 
   test('inviting by email waits as pending, and asks again after a decline', () async {
@@ -79,10 +79,30 @@ void main() {
         'created_at': isoNow(),
         'updated_at': isoNow(),
       });
+      await txn.insert('categories', {
+        'id': 'sub-from-cloud',
+        'account_id': 'from-cloud',
+        'name': 'Suppliers',
+        'position': 1,
+        'created_at': isoNow(),
+        'updated_at': isoNow(),
+      });
       await txn.delete('sync_meta', where: 'key = ?', whereArgs: ['applying']);
     });
 
     expect(await outbox(), isEmpty);
     expect((await repo.accounts()).single.name, 'Shop');
+    expect((await repo.categories()).single.name, 'Suppliers');
+  });
+
+  test('a fresh database is version 1 with the shell\'s tables only', () async {
+    expect(await repo.db.getVersion(), 1);
+    final tables = [
+      for (final r in await repo.db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      ))
+        r['name'],
+    ];
+    expect(tables, ['account_members', 'accounts', 'categories', 'sync_meta', 'sync_outbox']);
   });
 }

@@ -5,7 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../state/settings_controller.dart';
 
-/// Sends only a random id not tied to the person's account, never a name or an entry, and waits for the welcome popup.
+/// Sends only a random id not tied to the person's account, never a name or a note, and waits for the welcome popup.
 class InstallReport {
   final SettingsController settings;
   final Future<void> Function(Map<String, Object?> params) _send;
@@ -45,15 +45,13 @@ class InstallReport {
   Future<void> _check() async {
     if (_sending || !settings.onboarded || settings.installStatsOff) return;
     final country = settings.country;
-    final currency = settings.currencyInfo.code;
-    final what = '$country|$currency|$platform';
+    final what = '$country|$platform';
     if (what == settings.installReported) return;
     _sending = true;
     try {
       await _send({
         'p_id': settings.installId,
         'p_country': country,
-        'p_currency': currency,
         'p_platform': platform,
       });
       await settings.setInstallReported(what);

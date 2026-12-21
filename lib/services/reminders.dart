@@ -3,14 +3,13 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../core/utils/days.dart';
-import '../data/models/models.dart';
-import '../data/repositories/ledger_repository.dart';
-import '../state/ledger_controller.dart';
+import '../data/repositories/app_repository.dart';
+import '../state/app_controller.dart';
 import '../state/settings_controller.dart';
 import 'notifier.dart';
 
 class DueItem {
-  /// Stays the same while the thing stays due, such as `debt:<entry id>`.
+  /// Stays the same while the thing stays due, such as `note:<note id>`.
   final String key;
   final DateTime due;
 
@@ -33,17 +32,17 @@ class DueItem {
   });
 }
 
-typedef DueSource = Future<List<DueItem>> Function(LedgerRepository repo);
+typedef DueSource = Future<List<DueItem>> Function(AppRepository repo);
 
 typedef PlannedReminder = (int, DateTime, String, String);
 
-/// The whole set is rebuilt whenever the books change, so settling something takes its reminders with it.
+/// The whole set is rebuilt whenever something changes, so finishing a thing takes its reminders with it.
 class Reminders with WidgetsBindingObserver {
-  final LedgerController ledger;
+  final AppController app;
   final SettingsController settings;
-  final Map<AccountType, DueSource> sources;
+  final List<DueSource> sources;
 
-  Reminders(this.ledger, this.settings, this.sources);
+  Reminders(this.app, this.settings, this.sources);
 
   /// Clear of the ids `Notifier.show` counts up from 1.
   static const firstId = 700000;
@@ -54,14 +53,12 @@ class Reminders with WidgetsBindingObserver {
   static final late = [1, 2, 3, 4, 5, 6, 7, 10, 14, 21, 30, for (var d = 60; d <= 720; d += 30) d];
 
   int _seen = -1;
-  bool? _wanted;
   String? _lastPlan;
   Timer? _soon;
   Timer? _hourly;
 
   void start() {
-    ledger.addListener(_onChange);
-    settings.addListener(_onChange);
+    app.addListener(_onChange);
     WidgetsBinding.instance.addObserver(this);
     // A page left open over midnight still says what became due.
     _hourly = Timer.periodic(const Duration(hours: 1), (_) => refresh());
@@ -69,8 +66,7 @@ class Reminders with WidgetsBindingObserver {
   }
 
   void dispose() {
-    ledger.removeListener(_onChange);
-    settings.removeListener(_onChange);
+    app.removeListener(_onChange);
     WidgetsBinding.instance.removeObserver(this);
     _soon?.cancel();
     _hourly?.cancel();
@@ -82,10 +78,8 @@ class Reminders with WidgetsBindingObserver {
   }
 
   void _onChange() {
-    if (ledger.loading) return;
-    if (_seen == ledger.revision && _wanted == settings.remindMe) return;
-    _seen = ledger.revision;
-    _wanted = settings.remindMe;
+    if (app.loading || _seen == app.revision) return;
+    _seen = app.revision;
     // A run of writes (a sync) rebuilds the reminders once.
     _soon?.cancel();
     _soon = Timer(const Duration(seconds: 2), refresh);
@@ -94,19 +88,9 @@ class Reminders with WidgetsBindingObserver {
   Future<void> refresh() async {
     if (!Notifier.supported) return;
     try {
-      // A type with no account has nothing due, and on the web its code is not even fetched.
-      final types = {for (final a in ledger.accounts) a.type};
       final items = <DueItem>[];
-      for (final MapEntry(key: type, value: source) in sources.entries) {
-        if (!settings.remindMe || !types.contains(type)) continue;
-        try {
-          items.addAll(await source(ledger.repo));
-        } catch (e) {
-          // On a phone the set is replaced whole, so a type that cannot be read leaves it as it was.
-          if (Notifier.canSchedule) rethrow;
-          // In a browser a type whose code could not be fetched must not silence the others.
-          debugPrint('Cash Flow: could not read what is due in ${type.name}: $e');
-        }
+      for (final source in sources) {
+        items.addAll(await source(app.repo));
       }
       final now = DateTime.now();
       if (Notifier.canSchedule) {
@@ -119,7 +103,7 @@ class Reminders with WidgetsBindingObserver {
         await _sayNow(items, now);
       }
     } catch (e) {
-      debugPrint('Cash Flow: could not update reminders: $e');
+      debugPrint('KeepFlow: could not update reminders: $e');
     }
   }
 
@@ -150,7 +134,7 @@ class Reminders with WidgetsBindingObserver {
     ];
   }
 
-  /// Money that is due comes first; nudges take the places left.
+  /// What is due comes first; nudges take the places left.
   static List<PlannedReminder> plan(List<DueItem> items, DateTime now) {
     int soonest((DateTime, DueItem, int) a, (DateTime, DueItem, int) b) => a.$1.compareTo(b.$1);
     final all = <(DateTime, DueItem, int)>[

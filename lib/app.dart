@@ -6,25 +6,24 @@ import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'services/cloud_sync.dart';
 import 'services/update_check.dart';
-import 'state/ledger_controller.dart';
+import 'state/app_controller.dart';
 import 'state/settings_controller.dart';
 import 'ui/welcome/welcome_dialog.dart';
 
-class CashFlowApp extends StatefulWidget {
+class KeepFlowApp extends StatefulWidget {
   final String initialLocation;
 
-  const CashFlowApp({super.key, this.initialLocation = Routes.home});
+  const KeepFlowApp({super.key, this.initialLocation = Routes.home});
 
   @override
-  State<CashFlowApp> createState() => _CashFlowAppState();
+  State<KeepFlowApp> createState() => _KeepFlowAppState();
 }
 
-class _CashFlowAppState extends State<CashFlowApp> {
-  late final LedgerController _ledger = context.read<LedgerController>();
+class _KeepFlowAppState extends State<KeepFlowApp> {
+  late final AppController _app = context.read<AppController>();
   late final SettingsController _settings = context.read<SettingsController>();
   late final CloudSync? _cloud = context.read<CloudSync?>();
-  late final GoRouter _router = buildRouter(_ledger, initialLocation: widget.initialLocation);
-  bool _mirrorQueued = false;
+  late final GoRouter _router = buildRouter(_app, initialLocation: widget.initialLocation);
   bool _welcomeChecked = false;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   late final _updates = UpdateCheck(_offerReload);
@@ -34,10 +33,9 @@ class _CashFlowAppState extends State<CashFlowApp> {
     super.initState();
     _updates.start();
     _cloud?.addListener(_offerPendingJoin);
-    _cloud?.onOpenAccount = _openAccount;
-    _ledger.addListener(_queueMirror);
-    _router.routerDelegate.addListener(_queueMirror);
-    _queueMirror();
+    _cloud?.onOpenAccount = _openCategory;
+    _router.routerDelegate.addListener(_queueWelcome);
+    _queueWelcome();
   }
 
   @override
@@ -45,21 +43,14 @@ class _CashFlowAppState extends State<CashFlowApp> {
     _updates.dispose();
     _cloud?.removeListener(_offerPendingJoin);
     _cloud?.onOpenAccount = null;
-    _ledger.removeListener(_queueMirror);
-    _router.routerDelegate.removeListener(_queueMirror);
+    _router.routerDelegate.removeListener(_queueWelcome);
     _router.dispose();
     super.dispose();
   }
 
-  void _queueMirror() {
-    if (_mirrorQueued) return;
-    _mirrorQueued = true;
-    // After the frame, so the router has reported its own address before this one replaces it.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _mirrorQueued = false;
-      _mirror();
-      _welcomeOnFirstOpen();
-    });
+  void _queueWelcome() {
+    if (_welcomeChecked) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _welcomeOnFirstOpen());
   }
 
   void _welcomeOnFirstOpen() {
@@ -68,33 +59,16 @@ class _CashFlowAppState extends State<CashFlowApp> {
     final context = _router.routerDelegate.navigatorKey.currentContext;
     if (path.isEmpty || context == null) return;
     _welcomeChecked = true;
+    _router.routerDelegate.removeListener(_queueWelcome);
     if (_settings.onboarded) return;
     if ((_cloud?.signedIn ?? false) || _settings.name.trim().isNotEmpty) {
       _settings.setOnboarded();
       return;
     }
-    if (Routes.isLedger(path)) showWelcome(context);
+    if (Routes.isPlace(path)) showWelcome(context);
   }
 
-  /// replaceState, not pushState, so Back leaves the page instead of stepping through every filter tap.
-  void _mirror() {
-    if (!mounted) return;
-    final uri = _router.routerDelegate.currentConfiguration.uri;
-    final id = _ledger.current?.id;
-    if (id == null || !Routes.carriesView(uri.path)) return;
-    final popup = uri.pathSegments.skip(2).map((s) => '/$s').join();
-    final want = Routes.withQuery('${Routes.account(id)}$popup', _ledger.viewQuery);
-    if (want == uri.toString()) return;
-    final context = _router.routerDelegate.navigatorKey.currentContext;
-    if (context == null) return;
-    Router.neglect(context, () => _router.go(want));
-  }
-
-  Future<void> _openAccount(String id) async {
-    final account = _ledger.accounts.where((a) => a.id == id).firstOrNull;
-    if (account != null) await _ledger.selectAccount(account);
-    _router.go(Routes.account(id));
-  }
+  void _openCategory(String id) => _router.go(Routes.category(id));
 
   /// On the web the Google round trip lands on the start page, so a scanned invitation opens again once signed in.
   void _offerPendingJoin() {
@@ -113,7 +87,7 @@ class _CashFlowAppState extends State<CashFlowApp> {
   void _offerReload() {
     _messenger.currentState?.showSnackBar(
       const SnackBar(
-        content: Text('A new version of Cash Flow is ready'),
+        content: Text('A new version of KeepFlow is ready'),
         duration: Duration(days: 1),
         action: SnackBarAction(label: 'Reload', onPressed: UpdateCheck.reload),
       ),
@@ -124,7 +98,7 @@ class _CashFlowAppState extends State<CashFlowApp> {
   Widget build(BuildContext context) {
     final mode = context.select<SettingsController, ThemeMode>((s) => s.themeMode);
     return MaterialApp.router(
-      title: 'Cash Flow',
+      title: 'KeepFlow',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

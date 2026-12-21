@@ -25,12 +25,12 @@ const ENGINE_DIR = '__ENGINE_DIR__';
 const SCOPE = self.registration.scope;
 const SCOPE_PATH = new URL(SCOPE).pathname;
 // This build's files. A new build starts a new one.
-const APP_PREFIX = 'cashflow-app-';
+const APP_PREFIX = 'keepflow-app-';
 const APP_CACHE = APP_PREFIX + BUILD;
 // Put into a build's cache by the build that replaces it.
-const REPLACED = 'https://cashflow.invalid/replaced';
+const REPLACED = 'https://keepflow.invalid/replaced';
 // The engine changes only with a Flutter upgrade, so it outlives builds.
-const ENGINE_CACHE = `cashflow-engine-${ENGINE_DIR.replace(/\/$/, '')}`;
+const ENGINE_CACHE = `keepflow-engine-${ENGINE_DIR.replace(/\/$/, '')}`;
 
 // Always from the network: the deploy check, this file, and the plain
 // pages that are not part of the app.
@@ -103,7 +103,7 @@ self.addEventListener('activate', (event) => {
     const names = await caches.keys();
     await Promise.all(
       names
-        .filter((name) => name.startsWith('cashflow-') && name !== APP_CACHE && name !== ENGINE_CACHE)
+        .filter((name) => name.startsWith('keepflow-') && name !== APP_CACHE && name !== ENGINE_CACHE)
         .map(async (name) => {
           const cache = name.startsWith(APP_PREFIX) ? await caches.open(name) : null;
           // The build just replaced stays for the pages still running it.
@@ -115,7 +115,7 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
-/// The app itself, for any of its addresses (/cashflow/insights).
+/// The app itself, for any of its addresses (/keepflow/insights).
 async function appShell(request) {
   const kept = await fromCache(APP_CACHE, SCOPE);
   return kept ?? fetch(request);

@@ -9,7 +9,7 @@ String pageBase() => _baseUri;
 external void _reload();
 
 /// A plain reload would open the old build again from the files kept on the device; this lets the new service worker take over first.
-@JS('cashFlowReload')
+@JS('keepFlowReload')
 external JSFunction? get _reloadIntoNewBuild;
 
 void reloadPage() {

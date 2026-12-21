@@ -8,7 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/cloud_sync.dart';
-import '../../state/ledger_controller.dart';
+import '../../state/app_controller.dart';
 import '../navigation/profile_footer.dart';
 import '../widgets/common.dart';
 import '../widgets/google_button.dart';
@@ -23,13 +23,13 @@ class BackupPage extends StatefulWidget {
 class _BackupPageState extends State<BackupPage> {
   bool _busy = false;
 
-  static const _format = 'cash_flow_backup';
+  static const _format = 'keepflow_backup';
 
   Future<void> _export() async {
-    final ledger = context.read<LedgerController>();
+    final app = context.read<AppController>();
     setState(() => _busy = true);
     try {
-      final dump = await ledger.repo.dump();
+      final dump = await app.repo.dump();
       final json = const JsonEncoder.withIndent(' ').convert({
         'format': _format,
         'version': 1,
@@ -38,7 +38,7 @@ class _BackupPageState extends State<BackupPage> {
       });
       final stamp = DateFormat('yyyy-MM-dd_HHmm').format(DateTime.now());
       final uri = await FilePicker.saveFile(
-        fileName: 'cash_flow_backup_$stamp.json',
+        fileName: 'keepflow_backup_$stamp.json',
         bytes: Uint8List.fromList(utf8.encode(json)),
         mimeType: 'application/json',
         type: FileType.custom,
@@ -53,7 +53,7 @@ class _BackupPageState extends State<BackupPage> {
   }
 
   Future<void> _import() async {
-    final ledger = context.read<LedgerController>();
+    final app = context.read<AppController>();
     final file = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: ['json'],
@@ -71,15 +71,15 @@ class _BackupPageState extends State<BackupPage> {
     try {
       final text = await file.xFile.readAsString();
       final root = jsonDecode(text) as Map<String, dynamic>;
-      if (root['format'] != _format) throw const FormatException('Not a Cash Flow backup');
+      if (root['format'] != _format) throw const FormatException('Not a KeepFlow backup');
       final data = (root['data'] as Map<String, dynamic>).map(
         (table, rows) => MapEntry(
           table,
           (rows as List).map((r) => (r as Map).cast<String, Object?>()).toList(),
         ),
       );
-      await ledger.repo.restore(data);
-      await ledger.reload();
+      await app.repo.restore(data);
+      await app.reload();
       if (mounted) toast(context, 'Backup restored');
     } catch (e) {
       if (mounted) toast(context, 'Restore failed: $e');
@@ -103,7 +103,7 @@ class _BackupPageState extends State<BackupPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Save every account, entry and change history to a single file. '
+                  'Save every category, at every depth, to a single file. '
                   'Keep it on a USB drive, email it to yourself, or move it to a new phone.',
                   style: t.bodySmall,
                 ),
@@ -126,8 +126,10 @@ class _BackupPageState extends State<BackupPage> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          const _CloudCard(),
+          if (context.watch<CloudSync?>()?.available ?? false) ...[
+            const SizedBox(height: 12),
+            const _CloudCard(),
+          ],
         ],
       ),
     );
@@ -146,14 +148,13 @@ class _CloudCard extends StatelessWidget {
 
     final lines = on
         ? [
-            (Icons.cloud_done_outlined, 'Your books are saved online, so they are not lost if this phone is lost, broken or replaced.'),
-            (Icons.devices_outlined, 'Sign in with the same Google account on another phone or the web and the same books appear.'),
+            (Icons.cloud_done_outlined, 'Your categories are saved online, so they are not lost if this phone is lost, broken or replaced.'),
+            (Icons.devices_outlined, 'Sign in with the same Google account on another phone or the web and the same categories appear.'),
             (Icons.wifi_off_rounded, 'Keeps working offline. Changes are saved here first and go online when there is internet.'),
-            (Icons.history_rounded, 'Every change is kept with the value it replaced.'),
           ]
         : [
-            (Icons.cloud_upload_outlined, 'Sign in with Google to save your books online, so they are not lost if this phone is lost, broken or replaced.'),
-            (Icons.devices_outlined, 'Then sign in on another phone or the web and the same books appear.'),
+            (Icons.cloud_upload_outlined, 'Sign in with Google to save your categories online, so they are not lost if this phone is lost, broken or replaced.'),
+            (Icons.devices_outlined, 'Then sign in on another phone or the web and the same categories appear.'),
             (Icons.wifi_off_rounded, 'Keeps working offline. Changes are saved here first and go online when there is internet.'),
           ];
 

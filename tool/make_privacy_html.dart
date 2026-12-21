@@ -42,8 +42,8 @@ String privacyHtml() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="What the Cash Flow app collects, why, how long it is kept and how to delete it.">
-  <title>Cash Flow privacy policy</title>
+  <meta name="description" content="What the KeepFlow app collects, why, how long it is kept and how to delete it.">
+  <title>KeepFlow privacy policy</title>
   <link rel="icon" type="image/png" href="../favicon.png">
   <style>
     :root {
@@ -85,7 +85,7 @@ String privacyHtml() {
     <header>
       ${inlineLogo()}
       <div>
-        <h1>Cash Flow privacy policy</h1>
+        <h1>KeepFlow privacy policy</h1>
         <p>Last updated $privacyUpdated</p>
       </div>
     </header>

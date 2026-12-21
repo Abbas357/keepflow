@@ -11,7 +11,7 @@ _flutter.loader.load({
     // The database, which a worker asks for once the app is running. Not
     // before the app's code and the engine have arrived (the page tells,
     // in a deploy): on a slow connection it would only hold them up.
-    (window.cashFlowEngineFetched ?? Promise.resolve()).then(() => {
+    (window.keepFlowEngineFetched ?? Promise.resolve()).then(() => {
       for (const file of ['sqflite_sw.js', 'sqlite3.wasm']) {
         fetch(file).then((r) => r.arrayBuffer()).catch(() => {});
       }

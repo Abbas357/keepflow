@@ -62,7 +62,7 @@ class AuthPopup {
   static const _lastCall = Duration(seconds: 2);
 
   final _Window _window;
-  final _channel = _Channel('cash-flow-auth');
+  final _channel = _Channel('keepflow-auth');
   final _done = Completer<AuthPopupResult>();
   Timer? _watch;
 
@@ -84,11 +84,11 @@ class AuthPopup {
     final top = _screenY + (_outerHeight - _height) ~/ 2;
     final window = _open(
       '',
-      'cash-flow-sign-in',
+      'keepflow-sign-in',
       'popup=yes,width=$_width,height=$_height,left=$left,top=$top',
     );
     if (window == null) return null;
-    window.document.title = 'Cash Flow';
+    window.document.title = 'KeepFlow';
     window.document.body?.textContent = 'Opening Google…';
     return AuthPopup._(window);
   }

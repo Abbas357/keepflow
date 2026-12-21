@@ -1,0 +1,341 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keepflow/data/db/app_database.dart';
+import 'package:keepflow/data/models/models.dart';
+import 'package:keepflow/data/repositories/app_repository.dart';
+import 'package:keepflow/services/cloud_sync.dart';
+import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/settings_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+const _ali = '00000000-0000-4000-8000-00000000000a';
+const _sara = '00000000-0000-4000-8000-00000000000b';
+const _people = {_ali: ('Ali', 'ali@example.com'), _sara: ('Sara', 'sara@example.com')};
+
+/// Just enough of PostgREST and the rules of 0001_shell.sql: members read, owners and editors write.
+class _FakeCloud {
+  final HttpServer server;
+  final tables = <String, Map<String, Map<String, dynamic>>>{'accounts': {}, 'account_members': {}, 'categories': {}};
+  final notified = <List<String>>[];
+  var _clock = DateTime.utc(2026, 12, 21, 9);
+  var _ids = 0;
+
+  _FakeCloud(this.server) {
+    server.listen(_answer);
+  }
+
+  String _now() => (_clock = _clock.add(const Duration(milliseconds: 1))).toIso8601String();
+
+  Map<String, dynamic>? _membership(String uid, Object? accountId) => tables['account_members']!.values
+      .where((m) => m['account_id'] == accountId && m['user_id'] == uid && m['status'] == 'active')
+      .firstOrNull;
+
+  bool _canRead(String uid, String table, Map<String, dynamic> row) =>
+      _membership(uid, table == 'accounts' ? row['id'] : row['account_id']) != null;
+
+  bool _canWrite(String uid, String table, Map<String, dynamic> row) {
+    final old = tables[table]![row['id']];
+    switch (table) {
+      case 'accounts':
+        return row['owner_id'] == uid && (old == null || old['owner_id'] == uid);
+      case 'account_members':
+        return _membership(uid, row['account_id'])?['role'] == 'owner';
+      default:
+        bool edits(Object? account) => const {'owner', 'editor'}.contains(_membership(uid, account)?['role']);
+        final parent = tables['categories']![row['parent_id']];
+        return edits(row['account_id']) &&
+            (old == null || edits(old['account_id'])) &&
+            (parent == null || parent['account_id'] == row['account_id']);
+    }
+  }
+
+  void _write(String uid, String table, Map<String, dynamic> row) {
+    final fresh = !tables[table]!.containsKey(row['id']);
+    tables[table]![row['id'] as String] = {...?tables[table]![row['id']], ...row, 'updated_at': _now()};
+    if (table == 'accounts' && fresh) {
+      final id = 'member-${++_ids}';
+      tables['account_members']![id] = {
+        'id': id,
+        'account_id': row['id'],
+        'user_id': uid,
+        'display_name': _people[uid]!.$1,
+        'email': _people[uid]!.$2,
+        'role': 'owner',
+        'status': 'active',
+        'joined_at': _now(),
+      };
+    }
+  }
+
+  Iterable<Map<String, dynamic>> _filtered(String uid, String table, Map<String, String> query) sync* {
+    for (final row in tables[table]!.values) {
+      if (!_canRead(uid, table, row)) continue;
+      var keep = true;
+      for (final MapEntry(:key, :value) in query.entries) {
+        if (const {'select', 'order', 'limit', 'or'}.contains(key)) continue;
+        final dot = value.indexOf('.');
+        final (op, arg) = (value.substring(0, dot), value.substring(dot + 1));
+        final have = '${row[key]}';
+        keep &= switch (op) {
+          'eq' => have == arg,
+          'gt' => have.compareTo(arg) > 0,
+          'in' => arg.substring(1, arg.length - 1).split(',').map((s) => s.replaceAll('"', '')).contains(have),
+          _ => true,
+        };
+      }
+      if (keep) yield row;
+    }
+  }
+
+  Future<void> _answer(HttpRequest req) async {
+    final body = await utf8.decoder.bind(req).join();
+    final uid = (req.headers.value('authorization') ?? '').replaceFirst('Bearer ', '');
+    final segments = req.uri.pathSegments;
+    final res = req.response..headers.contentType = ContentType.json;
+    Object? reply = [];
+
+    if (segments.contains('functions')) {
+      notified.add([for (final id in jsonDecode(body)['account_ids'] as List) id as String]);
+      reply = {};
+    } else if (segments.contains('rpc')) {
+      final parsed = body.isEmpty ? null : jsonDecode(body);
+      final args = parsed is Map ? parsed : const {};
+      final members = tables['account_members']!;
+      switch (segments.last) {
+        case 'my_invitations':
+          reply = [
+            for (final m in members.values)
+              if (m['user_id'] == null && m['status'] == 'pending' && m['email'] == _people[uid]?.$2)
+                {
+                  'member_id': m['id'],
+                  'account_id': m['account_id'],
+                  'account_name': tables['accounts']![m['account_id']]!['name'],
+                  'role': m['role'],
+                  'invited_by_name': 'Ali',
+                  'invited_at': m['joined_at'],
+                },
+          ];
+        case 'accept_invitation':
+          final m = members[args['p_member']]!;
+          members[m['id'] as String] = {...m, 'user_id': uid, 'display_name': _people[uid]!.$1, 'status': 'active'};
+          reply = m['account_id'];
+      }
+    } else if (segments.length >= 3 && tables.containsKey(segments.last)) {
+      final table = segments.last;
+      if (req.method == 'POST') {
+        final decoded = jsonDecode(body);
+        final rows = [
+          for (final r in decoded is List ? decoded : [decoded]) Map<String, dynamic>.from(r as Map),
+        ];
+        // As Postgres would: one refused row refuses the whole statement.
+        if (rows.any((r) => !_canWrite(uid, table, r))) {
+          res.statusCode = 403;
+          reply = {
+            'code': '42501',
+            'details': null,
+            'hint': null,
+            'message': 'new row violates row-level security policy for table "$table"',
+          };
+        } else {
+          for (final r in rows) {
+            _write(uid, table, r);
+          }
+          res.statusCode = 201;
+          reply = null;
+        }
+      } else if (req.method == 'DELETE') {
+        final gone = [for (final r in _filtered(uid, table, req.uri.queryParameters)) r['id']];
+        tables[table]!.removeWhere((id, _) => gone.contains(id) && table == 'account_members');
+      } else {
+        final order = (req.uri.queryParameters['order'] ?? 'id.asc').split(',').first.split('.').first;
+        reply = [..._filtered(uid, table, req.uri.queryParameters)]
+          ..sort((a, b) => '${a[order]}${a['id']}'.compareTo('${b[order]}${b['id']}'));
+      }
+    } else {
+      res.statusCode = 404;
+      reply = {'message': 'not here'};
+    }
+    if (reply != null) res.write(jsonEncode(reply));
+    await res.close();
+  }
+
+  List<String> names(String table) => [for (final r in tables[table]!.values) r['name'] as String]..sort();
+}
+
+/// Each device keeps its own settings, as two phones would.
+class _Prefs implements SharedPreferences {
+  final _values = <String, Object>{};
+
+  @override
+  Object? get(String key) => _values[key];
+  @override
+  String? getString(String key) => _values[key] as String?;
+  @override
+  bool? getBool(String key) => _values[key] as bool?;
+  @override
+  int? getInt(String key) => _values[key] as int?;
+  @override
+  double? getDouble(String key) => _values[key] as double?;
+  @override
+  List<String>? getStringList(String key) => (_values[key] as List?)?.cast<String>();
+  @override
+  Future<bool> setString(String key, String value) async => _set(key, value);
+  @override
+  Future<bool> setBool(String key, bool value) async => _set(key, value);
+  @override
+  Future<bool> setInt(String key, int value) async => _set(key, value);
+  @override
+  Future<bool> setDouble(String key, double value) async => _set(key, value);
+  @override
+  Future<bool> setStringList(String key, List<String> value) async => _set(key, value);
+  @override
+  Future<bool> remove(String key) async => _values.remove(key) != null || true;
+  @override
+  Future<bool> clear() async {
+    _values.clear();
+    return true;
+  }
+
+  bool _set(String key, Object value) {
+    _values[key] = value;
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Device {
+  final AppController app;
+  _Device(this.app);
+
+  static Future<_Device> open() async {
+    final settings = SettingsController(_Prefs());
+    await settings.setOnboarded();
+    // Its own file: every open of the in-memory path in one test run is the same database.
+    final folder = Directory.systemTemp.createTempSync('keepflow_device');
+    addTearDown(() => folder.delete(recursive: true));
+    final db = await AppDatabase.openWith(databaseFactoryFfi, '${folder.path}/keepflow.db');
+    addTearDown(db.close);
+    final app = AppController(AppRepository(db, Actor(settings.userId, 'Someone')), settings);
+    await app.load();
+    return _Device(app);
+  }
+
+  /// Signs [uid] in on this device and syncs once; the caller disposes it before the other person signs in.
+  Future<CloudSync> signIn(String uid) async {
+    await Supabase.instance.client.auth.recoverSession(
+      jsonEncode({
+        'access_token': uid,
+        'refresh_token': 'refresh-$uid',
+        'token_type': 'bearer',
+        'expires_in': 3600,
+        'expires_at': DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
+        'user': {
+          'id': uid,
+          'aud': 'authenticated',
+          'email': _people[uid]!.$2,
+          'app_metadata': <String, Object>{},
+          'user_metadata': {'full_name': _people[uid]!.$1},
+          'created_at': '2026-12-01T00:00:00Z',
+        },
+      }),
+    );
+    final sync = _Sync(app, app.settings);
+    await sync.start();
+    return sync;
+  }
+
+  List<String> paths() => [
+    for (final a in app.accounts) a.name,
+    for (final c in app.tree.under(const Place.home()))
+      [for (final p in app.tree.path(Place.sub(c.accountId, c.id))) p.name].join(' > '),
+  ];
+}
+
+class _Sync extends CloudSync {
+  _Sync(super.app, super.settings);
+
+  @override
+  bool get available => true;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // The test binding answers every request with 400; this suite talks to its own fake of the cloud.
+  HttpOverrides.global = null;
+  sqfliteFfiInit();
+
+  test('a shared category and its sub-categories reach a second person, who as a viewer cannot write', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final cloud = _FakeCloud(server);
+    SharedPreferences.setMockInitialValues({});
+    await Supabase.initialize(
+      url: 'http://127.0.0.1:${server.port}',
+      publishableKey: 'test',
+      authOptions: const FlutterAuthClientOptions(localStorage: EmptyLocalStorage(), detectSessionInUri: false),
+    );
+
+    // Ali, on his phone: a top category, sub-categories two deep, and an invitation for Sara to view.
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final work = await phone.app.addCategory(const Place.home(), name: 'Work');
+    final meetings = await phone.app.addCategory(work, name: 'Meetings');
+    await phone.app.addCategory(meetings, name: 'Weekly');
+    await phone.app.repo.inviteByEmail(accountId: work.accountId!, email: 'sara@example.com', role: AccountRole.viewer);
+    await phone.app.changed();
+    await sync.sync();
+
+    expect(sync.status, SyncState.synced);
+    expect(sync.error, isNull);
+    expect(sync.pending, 0);
+    expect(cloud.names('accounts'), ['My notes', 'Work']);
+    expect(cloud.names('categories'), ['Meetings', 'Weekly']);
+    expect(cloud.tables['account_members']!.values.where((m) => m['status'] == 'pending'), hasLength(1));
+    // Nobody else is in Work yet, so nobody is told.
+    expect(cloud.notified, isEmpty);
+    sync.dispose();
+
+    // Sara, on her laptop: the invitation waits; she accepts and the whole category comes down.
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_sara);
+    expect(sync.invitations.single.accountName, 'Work');
+    await sync.acceptInvitation(sync.invitations.single);
+
+    expect(laptop.paths(), ['My notes', 'Work', 'Work > Meetings', 'Work > Meetings > Weekly']);
+    final shared = laptop.app.tree.account(work.accountId)!;
+    expect(shared.role, AccountRole.viewer);
+    expect(laptop.app.canEdit(work), isFalse);
+
+    // A viewer's write that slips past the screen is refused by the cloud, and the rest still goes.
+    await laptop.app.repo.createCategory(work, name: 'Sneaky', position: 9);
+    final own = laptop.app.accounts.firstWhere((a) => a.id != work.accountId);
+    await laptop.app.addCategory(Place.top(own.id), name: 'Recipes');
+    await sync.sync();
+    expect(sync.rejected, 1);
+    expect(cloud.names('categories'), ['Meetings', 'Recipes', 'Weekly']);
+    sync.dispose();
+
+    // Ali adds another; Sara is in Work now, so she is told, and it reaches her.
+    sync = await phone.signIn(_ali);
+    expect(
+      phone.app.repo.members(work.accountId!).then((m) => m.map((x) => x.status)),
+      completion(everyElement(MemberStatus.active)),
+    );
+    await phone.app.addCategory(work, name: 'Ideas');
+    await sync.sync();
+    expect(cloud.notified.last, [work.accountId]);
+    // Her own category stays hers: it never reached Ali.
+    expect(phone.paths(), ['My notes', 'Work', 'Work > Meetings', 'Work > Meetings > Weekly', 'Work > Ideas']);
+    sync.dispose();
+
+    sync = await laptop.signIn(_sara);
+    expect(laptop.paths(), contains('Work > Ideas'));
+    sync.dispose();
+  });
+}

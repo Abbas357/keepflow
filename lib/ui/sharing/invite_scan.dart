@@ -55,7 +55,7 @@ class _InviteScanPageState extends State<InviteScanPage> {
               ),
               child: Text(
                 _wrong
-                    ? 'That code is not a Cash Flow invitation. Point at the QR code on the other phone.'
+                    ? 'That code is not a KeepFlow invitation. Point at the QR code on the other phone.'
                     : 'Point the camera at the QR code on the other phone.',
                 style: t.bodyMedium?.copyWith(color: Colors.white),
                 textAlign: TextAlign.center,

@@ -43,7 +43,7 @@ Future<void> main(List<String> args) async {
   String megabytes(File apk) => (apk.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
 
   if (dev) {
-    final apk = File('$outputs/app-debug.apk').copySync('$outputs/CashFlow-Dev-v${version[1]}.apk');
+    final apk = File('$outputs/app-debug.apk').copySync('$outputs/KeepFlow-Dev-v${version[1]}.apk');
     stdout.writeln('\nDev build ${version[1]} (build ${version[2]}), ${megabytes(apk)} MB:\n${apk.absolute.path}');
     return;
   }
@@ -52,7 +52,7 @@ Future<void> main(List<String> args) async {
   for (final abi in ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
     final built = File('$outputs/app-$abi-release.apk');
     if (!built.existsSync()) continue;
-    final apk = built.copySync('$outputs/CashFlow-v${version[1]}-$abi.apk');
+    final apk = built.copySync('$outputs/KeepFlow-v${version[1]}-$abi.apk');
     stdout.writeln('${megabytes(apk).padLeft(5)} MB  ${apk.absolute.path}');
   }
 }

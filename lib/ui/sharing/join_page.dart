@@ -47,7 +47,7 @@ class _JoinPageState extends State<JoinPage> {
       await Notifier.requestPermission();
       if (!mounted) return;
       toast(context, 'You joined "${d.accountName}"');
-      await openAccount(context, id);
+      openCategory(context, id);
     } catch (_) {
       if (!mounted) return;
       setState(() => _joining = false);
@@ -64,14 +64,14 @@ class _JoinPageState extends State<JoinPage> {
 
     final Widget body;
     if (_code == null) {
-      body = message(Icons.qr_code_2_rounded, 'Not an invitation', 'This link does not hold a Cash Flow invitation.');
+      body = message(Icons.qr_code_2_rounded, 'Not an invitation', 'This link does not hold a KeepFlow invitation.');
     } else if (cloud == null || !cloud.available) {
-      body = message(Icons.cloud_off_outlined, 'Sign-in is not set up', 'This build of Cash Flow cannot join shared accounts.');
+      body = message(Icons.cloud_off_outlined, 'Sign-in is not set up', 'This build of KeepFlow cannot join shared categories.');
     } else if (!cloud.signedIn) {
       body = message(
         Icons.group_add_outlined,
         'You have been invited',
-        'Sign in with Google to see the invitation. Your books are saved online, so they are not lost with your phone.',
+        'Sign in with Google to see the invitation. Your categories are saved online, so they are not lost with your phone.',
         SizedBox(width: 280, child: GoogleButton(onPressed: () => _signIn(cloud))),
       );
     } else {
@@ -92,8 +92,8 @@ class _JoinPageState extends State<JoinPage> {
             return message(
               Icons.check_circle_outline_rounded,
               'You are already in "${d.accountName}"',
-              'It is in your accounts.',
-              FilledButton(onPressed: () => openAccount(context, d.accountId), child: const Text('Open it')),
+              'It is on your Home screen.',
+              FilledButton(onPressed: () => openCategory(context, d.accountId), child: const Text('Open it')),
             );
           }
           if (!d.usable) {
@@ -104,7 +104,7 @@ class _JoinPageState extends State<JoinPage> {
             Icons.group_add_outlined,
             'Join "${d.accountName}"?',
             '$who shared it with you. ${d.role.label}: '
-                '${d.role.canEdit ? 'you can add, change and delete entries.' : 'you can see every entry, but not change them.'}',
+                '${d.role.canEdit ? 'you can add, change and delete what is in it.' : 'you can see everything in it, but not change it.'}',
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [

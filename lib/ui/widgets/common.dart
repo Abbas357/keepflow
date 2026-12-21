@@ -1,88 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../core/utils/formatters.dart';
 import '../../core/utils/responsive.dart';
-
-class AmountText extends StatelessWidget {
-  final double value;
-  final bool isIn;
-  final TextStyle? style;
-  final bool signed;
-
-  const AmountText(
-    this.value, {
-    super.key,
-    required this.isIn,
-    this.style,
-    this.signed = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cash;
-    final sign = signed ? (isIn ? '+' : '-') : '';
-    return Text(
-      '$sign${Fmt.money(value.abs())}',
-      style: (style ?? Theme.of(context).textTheme.titleMedium)?.copyWith(
-        color: isIn ? c.inText : c.outText,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
-  }
-}
-
-class BalanceText extends StatelessWidget {
-  final double value;
-  final TextStyle? style;
-
-  const BalanceText(this.value, {super.key, this.style});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cash;
-    return Text(
-      Fmt.money(value),
-      style: (style ?? Theme.of(context).textTheme.titleMedium)?.copyWith(
-        color: value < 0 ? c.outText : c.inText,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
-  }
-}
-
-class EntryTypeIcon extends StatelessWidget {
-  final bool isIn;
-  final bool transfer;
-  final double size;
-
-  const EntryTypeIcon({
-    super.key,
-    required this.isIn,
-    this.transfer = false,
-    this.size = 40,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cash;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: isIn ? c.inSoft : c.outSoft,
-        borderRadius: BorderRadius.circular(size * 0.32),
-      ),
-      child: Icon(
-        transfer
-            ? Icons.swap_horiz_rounded
-            : (isIn ? Icons.south_west_rounded : Icons.north_east_rounded),
-        size: size * 0.5,
-        color: isIn ? c.inText : c.outText,
-      ),
-    );
-  }
-}
 
 class SectionCard extends StatelessWidget {
   final String? title;
@@ -129,49 +48,6 @@ class SectionCard extends StatelessWidget {
   }
 }
 
-class StatTile extends StatelessWidget {
-  final String label;
-  final Widget value;
-  final IconData? icon;
-  final Color? iconColor;
-
-  const StatTile({
-    super.key,
-    required this.label,
-    required this.value,
-    this.icon,
-    this.iconColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 16, color: iconColor ?? context.cash.muted),
-              const SizedBox(width: 6),
-            ],
-            Flexible(
-              child: Text(label, style: t.labelMedium, overflow: TextOverflow.ellipsis),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: value,
-        ),
-      ],
-    );
-  }
-}
-
 class EmptyState extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -211,7 +87,7 @@ class EmptyState extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               message,
-              style: t.bodyMedium?.copyWith(color: context.cash.muted),
+              style: t.bodyMedium?.copyWith(color: context.tone.muted),
               textAlign: TextAlign.center,
             ),
             if (action != null) ...[const SizedBox(height: 20), action!],

@@ -55,64 +55,96 @@ const _dark = _Palette(
   ],
 );
 
+/// One of the ten colours of a category tile (and, from Phase 2, of a note), as it looks in one theme.
+class Swatch {
+  final Color fill;
+  final Color ink;
+
+  const Swatch(this.fill, this.ink);
+}
+
+/// The ten colours, stored by these names. Each is quiet in light and in dark, and its ink stays readable on its fill.
+class TileColors {
+  TileColors._();
+
+  static const names = ['fern', 'lagoon', 'harbor', 'iris', 'plum', 'berry', 'ember', 'amber', 'olive', 'pebble'];
+
+  static const labels = {
+    'fern': 'Fern',
+    'lagoon': 'Lagoon',
+    'harbor': 'Harbor',
+    'iris': 'Iris',
+    'plum': 'Plum',
+    'berry': 'Berry',
+    'ember': 'Ember',
+    'amber': 'Amber',
+    'olive': 'Olive',
+    'pebble': 'Pebble',
+  };
+
+  /// What a name this version does not know shows, and what a new category starts with.
+  static const fallback = 'fern';
+
+  static const _light = {
+    'fern': Swatch(Color(0xFFDDEFE3), Color(0xFF1E6B3F)),
+    'lagoon': Swatch(Color(0xFFD5EDEC), Color(0xFF155F61)),
+    'harbor': Swatch(Color(0xFFDCE6F4), Color(0xFF2A5891)),
+    'iris': Swatch(Color(0xFFE5E2F6), Color(0xFF4B4398)),
+    'plum': Swatch(Color(0xFFF1E0EF), Color(0xFF7E3474)),
+    'berry': Swatch(Color(0xFFF8E0E3), Color(0xFF9B2F3E)),
+    'ember': Swatch(Color(0xFFFAE4D5), Color(0xFF984511)),
+    'amber': Swatch(Color(0xFFF6ECCB), Color(0xFF7D5A00)),
+    'olive': Swatch(Color(0xFFE8EDD4), Color(0xFF55641A)),
+    'pebble': Swatch(Color(0xFFE5E9E7), Color(0xFF4A5450)),
+  };
+
+  static const _dark = {
+    'fern': Swatch(Color(0xFF1F3A2B), Color(0xFF8FD8AE)),
+    'lagoon': Swatch(Color(0xFF173A3B), Color(0xFF86D2D1)),
+    'harbor': Swatch(Color(0xFF1E2E45), Color(0xFF9EBFEA)),
+    'iris': Swatch(Color(0xFF2A2846), Color(0xFFBAB3EE)),
+    'plum': Swatch(Color(0xFF3A2337), Color(0xFFE2AAD9)),
+    'berry': Swatch(Color(0xFF41232A), Color(0xFFEFA8B2)),
+    'ember': Swatch(Color(0xFF42291C), Color(0xFFF0B68D)),
+    'amber': Swatch(Color(0xFF3B321B), Color(0xFFE6CB7E)),
+    'olive': Swatch(Color(0xFF2E3421), Color(0xFFC7D48C)),
+    'pebble': Swatch(Color(0xFF2A302D), Color(0xFFBAC4BF)),
+  };
+
+  static String known(String? name) => _light.containsKey(name) ? name! : fallback;
+
+  static Swatch of(String? name, {required bool dark}) => (dark ? _dark : _light)[known(name)]!;
+}
+
 @immutable
-class CashColors extends ThemeExtension<CashColors> {
-  final Color inText;
-  final Color outText;
-
-  final Color inButton;
-  final Color outButton;
-
-  /// Chart marks, validated for colour-blind separation on each surface.
-  final Color inChart;
-  final Color outChart;
-
-  final Color inSoft;
-  final Color outSoft;
-
+class Tone extends ThemeExtension<Tone> {
   final Color hairline;
   final Color muted;
   final Color canvas;
+  final bool dark;
 
-  const CashColors({
-    required this.inText,
-    required this.outText,
-    required this.inButton,
-    required this.outButton,
-    required this.inChart,
-    required this.outChart,
-    required this.inSoft,
-    required this.outSoft,
-    required this.hairline,
-    required this.muted,
-    required this.canvas,
-  });
+  const Tone({required this.hairline, required this.muted, required this.canvas, required this.dark});
+
+  Swatch swatch(String? name) => TileColors.of(name, dark: dark);
 
   @override
-  CashColors copyWith() => this;
+  Tone copyWith() => this;
 
   @override
-  CashColors lerp(ThemeExtension<CashColors>? other, double t) {
-    if (other is! CashColors) return this;
+  Tone lerp(ThemeExtension<Tone>? other, double t) {
+    if (other is! Tone) return this;
     Color l(Color a, Color b) => Color.lerp(a, b, t)!;
-    return CashColors(
-      inText: l(inText, other.inText),
-      outText: l(outText, other.outText),
-      inButton: l(inButton, other.inButton),
-      outButton: l(outButton, other.outButton),
-      inChart: l(inChart, other.inChart),
-      outChart: l(outChart, other.outChart),
-      inSoft: l(inSoft, other.inSoft),
-      outSoft: l(outSoft, other.outSoft),
+    return Tone(
       hairline: l(hairline, other.hairline),
       muted: l(muted, other.muted),
       canvas: l(canvas, other.canvas),
+      dark: t < 0.5 ? dark : other.dark,
     );
   }
 }
 
-extension CashColorsX on BuildContext {
-  CashColors get cash => Theme.of(this).extension<CashColors>()!;
+extension ToneX on BuildContext {
+  Tone get tone => Theme.of(this).extension<Tone>()!;
 }
 
 class AppTheme {
@@ -120,11 +152,8 @@ class AppTheme {
 
   static const Color brandColor = Color(0xFF006B3C);
   static const Color secondaryColor = Color(0xFF6DBE45);
-  static const Color accentColor = Color(0xFFFEDD00);
+  static const Color accentColor = Color(0xFF8FE3B4);
   static const Color errorColor = Color(0xFFD32F2F);
-
-  static const Color cashInButton = Color(0xFF16A34A);
-  static const Color cashOutButton = Color(0xFFE53935);
 
   static const double radius = 12;
 
@@ -143,19 +172,7 @@ class AppTheme {
     final dark = brightness == Brightness.dark;
     final onPrimary = dark ? const Color(0xFF06150D) : Colors.white;
 
-    final cash = CashColors(
-      inText: dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
-      outText: dark ? const Color(0xFFFF7B72) : const Color(0xFFD32F2F),
-      inButton: cashInButton,
-      outButton: cashOutButton,
-      inChart: dark ? const Color(0xFF127856) : const Color(0xFF0B7A5E),
-      outChart: dark ? const Color(0xFFE46A4F) : const Color(0xFFEE6A4D),
-      inSoft: dark ? const Color(0xFF143323) : const Color(0xFFE3F5EA),
-      outSoft: dark ? const Color(0xFF3A1D1B) : const Color(0xFFFDE8E7),
-      hairline: g[2],
-      muted: g[6],
-      canvas: p.background,
-    );
+    final tone = Tone(hairline: g[2], muted: g[6], canvas: p.background, dark: dark);
 
     return ThemeData(
       useMaterial3: true,
@@ -164,7 +181,7 @@ class AppTheme {
       scaffoldBackgroundColor: p.background,
       canvasColor: p.surface,
       splashFactory: InkRipple.splashFactory,
-      extensions: [cash],
+      extensions: [tone],
       colorScheme:
           ColorScheme.fromSeed(
             seedColor: _light.primary,

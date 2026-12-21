@@ -24,16 +24,6 @@ void main() {
       expect(zoneCountries['Asia/Saigon'], 'VN');
       expect(zoneCountries['US/Pacific'], 'US');
     });
-
-    test('the default currency follows the country, not the language', () async {
-      SharedPreferences.setMockInitialValues({});
-      final s = SettingsController(await SharedPreferences.getInstance());
-      await s.setCountry('PK');
-      expect(s.currencyInfo.code, 'PKR');
-
-      await s.setCurrencyCode('EUR');
-      expect(s.currencyInfo.code, 'EUR');
-    });
   });
 
   group('report', () {
@@ -45,7 +35,7 @@ void main() {
     Future<void> settle() => Future<void>.delayed(Duration.zero);
 
     setUp(() async {
-      SharedPreferences.setMockInitialValues({'country_code': 'PK', 'currency_code': 'PKR', 'currency': 'Rs'});
+      SharedPreferences.setMockInitialValues({'country_code': 'PK'});
       settings = SettingsController(await SharedPreferences.getInstance());
       sent = [];
       failing = false;
@@ -69,16 +59,15 @@ void main() {
       expect(sent, hasLength(1));
     });
 
-    test('sends only the random id, country, currency and platform', () async {
-      await settings.setProfile(name: 'Ali', address: 'Peshawar', phone: '123');
+    test('sends only the random id, country and platform', () async {
+      await settings.setName('Ali');
       await settings.setOnboarded();
       await settle();
 
-      expect(sent.single.keys, unorderedEquals(['p_id', 'p_country', 'p_currency', 'p_platform']));
+      expect(sent.single.keys, unorderedEquals(['p_id', 'p_country', 'p_platform']));
       expect(sent.single['p_id'], settings.installId);
       expect(sent.single['p_id'], isNot(settings.userId));
       expect(sent.single['p_country'], 'PK');
-      expect(sent.single['p_currency'], 'PKR');
       expect(sent.single.values, isNot(contains('Ali')));
     });
 
@@ -89,10 +78,10 @@ void main() {
       await settle();
       expect(sent, hasLength(1));
 
-      await settings.setCurrencyCode('EUR');
+      await settings.setCountry('AE');
       await settle();
       expect(sent, hasLength(2));
-      expect(sent.last['p_currency'], 'EUR');
+      expect(sent.last['p_country'], 'AE');
     });
 
     test('delete removes the row by its id and stops reporting for good', () async {
@@ -106,7 +95,7 @@ void main() {
       expect(settings.installStatsOff, isTrue);
       expect(settings.installReported, isNull);
 
-      await settings.setCurrencyCode('EUR');
+      await settings.setCountry('AE');
       await settle();
       expect(sent, hasLength(1));
     });

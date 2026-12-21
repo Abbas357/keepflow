@@ -1,6 +1,6 @@
 import 'dart:io';
 
-/// `dart tool/dev.dart [device]`: the debug build on the phone, installed as "Cash Flow Dev" beside the released app, with its own data.
+/// `dart tool/dev.dart [device]`: the debug build on the phone, installed as "KeepFlow Dev" beside the released app, with its own data.
 Future<void> main(List<String> args) async {
   final device = args.isNotEmpty ? args.first : await _firstPhone();
   if (device == null) {

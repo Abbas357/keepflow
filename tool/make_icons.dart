@@ -1,4 +1,5 @@
-// Builds every icon from assets/brand/app_icon.png: `dart run tool/make_icons.dart`, then `dart run flutter_launcher_icons`.
+// Builds every icon from assets/brand/app_icon.png, which is assets/brand/logo.svg drawn at 512 px:
+// `dart run tool/make_icons.dart`, then `dart run flutter_launcher_icons`.
 import 'dart:io';
 
 import 'package:image/image.dart';
@@ -6,28 +7,29 @@ import 'package:image/image.dart';
 const src = 'assets/brand/app_icon.png';
 const out = 'assets/brand';
 
-final mint = ColorRgba8(187, 239, 203, 255);
+/// The tile behind the sheet in logo.svg.
+final green = ColorRgba8(0x00, 0x6B, 0x3C, 255);
 
 void main() {
   final icon = decodePng(File(src).readAsBytesSync())!;
   final size = icon.width;
 
   // Square with the transparent corners filled: iOS rejects transparency and rounds the corners itself.
-  final square = Image(width: size, height: size, numChannels: 4)..clear(mint);
+  final square = Image(width: size, height: size, numChannels: 4)..clear(green);
   compositeImage(square, icon);
   _save(square, 'app_icon_square.png');
 
-  // Launchers and browsers crop these to circles and squircles, so they take the wallet alone, centred in the safe zone, on flat mint.
-  final glyph = _liftWallet(icon);
+  // Launchers and browsers crop these to circles and squircles, so they take the sheet alone, centred in the safe zone, on flat green.
+  final glyph = _liftSheet(icon);
   _save(glyph, 'app_icon_glyph.png');
-  final bg = _backgroundColor(icon);
+  final bg = green;
   stdout.writeln('adaptive background: #${_hex(bg)}');
 
   final fg = Image(width: size, height: size, numChannels: 4);
   final scaled = (size * 0.69).round();
   final small = copyResize(glyph, width: scaled, height: scaled, interpolation: Interpolation.cubic);
   final at = (size - scaled) ~/ 2;
-  compositeImage(fg, _shadow(small, ColorRgba8(30, 110, 70, 255)), dstX: at, dstY: at + (size * 0.02).round());
+  compositeImage(fg, _shadow(small, ColorRgba8(0, 40, 20, 255)), dstX: at, dstY: at + (size * 0.02).round());
   compositeImage(fg, small, dstX: at, dstY: at);
   _save(fg, 'app_icon_adaptive_fg.png');
 
@@ -58,34 +60,22 @@ void main() {
   }
 }
 
-/// Mint is the only colour where green clearly leads both red and blue; the blue leather and gold coins never do.
-double _mintness(Pixel p) {
-  final lead = [p.g - p.r, p.g - p.b].reduce((a, b) => a < b ? a : b).toDouble();
-  final t = ((lead - 4) / 16).clamp(0.0, 1.0);
+/// How far a pixel is from the tile's green: 0 on the tile, 1 on the sheet and its lines.
+double _offGreen(Pixel p) {
+  final d = (p.r - green.r).abs() + (p.g - green.g).abs() + (p.b - green.b).abs();
+  final t = ((d - 12) / 60).clamp(0.0, 1.0);
   return t * t * (3 - 2 * t);
 }
 
-Image _liftWallet(Image tile) {
+Image _liftSheet(Image tile) {
   final out = Image(width: tile.width, height: tile.height, numChannels: 4);
   for (final p in tile) {
     if (p.a == 0) continue;
-    final keep = 1 - _mintness(p);
+    final keep = _offGreen(p);
     if (keep <= 0) continue;
     out.setPixelRgba(p.x, p.y, p.r, p.g, p.b, p.a * keep);
   }
   return out;
-}
-
-Color _backgroundColor(Image tile) {
-  var r = 0, g = 0, b = 0, n = 0;
-  for (final p in tile) {
-    if (p.a < 255 || _mintness(p) < 1) continue;
-    r += p.r.toInt();
-    g += p.g.toInt();
-    b += p.b.toInt();
-    n++;
-  }
-  return ColorRgba8(r ~/ n, g ~/ n, b ~/ n, 255);
 }
 
 Image _shadow(Image im, Color color) {

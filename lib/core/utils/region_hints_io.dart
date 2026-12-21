@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-const _channel = MethodChannel('com.finance.cash_flow/region');
+const _channel = MethodChannel('com.finance.keepflow/region');
 
 Future<({String? sim, String? network, String? zone})> regionHints() async {
   if (defaultTargetPlatform != TargetPlatform.android) return (sim: null, network: null, zone: null);

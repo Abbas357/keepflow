@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Cash Flow</string>
+	<string>KeepFlow</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,13 +15,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Cash Flow</string>
-	<key>NSContactsUsageDescription</key>
-	<string>Pick people from your contacts to share an account with.</string>
+	<string>KeepFlow</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Take a photo of a receipt to attach to an entry.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Attach a receipt photo to an entry.</string>
+	<string>Scan the QR code of an invitation to a shared category.</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

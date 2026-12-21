@@ -22,6 +22,8 @@ class ProfileFooter extends StatelessWidget {
     final cloud = context.watch<CloudSync?>();
     final t = Theme.of(context).textTheme;
     final account = cloud != null && cloud.signedIn ? cloud : null;
+    // A build with no Supabase address offers no sign-in at all.
+    final canSignIn = cloud != null && cloud.available;
     final name = account?.name ?? (s.name.isEmpty ? 'You' : s.name);
     final status = account == null ? 'Offline, saved on this device' : _status(account);
     final avatar = _Avatar(name: name, photo: account?.avatarUrl);
@@ -44,7 +46,7 @@ class ProfileFooter extends StatelessWidget {
               ),
             ),
           ),
-          if (cloud != null && account == null)
+          if (canSignIn && account == null)
             Tooltip(
               message: 'Continue with Google',
               child: IconButton(
@@ -84,7 +86,7 @@ class ProfileFooter extends StatelessWidget {
       ),
     );
 
-    if (cloud == null || account != null) return who;
+    if (!canSignIn || account != null) return who;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -182,7 +184,7 @@ class ProfileFooter extends StatelessWidget {
         final ok = await confirm(
           context,
           title: 'Sign out?',
-          message: 'Your books stay in the cloud and come back when you sign in again. '
+          message: 'Your categories stay in the cloud and come back when you sign in again. '
               'The copy on this device is removed.$lost',
           confirmLabel: 'Sign out',
           destructive: waiting > 0,
@@ -219,7 +221,7 @@ class _SyncIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = context.cash.muted;
+    final muted = context.tone.muted;
     return Padding(
       padding: const EdgeInsets.only(left: 6),
       child: switch (cloud.status) {
@@ -228,7 +230,7 @@ class _SyncIcon extends StatelessWidget {
           child: CircularProgressIndicator(strokeWidth: 2, color: muted),
         ),
         SyncState.offline => Icon(Icons.cloud_off_outlined, size: 18, color: muted),
-        SyncState.failed => Icon(Icons.sync_problem_rounded, size: 18, color: context.cash.outText),
+        SyncState.failed => Icon(Icons.sync_problem_rounded, size: 18, color: Theme.of(context).colorScheme.error),
         _ => Icon(Icons.cloud_done_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
       },
     );
@@ -241,7 +243,7 @@ Future<void> signInWithGoogle(BuildContext context, CloudSync cloud) async {
     return;
   }
   if (!CloudConfig.signInSupported) {
-    toast(context, 'Sign in on the web or the Android app. This desktop app keeps its books on this device.');
+    toast(context, 'Sign in on the web or the Android app. This desktop app keeps your categories on this device.');
     return;
   }
   try {

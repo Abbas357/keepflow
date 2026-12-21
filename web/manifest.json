@@ -1,11 +1,11 @@
 {
-    "name": "Cash Flow",
-    "short_name": "Cash Flow",
+    "name": "KeepFlow",
+    "short_name": "KeepFlow",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#F4F6F5",
     "theme_color": "#006B3C",
-    "description": "Cash Flow: all in one finance and expense management solution. Works offline.",
+    "description": "KeepFlow: notes and lists that keep up with you. Works offline.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

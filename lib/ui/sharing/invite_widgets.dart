@@ -10,7 +10,6 @@ import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
 import '../../services/cloud_sync.dart';
 import '../../services/notifier.dart';
-import '../../state/ledger_controller.dart';
 import '../parts.dart';
 import '../widgets/common.dart';
 import '../widgets/part.dart';
@@ -37,22 +36,17 @@ Future<void> scanInvite(BuildContext context) async {
   if (code != null && context.mounted) context.go(Routes.join(code));
 }
 
-Future<void> openAccount(BuildContext context, String id) async {
-  final ledger = context.read<LedgerController>();
-  final account = ledger.accounts.where((a) => a.id == id).firstOrNull;
-  if (account != null) await ledger.selectAccount(account);
-  if (context.mounted) context.go(Routes.account(id));
-}
+void openCategory(BuildContext context, String id) => context.go(Routes.category(id));
 
 Future<void> acceptInvitation(BuildContext context, Invitation i) async {
   final cloud = context.read<CloudSync>();
   try {
     final id = await cloud.acceptInvitation(i);
-    // So they hear about the other side's entries from now on.
+    // So they hear about the other side's changes from now on.
     await Notifier.requestPermission();
     if (!context.mounted) return;
     toast(context, 'You joined "${i.accountName}"');
-    await openAccount(context, id);
+    openCategory(context, id);
   } catch (_) {
     if (context.mounted) toast(context, 'Could not accept. Check the connection and try again.');
   }

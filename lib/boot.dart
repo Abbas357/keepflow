@@ -16,17 +16,13 @@ import 'core/utils/device_region.dart';
 import 'core/utils/platform.dart';
 import 'core/utils/responsive.dart';
 import 'data/db/app_database.dart';
-import 'data/models/models.dart';
-import 'data/repositories/ledger_repository.dart';
-import 'services/ads/ads.dart';
+import 'data/repositories/app_repository.dart';
 import 'services/cloud_sync.dart';
-import 'services/due_sources.dart';
-import 'services/goal_notices.dart' deferred as goal_notices;
 import 'services/install_report.dart';
 import 'services/notifier.dart';
 import 'services/push.dart';
 import 'services/reminders.dart';
-import 'state/ledger_controller.dart';
+import 'state/app_controller.dart';
 import 'state/settings_controller.dart';
 import 'ui/navigation/app_menu.dart';
 import 'ui/navigation/app_shell.dart';
@@ -41,9 +37,9 @@ class _Step {
 const _settings = _Step('Reading settings', 0.2);
 const _dates = _Step('Preparing dates', 0.1);
 const _signIn = _Step('Checking sign-in', 0.1);
-const _database = _Step('Opening your books', 0.35);
-const _accounts = _Step('Loading accounts', 0.25);
-const _steps = [_settings, _dates, _signIn, _database, _accounts];
+const _database = _Step('Opening your notes', 0.35);
+const _categories = _Step('Loading categories', 0.25);
+const _steps = [_settings, _dates, _signIn, _database, _categories];
 
 class BootApp extends StatefulWidget {
   final bool cloud;
@@ -86,7 +82,7 @@ class _BootAppState extends State<BootApp> {
     if (_shown) return;
     _shown = true;
     WidgetsBinding.instance.allowFirstFrame();
-    WidgetsBinding.instance.addPostFrameCallback((_) => pageMark('cashflow-frame'));
+    WidgetsBinding.instance.addPostFrameCallback((_) => pageMark('keepflow-frame'));
   }
 
   double get _progress {
@@ -126,7 +122,7 @@ class _BootAppState extends State<BootApp> {
       if (mounted) setState(() => _slow = true);
     });
     try {
-      // Opening the books takes longest, so it starts first and everything else runs beside it.
+      // Opening the database takes longest, so it starts first and everything else runs beside it.
       final database = _run(_database, AppDatabase.open);
       final dates = _run(_dates, () => initializeDateFormatting('en'));
       final logo = BrandMark.preload().timeout(const Duration(seconds: 2)).catchError((_) {});
@@ -153,32 +149,30 @@ class _BootAppState extends State<BootApp> {
 
       await dates;
       await signIn;
-      final repo = LedgerRepository(await database, Actor(settings.userId, settings.displayName));
-      final ledger = LedgerController(repo, settings);
-      await _run(_accounts, ledger.load);
-      // On the very first run the country sets the currency: worth a moment, never a long wait.
-      await country?.timeout(const Duration(milliseconds: 800), onTimeout: () {});
+      final repo = AppRepository(await database, Actor(settings.userId, settings.displayName));
+      final app = AppController(repo, settings);
+      await _run(_categories, app.load);
       _slowTimer?.cancel();
-      final cloud = CloudSync(ledger, settings);
+      final cloud = CloudSync(app, settings);
       if (!mounted) return;
       setState(() {
         _app = MultiProvider(
           providers: [
             ChangeNotifierProvider.value(value: settings),
-            ChangeNotifierProvider.value(value: ledger),
+            ChangeNotifierProvider.value(value: app),
             ChangeNotifierProvider.value(value: cloud),
           ],
-          child: const CashFlowApp(),
+          child: const KeepFlowApp(),
         );
       });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _afterFirstScreen(settings, ledger, cloud));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _afterFirstScreen(settings, app, cloud, country));
     } catch (error, stack) {
       _slowTimer?.cancel();
       FlutterError.reportError(
         FlutterErrorDetails(
           exception: error,
           stack: stack,
-          library: 'cash_flow startup',
+          library: 'keepflow startup',
           context: ErrorDescription(
             'while ${_failed?.label.toLowerCase() ?? 'starting'}',
           ),
@@ -199,23 +193,28 @@ class _BootAppState extends State<BootApp> {
       final country = await DeviceRegion.detect();
       if (country != null && settings.country == null) await settings.setCountry(country);
     } catch (_) {
-      // The currency can be chosen in Settings.
+      // Only the install count uses it.
     }
   }
 
   /// What the first screen does not need: it is on screen before any of this starts.
-  Future<void> _afterFirstScreen(SettingsController settings, LedgerController ledger, CloudSync cloud) async {
-    pageMark('cashflow-ready');
+  Future<void> _afterFirstScreen(
+    SettingsController settings,
+    AppController app,
+    CloudSync cloud,
+    Future<void>? country,
+  ) async {
+    pageMark('keepflow-ready');
     if (!widget.cloud) return;
     unawaited(_loadItalic());
     // Sync registers the phone for pushes, so Firebase comes before it.
     await Push.initialize();
     unawaited(Notifier.prepare());
     unawaited(cloud.start());
+    // The install count waits for the country, which is never worth holding up the first screen.
+    await country?.timeout(const Duration(seconds: 5), onTimeout: () {});
     if (CloudConfig.enabled) InstallReport(settings).start();
-    Reminders(ledger, settings, dueSources).start();
-    _watchGoals(ledger, settings);
-    unawaited(Ads.start());
+    Reminders(app, settings, const []).start();
   }
 
   /// Italic is drawn in one place, so a deploy leaves it out of the fonts fetched before the first frame (tool/web_cache_bust.dart). Web only: a phone has it already, and there a font loaded this way would stand in for the whole family.
@@ -227,25 +226,6 @@ class _BootAppState extends State<BootApp> {
     } catch (_) {
       // Slanted by the engine until the next start.
     }
-  }
-
-  /// Milestone notices only matter once there is a Savings Goal account; on the web their code is fetched then.
-  void _watchGoals(LedgerController ledger, SettingsController settings) {
-    void check() {
-      if (ledger.loading || !ledger.accounts.any((a) => a.type == AccountType.savings)) return;
-      ledger.removeListener(check);
-      unawaited(() async {
-        try {
-          await goal_notices.loadLibrary();
-          goal_notices.GoalNotices(ledger, settings).start();
-        } catch (_) {
-          ledger.addListener(check);
-        }
-      }());
-    }
-
-    ledger.addListener(check);
-    check();
   }
 
   @override
@@ -354,7 +334,7 @@ class _Frame extends StatelessWidget {
       return Row(
         children: [
           SizedBox(width: 288, child: still(AppMenu(permanent: true, location: location, footer: false))),
-          VerticalDivider(width: 1, color: context.cash.hairline),
+          VerticalDivider(width: 1, color: context.tone.hairline),
           Expanded(child: page),
         ],
       );
@@ -373,7 +353,7 @@ class _Frame extends StatelessWidget {
           ),
           SizedBox(
             width: SidebarSize.edge,
-            child: Center(child: Container(width: 1, color: context.cash.hairline)),
+            child: Center(child: Container(width: 1, color: context.tone.hairline)),
           ),
           Expanded(child: page),
         ],
@@ -403,7 +383,7 @@ class _Loading extends StatelessWidget {
             const BrandMark(size: 96),
             const SizedBox(height: 28),
             Semantics(
-              label: 'Loading Cash Flow',
+              label: 'Loading KeepFlow',
               value: '${(progress * 100).round()}%',
               child: Container(
                 width: 140,
@@ -473,7 +453,7 @@ class _Failed extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final details =
-        'Cash Flow could not start'
+        'KeepFlow could not start'
         '${step == null ? '' : ' while ${step!.toLowerCase()}'}.\n\n$error\n\n$stack';
 
     return Scaffold(
@@ -488,7 +468,7 @@ class _Failed extends StatelessWidget {
                 const Center(child: BrandMark(size: 72)),
                 const SizedBox(height: 20),
                 Text(
-                  'Cash Flow could not start',
+                  'KeepFlow could not start',
                   style: t.titleLarge,
                   textAlign: TextAlign.center,
                 ),

@@ -2,11 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 import '../../services/cloud_sync.dart';
-import '../../state/ledger_controller.dart';
-import '../accounts/sharing_page.dart';
+import '../../state/app_controller.dart';
+import 'sharing_page.dart';
 import '../widgets/common.dart';
 import 'invite_widgets.dart';
 
@@ -16,7 +15,7 @@ class SharingHubPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cloud = context.watch<CloudSync?>();
-    final revision = context.select<LedgerController, int>((l) => l.revision);
+    final revision = context.select<AppController, int>((a) => a.revision);
     final t = Theme.of(context).textTheme;
     final invitations = cloud?.invitations ?? const <Invitation>[];
 
@@ -44,7 +43,7 @@ class SharingHubPage extends StatelessWidget {
           const SizedBox(height: 8),
           if (invitations.isEmpty)
             Text(
-              'None waiting. When someone shares an account with your Google address, it shows here and on the home screen.',
+              'None waiting. When someone shares a category with your Google address, it shows here.',
               style: t.bodySmall,
             )
           else
@@ -62,7 +61,7 @@ class SharingHubPage extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 24),
-          _Overview(key: ValueKey(revision), uid: cloud?.user?.id),
+          _Overview(key: ValueKey(revision)),
         ],
       ),
     );
@@ -72,17 +71,14 @@ class SharingHubPage extends StatelessWidget {
 class _Shared {
   final Account account;
   final List<AccountMember> members;
-  final Map<String, (int, DateTime?)> entries;
-  const _Shared(this.account, this.members, this.entries);
+  const _Shared(this.account, this.members);
 
   AccountMember? get owner => members.where((m) => m.role == AccountRole.owner).firstOrNull;
   List<AccountMember> get others => [for (final m in members) if (m.role != AccountRole.owner) m];
 }
 
 class _Overview extends StatefulWidget {
-  final String? uid;
-
-  const _Overview({super.key, required this.uid});
+  const _Overview({super.key});
 
   @override
   State<_Overview> createState() => _OverviewState();
@@ -92,12 +88,12 @@ class _OverviewState extends State<_Overview> {
   late final Future<List<_Shared>> _load = _read();
 
   Future<List<_Shared>> _read() async {
-    final ledger = context.read<LedgerController>();
+    final app = context.read<AppController>();
     final out = <_Shared>[];
-    for (final a in ledger.accounts) {
-      final members = await ledger.repo.members(a.id);
+    for (final a in app.accounts) {
+      final members = await app.repo.members(a.id);
       if (a.role == AccountRole.owner && members.every((m) => m.role == AccountRole.owner)) continue;
-      out.add(_Shared(a, members, await ledger.repo.entriesBy(a.id)));
+      out.add(_Shared(a, members));
     }
     return out;
   }
@@ -119,7 +115,7 @@ class _OverviewState extends State<_Overview> {
             Text('Shared with you', style: t.titleMedium),
             const SizedBox(height: 8),
             if (withMe.isEmpty)
-              Text('No accounts yet.', style: t.bodySmall)
+              Text('No categories yet.', style: t.bodySmall)
             else
               Card(
                 child: Column(
@@ -129,14 +125,10 @@ class _OverviewState extends State<_Overview> {
                         leading: const Icon(Icons.folder_shared_outlined),
                         title: Text(s.account.name),
                         subtitle: Text(
-                          [
-                            'From ${s.owner?.label ?? 'the owner'}',
-                            s.account.role.label,
-                            _entries(s.entries[widget.uid], you: true),
-                          ].join(', '),
+                          ['From ${s.owner?.label ?? 'the owner'}', s.account.role.label].join(', '),
                         ),
                         trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => openAccount(context, s.account.id),
+                        onTap: () => openCategory(context, s.account.id),
                       ),
                   ],
                 ),
@@ -146,7 +138,7 @@ class _OverviewState extends State<_Overview> {
             const SizedBox(height: 8),
             if (mine.isEmpty)
               Text(
-                'You have not shared an account yet. Open Accounts, choose one, then Share, '
+                'You have not shared a category yet. On Home, open the menu of a category, choose Share, '
                 'and invite someone by their Gmail address or a QR code.',
                 style: t.bodySmall,
               )
@@ -162,13 +154,6 @@ class _OverviewState extends State<_Overview> {
   }
 }
 
-String _entries((int, DateTime?)? e, {bool you = false}) {
-  final n = e?.$1 ?? 0;
-  if (n == 0) return you ? 'no entries by you yet' : 'no entries yet';
-  final last = e!.$2 == null ? '' : ', last ${Fmt.dayShort(e.$2!)}';
-  return '$n ${n == 1 ? 'entry' : 'entries'}${you ? ' by you' : ''}$last';
-}
-
 class _AccountPeople extends StatelessWidget {
   final _Shared shared;
 
@@ -177,7 +162,7 @@ class _AccountPeople extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final c = context.cash;
+    final c = context.tone;
     final people = shared.others;
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -208,7 +193,7 @@ class _AccountPeople extends StatelessWidget {
                   switch (m.status) {
                     MemberStatus.pending => 'Invited, has not answered yet',
                     MemberStatus.declined => 'Declined',
-                    MemberStatus.active => _entries(shared.entries[m.userId]),
+                    MemberStatus.active => 'Has access',
                   },
                 ].join('\n'),
               ),
@@ -233,7 +218,7 @@ class _StatusChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final (text, color) = switch (member.status) {
       MemberStatus.active => (member.role.label, scheme.primary),
-      MemberStatus.pending => ('Waiting', context.cash.muted),
+      MemberStatus.pending => ('Waiting', context.tone.muted),
       MemberStatus.declined => ('Declined', AppTheme.errorColor),
     };
     return Container(

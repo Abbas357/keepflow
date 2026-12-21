@@ -12,7 +12,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Cash Flow</title>
+  <title>KeepFlow</title>
   <style>
     :root { --bg: #F4F6F5; --text: #1A1F1C; }
     @media (prefers-color-scheme: dark) { :root { --bg: #0F1412; --text: #E7ECE9; } }
@@ -30,7 +30,7 @@
     const query = new URLSearchParams(location.search);
     const hash = new URLSearchParams(location.hash.slice(1));
     const read = (key) => query.get(key) || hash.get(key);
-    const channel = new BroadcastChannel('cash-flow-auth');
+    const channel = new BroadcastChannel('keepflow-auth');
     channel.postMessage({
       code: query.get('code'),
       error: read('error_description') || read('error'),
@@ -42,7 +42,7 @@
     // Only still here if the browser refused to close the window.
     setTimeout(() => {
       document.getElementById('message').textContent =
-        'You can close this window and go back to Cash Flow.';
+        'You can close this window and go back to KeepFlow.';
     }, 800);
   </script>
 </body>

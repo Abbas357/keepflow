@@ -4,10 +4,11 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/routing/app_router.dart';
+import '../../core/category_icons.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
-import '../../state/ledger_controller.dart';
+import '../../state/app_controller.dart';
 import '../../state/settings_controller.dart';
 import 'menu_items.dart';
 
@@ -69,35 +70,32 @@ class _MenuSearchState extends State<_MenuSearch> {
   }
 
   List<_Result> _results() {
-    final ledger = context.read<LedgerController>();
+    final tree = context.read<AppController>().tree;
     final settings = context.read<SettingsController>();
     final dark = settings.isDark(context);
 
     void go(BuildContext ctx, String path) => GoRouter.of(ctx).go(path);
 
     final all = <_Result>[
-      for (final item in menuItems(ledger.current == null ? AccountType.expense : ledger.current!.type))
+      for (final item in menuItems())
         _Result(item.icon, item.label, 'Page', (ctx) => go(ctx, item.path), keywords: item.keywords),
-      if (ledger.canEdit) ...[
-        for (final type in EntryType.values)
-          _Result(
-            type.isIn ? Icons.add_rounded : Icons.remove_rounded,
-            type.label,
-            'Action',
-            (ctx) => go(ctx, Routes.withQuery(Routes.newEntry(type, ledger.current!.id), ledger.viewQuery)),
-          ),
-      ],
       _Result(
         dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
         dark ? 'Switch to light mode' : 'Switch to dark mode',
         'Action',
         (ctx) => settings.setThemeMode(dark ? ThemeMode.light : ThemeMode.dark),
       ),
-      for (final a in ledger.accounts)
-        _Result(Icons.folder_open_rounded, a.name, 'Account', (ctx) async {
-          await ledger.selectAccount(a);
-          if (ctx.mounted) go(ctx, Routes.home);
-        }),
+      for (final p in [
+        for (final a in tree.tops) Place.top(a.id),
+        for (final c in tree.under(const Place.home())) Place.sub(c.accountId, c.id),
+      ])
+        if (tree.path(p) case final path when path.isNotEmpty)
+          _Result(
+            categoryIcon(path.last.icon),
+            path.last.name,
+            path.length == 1 ? 'Category' : 'In ${path[path.length - 2].name}',
+            (ctx) => go(ctx, Routes.place(p)),
+          ),
     ];
 
     final q = _query.text.trim().toLowerCase();
@@ -148,7 +146,7 @@ class _MenuSearchState extends State<_MenuSearch> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final c = context.cash;
+    final c = context.tone;
     final results = _results();
     if (_selected >= results.length) _selected = results.isEmpty ? 0 : results.length - 1;
 
@@ -165,7 +163,7 @@ class _MenuSearchState extends State<_MenuSearch> {
                 autofocus: true,
                 onChanged: (_) => setState(() => _selected = 0),
                 decoration: InputDecoration(
-                  hintText: 'Search pages, accounts and actions',
+                  hintText: 'Search pages, categories and actions',
                   prefixIcon: context.isPhone
                       ? IconButton(
                           tooltip: 'Close',

@@ -6,9 +6,8 @@ import '../../core/config/cloud_config.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cloud_sync.dart';
-import '../../state/ledger_controller.dart';
+import '../../state/app_controller.dart';
 import '../../state/settings_controller.dart';
-import '../entry/attachments.dart';
 import '../navigation/profile_footer.dart';
 import '../widgets/common.dart';
 import '../widgets/google_button.dart';
@@ -25,7 +24,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
   static const _word = 'DELETE';
 
   final _typed = TextEditingController();
-  late final Future<List<String>> _shared = context.read<LedgerController>().repo.sharedAccountNames();
+  late final Future<List<String>> _shared = context.read<AppController>().repo.sharedAccountNames();
   bool _deleting = false;
 
   @override
@@ -43,7 +42,6 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
     setState(() => _deleting = true);
     try {
       await cloud.deleteAccount();
-      await Attachments.deleteAll();
       if (!mounted) return;
       toast(context, 'Your account and data have been deleted');
       context.go(Routes.home);
@@ -64,14 +62,14 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
       body = const EmptyState(
         icon: Icons.cloud_off_outlined,
         title: 'Sign in on the web or the Android app',
-        message: 'Accounts are deleted after signing in with Google, which this version of Cash Flow cannot do. '
-            'Its books stay on this device: Settings, Delete all data erases them.',
+        message: 'Accounts are deleted after signing in with Google, which this version of KeepFlow cannot do. '
+            'Its categories stay on this device: Settings, Erase everything on this device removes them.',
       );
     } else {
       body = EmptyState(
         icon: Icons.person_remove_outlined,
         title: 'Sign in to delete your account',
-        message: 'Sign in with the Google account you use in Cash Flow. You will be asked to confirm before anything is deleted.',
+        message: 'Sign in with the Google account you use in KeepFlow. You will be asked to confirm before anything is deleted.',
         action: SizedBox(width: 280, child: GoogleButton(onPressed: () => _signIn(cloud))),
       );
     }
@@ -84,17 +82,17 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
       maxWidth: 680,
       children: [
         Text(
-          'This permanently deletes the Cash Flow account of ${cloud.email ?? cloud.name}. It cannot be undone.',
+          'This permanently deletes the KeepFlow account of ${cloud.email ?? cloud.name}. It cannot be undone.',
           style: t.titleMedium,
         ),
         const SizedBox(height: 16),
         const SectionCard(
           title: 'What is deleted',
           child: _Points([
-            'Your accounts, entries and change history, in the cloud and on this device.',
-            'The Google details Cash Flow holds: your name, email address, photo and sign-in.',
-            'Your profile, settings and receipt photos on this device.',
-            'Your place in accounts other people shared with you, and invitations sent to you.',
+            'Your categories and everything in them, in the cloud and on this device.',
+            'The Google details KeepFlow holds: your name, email address, photo and sign-in.',
+            'Your profile and settings on this device.',
+            'Your place in categories other people shared with you, and invitations sent to you.',
           ]),
         ),
         const SizedBox(height: 12),
@@ -108,7 +106,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
               child: SectionCard(
                 title: 'People you share with lose access',
                 child: Text(
-                  'These accounts are deleted for everyone in them: ${names.join(', ')}.',
+                  'These categories are deleted for everyone in them: ${names.join(', ')}.',
                   style: t.bodyMedium,
                 ),
               ),
@@ -118,9 +116,9 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
         const SectionCard(
           title: 'What stays',
           child: _Points([
-            'Entries you added to accounts other people own stay in their books, shown as made by "Deleted user".',
-            'Your Google account itself. Only its link to Cash Flow is removed.',
-            'A copy on another phone or browser stays there until you use Delete all data on it or remove the app.',
+            'Sub-categories you added to categories other people own stay there.',
+            'Your Google account itself. Only its link to KeepFlow is removed.',
+            'A copy on another phone or browser stays there until you use Erase everything on this device on it or remove the app.',
           ]),
         ),
         const SizedBox(height: 4),

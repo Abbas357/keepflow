@@ -143,7 +143,7 @@ const _script = r'''
       };
       start('modulepreload', kit + 'canvaskit.js');
       // flutter_bootstrap.js fetches the database's files after this.
-      window.cashFlowEngineFetched = start('preload', kit + 'canvaskit.wasm', 'fetch');
+      window.keepFlowEngineFetched = start('preload', kit + 'canvaskit.wasm', 'fetch');
 
       // The app asks here for each part it fetches when first used
       // (dart2js's own hook). They are in this build's folder.
@@ -159,7 +159,7 @@ const _script = r'''
 
       // "Reload" in the app, when a newer build is live. The new service
       // worker has to take over first, or the old build would load again.
-      window.cashFlowReload = async () => {
+      window.keepFlowReload = async () => {
         try {
           const registration = await workers?.getRegistration();
           if (registration) {
@@ -187,11 +187,11 @@ const _script = r'''
       // A first visit loads without a service worker. Once it is running,
       // tell it what was loaded so it keeps those files too (see sw.js).
       const firstVisit = !workers.controller;
-      // The app marks the moment the ledger can be used (lib/boot.dart).
-      const ledgerUp = new Promise((done) => {
+      // The app marks the moment Home can be used (lib/boot.dart).
+      const homeUp = new Promise((done) => {
         try {
           new PerformanceObserver((list, observer) => {
-            if (!list.getEntriesByName('cashflow-ready').length) return;
+            if (!list.getEntriesByName('keepflow-ready').length) return;
             observer.disconnect();
             done();
           }).observe({ type: 'mark', buffered: true });
@@ -205,14 +205,14 @@ const _script = r'''
         try {
           await workers.register('sw.js');
           const registration = await workers.ready;
-          await ledgerUp;
+          await homeUp;
           await new Promise((done) => setTimeout(done, 1500));
           const loaded = !firstVisit ? [] : performance.getEntriesByType('resource')
             .map((entry) => entry.name)
             .filter((name) => name.startsWith(registration.scope));
           // And every file the app asks for only when it is needed, so
-          // any account type and any PDF open with no connection from the
-          // next visit on. Those already kept are not fetched again.
+          // every part of the app opens with no connection from the next
+          // visit on. Those already kept are not fetched again.
           const rest = later.map((file) => new URL(file, document.baseURI).href);
           registration.active?.postMessage({ build, seed: [...new Set([...loaded, ...rest])] });
         } catch (_) {

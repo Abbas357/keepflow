@@ -67,14 +67,13 @@ class Notifier {
   }
 
   static const channelId = 'shared_changes';
-  static const _channelDescription = 'When someone you share an account with adds, edits or deletes an entry.';
+  static const _channelDescription = 'When someone you share a category with makes changes in it.';
 
   /// At startup, so pushes that arrive before anything else is shown land in the channel.
   static Future<void> prepare() => _init();
 
-  /// Also the channel the notify-debts Edge Function pushes into.
   static const reminderChannelId = 'reminders';
-  static const _reminderDescription = 'When money is due, and while it is overdue.';
+  static const _reminderDescription = 'Reminders you set in KeepFlow.';
 
   static const _changes = NotificationDetails(
     android: AndroidNotificationDetails(
@@ -139,7 +138,7 @@ class Notifier {
         );
       }
     } catch (e) {
-      debugPrint('Cash Flow: could not set reminders: $e');
+      debugPrint('KeepFlow: could not set reminders: $e');
     }
   }
 }

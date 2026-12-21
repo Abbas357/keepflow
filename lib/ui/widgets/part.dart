@@ -92,7 +92,7 @@ class PartFailed extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.cloud_off_outlined, size: 32, color: context.cash.muted),
+              Icon(Icons.cloud_off_outlined, size: 32, color: context.tone.muted),
               const SizedBox(height: 10),
               Text(_failedText, style: t.bodyMedium, textAlign: TextAlign.center),
               const SizedBox(height: 12),
@@ -109,7 +109,7 @@ class PartFailed extends StatelessWidget {
   }
 }
 
-const _failedText = 'This part of Cash Flow could not be loaded. Check the connection and try again.';
+const _failedText = 'This part of KeepFlow could not be loaded. Check the connection and try again.';
 
 /// For a button: true once [part] is here. A loader covers the page only if it takes a moment.
 Future<bool> loadPart(BuildContext context, Part part) async {

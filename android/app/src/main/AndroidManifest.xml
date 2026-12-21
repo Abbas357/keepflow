@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Google sign-in and cloud sync. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Telling you when someone you share with adds or edits an entry. -->
+    <!-- Telling you when someone you share a category with changes it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Scanning an invitation QR code. -->
     <uses-permission android:name="android.permission.CAMERA"/>
@@ -59,11 +59,6 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_color"
             android:resource="@color/notification_color" />
-        <!-- Google's test AdMob app ID: KeepFlow has no AdMob app of its own
-             (lib/services/ads/ads_mobile.dart). -->
-        <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713"/>
         <!-- Reminders set for later (lib/services/reminders.dart):
              the first shows them when their time comes, the second sets
              them again after a restart or an app update. -->

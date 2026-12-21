@@ -1,0 +1,266 @@
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/models.dart';
+
+/// A random id until the person signs in, when it becomes their Supabase user id.
+class Actor {
+  final String id;
+  final String name;
+  const Actor(this.id, this.name);
+}
+
+/// Every write here is local; the outbox triggers queue it for the cloud.
+class AppRepository {
+  final Database db;
+  Actor actor;
+
+  AppRepository(this.db, this.actor);
+
+  static const _uuid = Uuid();
+  static String newId() => _uuid.v4();
+
+  static int _firstInt(List<Map<String, Object?>> rows) =>
+      rows.isEmpty ? 0 : (rows.first.values.first as num? ?? 0).toInt();
+
+  /// Every top category not deleted for good, the trashed ones too, in Home's order.
+  Future<List<Account>> accounts() async {
+    final rows = await db.query('accounts', where: 'deleted_at IS NULL', orderBy: 'sort_order, created_at, id');
+    return rows.map(Account.fromRow).toList();
+  }
+
+  Future<int> accountCount() async =>
+      _firstInt(await db.rawQuery('SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL'));
+
+  Future<Account> createAccount(String name, {String? icon, String? color}) async {
+    final now = DateTime.now();
+    final last = _firstInt(await db.rawQuery('SELECT MAX(sort_order) FROM accounts'));
+    final account = Account(
+      id: newId(),
+      name: name.trim(),
+      ownerId: actor.id,
+      icon: icon,
+      color: color,
+      sortOrder: last + 1,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.transaction((txn) async {
+      await txn.insert('accounts', account.toRow());
+      await txn.insert(
+        'account_members',
+        AccountMember(
+          id: newId(),
+          accountId: account.id,
+          userId: actor.id,
+          displayName: actor.name,
+          role: AccountRole.owner,
+          joinedAt: now,
+        ).toRow(),
+      );
+    });
+    return account;
+  }
+
+  Future<void> updateAccount(String id, {required String name, String? icon, String? color}) =>
+      db.update(
+        'accounts',
+        {'name': name.trim(), 'icon': icon, 'color': color, 'updated_at': isoNow()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+
+  /// This device's own order of the tiles on Home: it is not sent to the cloud.
+  Future<void> orderAccounts(List<String> ids) async {
+    final batch = db.batch();
+    for (final (i, id) in ids.indexed) {
+      batch.update('accounts', {'sort_order': i}, where: 'id = ?', whereArgs: [id]);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// Into the trash, with everything in it; [at] null brings it back.
+  Future<void> trashAccount(String id, DateTime? at) => db.update(
+    'accounts',
+    {'trashed_at': at == null ? null : toIso(at), 'updated_at': isoNow()},
+    where: 'id = ?',
+    whereArgs: [id],
+  );
+
+  /// Every sub-category not deleted for good, the trashed ones too.
+  Future<List<Category>> categories() async {
+    final rows = await db.query('categories', where: 'deleted_at IS NULL');
+    return rows.map(Category.fromRow).toList();
+  }
+
+  Future<Category> createCategory(
+    Place parent, {
+    required String name,
+    String? icon,
+    String? color,
+    required double position,
+  }) async {
+    final now = DateTime.now();
+    final category = Category(
+      id: newId(),
+      accountId: parent.accountId!,
+      parentId: parent.categoryId,
+      name: name.trim(),
+      icon: icon,
+      color: color,
+      position: position,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert('categories', category.toRow());
+    return category;
+  }
+
+  Future<void> updateCategory(String id, {required String name, String? icon, String? color}) => db.update(
+    'categories',
+    {'name': name.trim(), 'icon': icon, 'color': color, 'updated_at': isoNow()},
+    where: 'id = ?',
+    whereArgs: [id],
+  );
+
+  Future<void> placeCategories(Map<String, double> positions) async {
+    final now = isoNow();
+    await db.transaction((txn) async {
+      for (final MapEntry(key: id, value: position) in positions.entries) {
+        await txn.update('categories', {'position': position, 'updated_at': now}, where: 'id = ?', whereArgs: [id]);
+      }
+    });
+  }
+
+  /// Only this row changes: what is under it hides with it and comes back with it.
+  Future<void> trashCategory(String id, DateTime? at) => db.update(
+    'categories',
+    {'trashed_at': at == null ? null : toIso(at), 'updated_at': isoNow()},
+    where: 'id = ?',
+    whereArgs: [id],
+  );
+
+  Future<List<AccountMember>> members(String accountId) async {
+    final rows = await db.query(
+      'account_members',
+      where: 'account_id = ?',
+      whereArgs: [accountId],
+      orderBy: 'joined_at',
+    );
+    return rows.map(AccountMember.fromRow).toList();
+  }
+
+  Future<void> inviteByEmail({
+    required String accountId,
+    required String email,
+    required AccountRole role,
+  }) async {
+    final address = email.trim().toLowerCase();
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'account_members',
+        where: 'account_id = ? AND lower(email) = ?',
+        whereArgs: [accountId, address],
+      );
+      if (existing.isEmpty) {
+        await txn.insert(
+          'account_members',
+          AccountMember(
+            id: newId(),
+            accountId: accountId,
+            userId: 'email:$address',
+            displayName: '',
+            email: address,
+            role: role,
+            status: MemberStatus.pending,
+            joinedAt: DateTime.now(),
+          ).toRow(),
+        );
+      } else {
+        final m = AccountMember.fromRow(existing.first);
+        await txn.update(
+          'account_members',
+          {
+            'role': role.name,
+            if (m.status == MemberStatus.declined) 'status': MemberStatus.pending.name,
+          },
+          where: 'id = ?',
+          whereArgs: [m.id],
+        );
+      }
+      await txn.update(
+        'accounts',
+        {'is_shared': 1, 'updated_at': isoNow()},
+        where: 'id = ?',
+        whereArgs: [accountId],
+      );
+    });
+  }
+
+  Future<void> setMemberRole(String memberId, AccountRole role) =>
+      db.update('account_members', {'role': role.name}, where: 'id = ?', whereArgs: [memberId]);
+
+  Future<void> removeMember(AccountMember m) async {
+    await db.transaction((txn) async {
+      await txn.delete('account_members', where: 'id = ?', whereArgs: [m.id]);
+      final left = _firstInt(
+        await txn.rawQuery(
+          "SELECT COUNT(*) FROM account_members WHERE account_id = ? AND role != 'owner'",
+          [m.accountId],
+        ),
+      );
+      if (left == 0) {
+        await txn.update(
+          'accounts',
+          {'is_shared': 0, 'updated_at': isoNow()},
+          where: 'id = ?',
+          whereArgs: [m.accountId],
+        );
+      }
+    });
+  }
+
+  /// Parents first. A backup made before a table existed has no rows for it, and still restores.
+  static const backupTables = ['accounts', 'account_members', 'categories'];
+
+  Future<Map<String, List<Map<String, Object?>>>> dump() async => {
+    for (final t in backupTables) t: await db.query(t),
+  };
+
+  Future<void> restore(Map<String, List<Map<String, Object?>>> data) async {
+    await db.transaction((txn) async {
+      for (final t in backupTables.reversed) {
+        await txn.delete(t);
+      }
+      for (final t in backupTables) {
+        final columns = {for (final r in await txn.rawQuery('PRAGMA table_info($t)')) r['name'] as String};
+        final batch = txn.batch();
+        for (final row in data[t] ?? const <Map<String, Object?>>[]) {
+          // A column a newer version added is left out here rather than refusing the whole file.
+          batch.insert(t, {for (final e in row.entries) if (columns.contains(e.key)) e.key: e.value});
+        }
+        await batch.commit(noResult: true);
+      }
+    });
+  }
+
+  Future<List<String>> sharedAccountNames() async => [
+    for (final r in await db.rawQuery(
+      '''SELECT a.name FROM accounts a
+         WHERE a.role = 'owner' AND a.deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM account_members m
+                       WHERE m.account_id = a.id AND m.role != 'owner' AND m.status = 'active')
+         ORDER BY a.sort_order, a.name''',
+    ))
+      r['name'] as String,
+  ];
+
+  Future<void> wipe() async {
+    await db.transaction((txn) async {
+      for (final t in backupTables.reversed) {
+        await txn.delete(t);
+      }
+      await txn.delete('sync_outbox');
+    });
+  }
+}

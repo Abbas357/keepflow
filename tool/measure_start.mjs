@@ -4,7 +4,7 @@
 // Chromium, on a fast connection and on a slowed one (1.6 Mbps down, 750 kbps up, 150 ms
 // delay, processor slowed four times: close to a mid-range phone on 4G). For a first
 // visit and a repeat visit it records the bytes the server sent and the time until the
-// page's own loading screen, the app's frame and a ledger that can be used.
+// page's own loading screen, the app's frame and a Home that can be used.
 // Needs Node and Playwright with its Chromium. The server here answers like GitHub Pages:
 // gzip, files kept for 10 minutes, unknown addresses get 404.html.
 import { createServer } from 'node:http';
@@ -94,13 +94,13 @@ const quiet = async (ms) => {
 async function visit(page, open) {
   const from = sent;
   await open();
-  await page.waitForFunction(() => performance.getEntriesByName('cashflow-ready').length > 0, null, { timeout: 240000, polling: 100 });
+  await page.waitForFunction(() => performance.getEntriesByName('keepflow-ready').length > 0, null, { timeout: 240000, polling: 100 });
   const times = await page.evaluate(() => {
     const at = (name) => Math.round(performance.getEntriesByName(name)[0]?.startTime ?? -1);
-    return { page: at('first-contentful-paint'), frame: at('cashflow-frame'), ledger: at('cashflow-ready') };
+    return { page: at('first-contentful-paint'), frame: at('keepflow-frame'), home: at('keepflow-ready') };
   });
   const bytes = sent - from;
-  // The rest of the app is fetched in the background once the ledger is up.
+  // The rest of the app is fetched in the background once Home is up.
   await quiet(4000);
   return { ...times, bytes, bytesInAll: sent - from };
 }
@@ -131,9 +131,9 @@ const row = (profile, which) => {
   const of = (key) => median(results.filter((r) => r.profile === profile).map((r) => r[which][key]));
   const seconds = (key) => (of(key) / 1000).toFixed(2).padStart(7) + ' s';
   const megabytes = (key) => (of(key) / 1e6).toFixed(2).padStart(6) + ' MB';
-  return `${profile.padEnd(7)} ${which.padEnd(7)} ${megabytes('bytes')} ${megabytes('bytesInAll')} ${seconds('page')} ${seconds('frame')} ${seconds('ledger')}`;
+  return `${profile.padEnd(7)} ${which.padEnd(7)} ${megabytes('bytes')} ${megabytes('bytesInAll')} ${seconds('page')} ${seconds('frame')} ${seconds('home')}`;
 };
 console.log(`${root}, ${runs} runs each, the middle one shown`);
-console.log('                 to open   in all  loading   app frame   ledger');
+console.log('                 to open   in all  loading   app frame     home');
 for (const profile of profiles) for (const which of ['first', 'repeat']) console.log(row(profile.name, which));
 if (jsonFile) writeFileSync(jsonFile, JSON.stringify(results, null, 2));

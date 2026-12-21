@@ -1,0 +1,442 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/category_icons.dart';
+import '../../core/routing/app_router.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/platform.dart';
+import '../../core/utils/responsive.dart';
+import '../../data/models/models.dart';
+import '../../services/cloud_sync.dart';
+import '../../state/app_controller.dart';
+import '../sharing/sharing_page.dart';
+import '../widgets/common.dart';
+import 'category_sheet.dart';
+
+class TileData {
+  final Place place;
+  final String name;
+  final String? icon;
+  final String? color;
+  final bool shared;
+
+  const TileData(this.place, this.name, this.icon, this.color, {this.shared = false});
+}
+
+/// The tiles of one place, like the apps on a phone's screen: a fixed size, as many across as fit, four at least.
+class CategoryGrid extends StatelessWidget {
+  final List<TileData> tiles;
+  final bool canReorder;
+
+  const CategoryGrid({super.key, required this.tiles, required this.canReorder});
+
+  static const _cell = 108.0;
+  static const _height = 118.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final columns = math.max(4, (box.maxWidth / _cell).floor());
+        final width = math.min(_cell, box.maxWidth / columns);
+        return Wrap(
+          children: [
+            for (final tile in tiles)
+              SizedBox(
+                width: width,
+                height: _height,
+                child: _TileCell(
+                  key: ValueKey(tile.place),
+                  tile: tile,
+                  size: Size(width, _height),
+                  canReorder: canReorder,
+                  onDrop: (dragged, after) => _drop(context, dragged, tile.place, after),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _drop(BuildContext context, Place dragged, Place target, bool after) {
+    final rest = [
+      for (final t in tiles)
+        if (t.place != dragged) t.place,
+    ];
+    final at = rest.indexOf(target);
+    if (at < 0) return;
+    context.read<AppController>().moveCategory(dragged, at + (after ? 1 : 0));
+  }
+}
+
+class _TileCell extends StatefulWidget {
+  final TileData tile;
+  final Size size;
+  final bool canReorder;
+  final void Function(Place dragged, bool after) onDrop;
+
+  const _TileCell({super.key, required this.tile, required this.size, required this.canReorder, required this.onDrop});
+
+  @override
+  State<_TileCell> createState() => _TileCellState();
+}
+
+class _TileCellState extends State<_TileCell> {
+  bool _hovering = false;
+
+  /// Where a tile held over this one would land: before it, after it, or nowhere.
+  bool? _dropAfter;
+  double _moved = 0;
+
+  Place get _place => widget.tile.place;
+
+  bool _after(Offset feedbackTopLeft) {
+    final box = context.findRenderObject()! as RenderBox;
+    final middle = box.localToGlobal(box.size.center(Offset.zero)).dx;
+    return feedbackTopLeft.dx + widget.size.width / 2 > middle;
+  }
+
+  void _open() => context.go(Routes.place(_place));
+
+  @override
+  Widget build(BuildContext context) {
+    final touch = context.isPhone || !isDesktopLike;
+    final face = _TileFace(tile: widget.tile, size: widget.size);
+    final scheme = Theme.of(context).colorScheme;
+
+    Widget cell = InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: _open,
+      onLongPress: touch && !widget.canReorder ? () => showTileMenu(context, _place) : null,
+      onSecondaryTapUp: (d) => showTileMenu(context, _place, at: d.globalPosition),
+      child: face,
+    );
+
+    if (!touch) {
+      cell = MouseRegion(
+        onEnter: (_) => setState(() => _hovering = true),
+        onExit: (_) => setState(() => _hovering = false),
+        child: Stack(
+          children: [
+            Positioned.fill(child: cell),
+            if (_hovering && _dropAfter == null)
+              Positioned(
+                top: 0,
+                right: 4,
+                child: _MoreButton(onPressed: (at) => showTileMenu(context, _place, at: at)),
+              ),
+          ],
+        ),
+      );
+    }
+
+    if (widget.canReorder) {
+      final feedback = Material(
+        type: MaterialType.transparency,
+        child: Transform.scale(
+          scale: 1.08,
+          child: _TileFace(tile: widget.tile, size: widget.size, lifted: true),
+        ),
+      );
+      final ghost = Opacity(opacity: 0.3, child: face);
+      if (touch) {
+        cell = LongPressDraggable<Place>(
+          data: _place,
+          feedback: feedback,
+          childWhenDragging: ghost,
+          onDragStarted: () {
+            _moved = 0;
+            HapticFeedback.selectionClick();
+          },
+          onDragUpdate: (d) => _moved += d.delta.distance,
+          // Held and let go without moving: the menu, as a long press would give.
+          onDraggableCanceled: (_, _) {
+            if (_moved < 8) showTileMenu(context, _place);
+          },
+          child: cell,
+        );
+      } else {
+        cell = Draggable<Place>(data: _place, feedback: feedback, childWhenDragging: ghost, child: cell);
+      }
+      // Taken before [cell] is reassigned: the builder below runs later.
+      final dragged = cell;
+      cell = DragTarget<Place>(
+        onWillAcceptWithDetails: (d) => d.data != _place,
+        onMove: (d) {
+          final after = _after(d.offset);
+          if (after != _dropAfter) setState(() => _dropAfter = after);
+        },
+        onLeave: (_) => setState(() => _dropAfter = null),
+        onAcceptWithDetails: (d) {
+          final after = _after(d.offset);
+          setState(() => _dropAfter = null);
+          widget.onDrop(d.data, after);
+        },
+        builder: (_, _, _) => Stack(
+          children: [
+            Positioned.fill(child: dragged),
+            if (_dropAfter != null)
+              Positioned(
+                top: 8,
+                bottom: 26,
+                left: _dropAfter! ? null : 0,
+                right: _dropAfter! ? 0 : null,
+                child: Container(
+                  width: 3,
+                  decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Semantics(
+      button: true,
+      label: widget.tile.shared ? '${widget.tile.name}, shared' : widget.tile.name,
+      onLongPressHint: 'Options',
+      excludeSemantics: true,
+      onTap: _open,
+      onLongPress: () => showTileMenu(context, _place),
+      child: cell,
+    );
+  }
+}
+
+class _TileFace extends StatelessWidget {
+  final TileData tile;
+  final Size size;
+  final bool lifted;
+
+  const _TileFace({required this.tile, required this.size, this.lifted = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final swatch = context.tone.swatch(tile.color);
+    final square = math.min(64.0, size.width - 24);
+    return SizedBox(
+      width: size.width,
+      height: size.height,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+        child: Column(
+          children: [
+            SizedBox.square(
+              dimension: square,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: square,
+                    height: square,
+                    decoration: BoxDecoration(
+                      color: swatch.fill,
+                      borderRadius: BorderRadius.circular(square * 0.3),
+                      boxShadow: lifted
+                          ? [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.22),
+                                blurRadius: 14,
+                                offset: const Offset(0, 6),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Icon(categoryIcon(tile.icon), color: swatch.ink, size: square * 0.46),
+                  ),
+                  if (tile.shared)
+                    Positioned(
+                      right: -4,
+                      bottom: -4,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: scheme.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: context.tone.hairline),
+                        ),
+                        child: Icon(Icons.group_rounded, size: 13, color: swatch.ink),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              tile.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: t.labelMedium?.copyWith(height: 1.2, color: scheme.onSurface),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MoreButton extends StatelessWidget {
+  final void Function(Offset at) onPressed;
+
+  const _MoreButton({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Builder(
+      builder: (context) => Material(
+        color: scheme.surface,
+        shape: CircleBorder(side: BorderSide(color: context.tone.hairline)),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () {
+            final box = context.findRenderObject()! as RenderBox;
+            onPressed(box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+          },
+          child: Tooltip(
+            message: 'More',
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(Icons.more_horiz_rounded, size: 18, color: context.tone.muted),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _TileAction { rename, look, share, delete }
+
+/// Only what this person may do: a viewer is never offered something that would fail.
+List<_TileAction> _actionsFor(BuildContext context, Place p) {
+  final app = context.read<AppController>();
+  final cloud = context.read<CloudSync?>();
+  final edit = p.isTop ? app.canManage(p.accountId!) : app.canEdit(p);
+  return [
+    if (edit) ...[_TileAction.rename, _TileAction.look],
+    if (cloud?.available ?? false) _TileAction.share,
+    if (edit) _TileAction.delete,
+  ];
+}
+
+Future<void> showTileMenu(BuildContext context, Place p, {Offset? at}) async {
+  final actions = _actionsFor(context, p);
+  if (actions.isEmpty) return;
+  final name = context.read<AppController>().tree.name(p);
+  (IconData, String) look(_TileAction a) => switch (a) {
+    _TileAction.rename => (Icons.edit_outlined, 'Rename'),
+    _TileAction.look => (Icons.palette_outlined, 'Icon and colour'),
+    _TileAction.share => (Icons.group_add_outlined, 'Share'),
+    _TileAction.delete => (Icons.delete_outline_rounded, 'Delete'),
+  };
+
+  final _TileAction? chosen;
+  if (at == null || context.isPhone) {
+    chosen = await showModalBottomSheet<_TileAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(name, style: Theme.of(ctx).textTheme.titleMedium, overflow: TextOverflow.ellipsis),
+            ),
+            for (final a in actions)
+              ListTile(leading: Icon(look(a).$1), title: Text(look(a).$2), onTap: () => Navigator.of(ctx).pop(a)),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  } else {
+    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    chosen = await showMenu<_TileAction>(
+      context: context,
+      position: RelativeRect.fromRect(overlay.globalToLocal(at) & const Size(1, 1), Offset.zero & overlay.size),
+      items: [
+        for (final a in actions)
+          PopupMenuItem(
+            value: a,
+            child: Row(children: [Icon(look(a).$1, size: 20), const SizedBox(width: 12), Text(look(a).$2)]),
+          ),
+      ],
+    );
+  }
+  if (chosen == null || !context.mounted) return;
+  final app = context.read<AppController>();
+  switch (chosen) {
+    case _TileAction.rename || _TileAction.look:
+      await showCategorySheet(context, parent: app.tree.parentOf(p), editing: p);
+    case _TileAction.share:
+      await _share(context, p);
+    case _TileAction.delete:
+      await deleteCategory(context, p);
+  }
+}
+
+Future<void> _share(BuildContext context, Place p) async {
+  final account = context.read<AppController>().tree.account(p.accountId);
+  if (account == null) return;
+  if (p.isTop) return openSharing(context, account);
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.group_outlined),
+      title: const Text('Shared with its top category'),
+      content: Text(
+        'A sub-category is shared through its top category, "${account.name}". '
+        'Everyone who has "${account.name}" sees this one too.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+        FilledButton(
+          onPressed: () {
+            Navigator.of(ctx).pop();
+            openSharing(context, account);
+          },
+          child: Text('Sharing of "${account.name}"', overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    ),
+  );
+}
+
+/// To the trash with everything under it, asking first when there is something under it. Undo brings all of it back.
+Future<void> deleteCategory(BuildContext context, Place p) async {
+  final app = context.read<AppController>();
+  final name = app.tree.name(p);
+  final under = app.countUnder(p);
+  if (under > 0) {
+    final ok = await confirm(
+      context,
+      title: 'Delete "$name"?',
+      message: under == 1
+          ? 'Its sub-category goes to the trash with it.'
+          : 'Its $under sub-categories go to the trash with it.',
+    );
+    if (!ok || !context.mounted) return;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  await app.trash(p);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('"$name" is in the trash'),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(label: 'Undo', onPressed: () => app.restore(p)),
+      ),
+    );
+}
