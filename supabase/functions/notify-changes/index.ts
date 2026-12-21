@@ -1,26 +1,16 @@
-// Cash Flow: pushes changes to shared accounts to the other members' phones,
-// through Firebase Cloud Messaging (HTTP v1).
+// KeepFlow: tells the others in a shared category that someone changed something there, by a
+// push through Firebase Cloud Messaging (HTTP v1).
 //
-// The app calls this right after uploading entry history (entry_changes),
-// with the ids it uploaded. Only the signed-in author's own changes are
-// sent, and only to people who are active members of that account and
-// have a phone registered in push_devices.
+// The app calls this after it uploads changes, with the top categories they were in:
+// { "account_ids": [...] }. Only a category the caller owns or edits counts. The push names the
+// person and the category, never what was changed: no words of a note leave this function.
 //
-// Needs one secret, FIREBASE_SERVICE_ACCOUNT: the JSON key of a Firebase
-// service account (Firebase console, Project settings, Service accounts,
-// Generate new private key). Without it the function sends nothing.
+// Needs one secret, FIREBASE_SERVICE_ACCOUNT: the JSON key of a Firebase service account
+// (Firebase console, Project settings, Service accounts, Generate new private key). Without
+// it the function sends nothing.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { importPKCS8, SignJWT } from 'npm:jose@5';
-
-type Change = {
-  id: string;
-  account_id: string;
-  action: string;
-  old_data: Record<string, unknown> | null;
-  new_data: Record<string, unknown> | null;
-  changed_by_name: string;
-};
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -42,58 +32,58 @@ Deno.serve(async (req) => {
   const serviceAccount = Deno.env.get('FIREBASE_SERVICE_ACCOUNT');
   if (!serviceAccount) return json({ sent: 0, reason: 'FIREBASE_SERVICE_ACCOUNT is not set' });
 
-  const { change_ids: ids } = await req.json().catch(() => ({ change_ids: [] }));
-  if (!Array.isArray(ids) || ids.length === 0) return json({ sent: 0 });
+  const { account_ids: asked } = await req.json().catch(() => ({ account_ids: [] }));
+  if (!Array.isArray(asked) || asked.length === 0) return json({ sent: 0 });
+  const wanted = [...new Set(asked.filter((x): x is string => typeof x === 'string'))].slice(0, 50);
 
-  const { data: changes } = await db
-    .from('entry_changes')
-    .select('id, account_id, action, old_data, new_data, changed_by_name')
-    .in('id', ids.slice(0, 200))
-    .eq('changed_by', me.id);
-  if (!changes?.length) return json({ sent: 0 });
+  // Only where the caller may write: a viewer changes nothing, so has nothing to tell.
+  const { data: mine } = await db
+    .from('account_members')
+    .select('account_id')
+    .in('account_id', wanted)
+    .eq('user_id', me.id)
+    .eq('status', 'active')
+    .in('role', ['owner', 'editor']);
+  const accountIds = (mine ?? []).map((m) => m.account_id as string);
+  if (accountIds.length === 0) return json({ sent: 0 });
 
-  const accountIds = [...new Set((changes as Change[]).map((c) => c.account_id))];
-  const [{ data: accounts }, { data: members }] = await Promise.all([
-    db.from('accounts').select('id, name').in('id', accountIds),
+  const [{ data: accounts }, { data: members }, { data: profile }] = await Promise.all([
+    db.from('accounts').select('id, name').in('id', accountIds).is('deleted_at', null).is('trashed_at', null),
     db.from('account_members')
       .select('account_id, user_id')
       .in('account_id', accountIds)
       .eq('status', 'active')
       .neq('user_id', me.id),
+    db.from('profiles').select('display_name').eq('id', me.id).maybeSingle(),
   ]);
   const people = [...new Set((members ?? []).map((m) => m.user_id as string))];
-  if (people.length === 0) return json({ sent: 0 });
+  if (people.length === 0 || !accounts?.length) return json({ sent: 0 });
 
   const { data: devices } = await db.from('push_devices').select('token, user_id').in('user_id', people);
   if (!devices?.length) return json({ sent: 0 });
 
-  const account = JSON.parse(serviceAccount);
-  const accessToken = await googleAccessToken(account);
-  const endpoint = `https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`;
+  const name = (profile?.display_name as string | undefined)?.trim() || 'Someone';
+  const key = JSON.parse(serviceAccount);
+  const accessToken = await googleAccessToken(key);
+  const endpoint = `https://fcm.googleapis.com/v1/projects/${key.project_id}/messages:send`;
 
   let sent = 0;
   const dead: string[] = [];
-  for (const accountId of accountIds) {
-    const list = (changes as Change[]).filter((c) => c.account_id === accountId);
-    const title = accounts?.find((a) => a.id === accountId)?.name ?? 'A shared account';
-    const body = list.length === 1
-      ? describe(list[0])
-      : `${[...new Set(list.map(who))].join(', ')} made ${list.length} changes`;
-    const members_ = new Set((members ?? []).filter((m) => m.account_id === accountId).map((m) => m.user_id));
-
-    for (const device of devices.filter((d) => members_.has(d.user_id))) {
+  for (const account of accounts) {
+    const others = new Set((members ?? []).filter((m) => m.account_id === account.id).map((m) => m.user_id));
+    for (const device of devices.filter((d) => others.has(d.user_id))) {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: {
             token: device.token,
-            notification: { title, body },
-            data: { type: 'change', account_id: accountId },
+            notification: { title: account.name, body: `${name} made changes in ${account.name}` },
+            data: { type: 'change', account_id: account.id },
             android: {
               priority: 'HIGH',
-              // One notification per account: a newer one replaces it.
-              notification: { channel_id: 'shared_changes', tag: accountId },
+              // One notification per category: a newer one replaces it.
+              notification: { channel_id: 'shared_changes', tag: account.id },
             },
           },
         }),
@@ -104,7 +94,7 @@ Deno.serve(async (req) => {
         const text = await res.text();
         // The phone uninstalled the app or the token expired: forget it.
         if (res.status === 404 || text.includes('UNREGISTERED')) dead.push(device.token);
-        else console.error('FCM', res.status, text);
+        else console.error('FCM', res.status);
       }
     }
   }
@@ -112,25 +102,7 @@ Deno.serve(async (req) => {
   return json({ sent });
 });
 
-function who(c: Change) {
-  return c.changed_by_name?.trim() || 'Someone';
-}
-
-/// "Abbas added Cash Out 500: Milk". No currency symbol: each person picks
-/// their own in the app.
-function describe(c: Change) {
-  const did = ({ created: 'added', updated: 'edited', deleted: 'deleted' } as Record<string, string>)[c.action] ??
-    'changed';
-  const data = (c.new_data ?? c.old_data ?? {}) as Record<string, unknown>;
-  const kind = data.type === 'in' ? 'Cash In' : 'Cash Out';
-  const amount = typeof data.amount === 'number'
-    ? ` ${data.amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
-    : '';
-  const note = typeof data.note === 'string' && data.note.trim() ? `: ${data.note.trim()}` : '';
-  return `${who(c)} ${did} ${kind}${amount}${note}`;
-}
-
-/// An OAuth token for the FCM API, from the service account's key.
+/** An OAuth token for the FCM API, from the service account's key. */
 async function googleAccessToken(account: { client_email: string; private_key: string }) {
   const key = await importPKCS8(account.private_key, 'RS256');
   const assertion = await new SignJWT({ scope: 'https://www.googleapis.com/auth/firebase.messaging' })
@@ -146,6 +118,6 @@ async function googleAccessToken(account: { client_email: string; private_key: s
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
   });
   const body = await res.json();
-  if (!body.access_token) throw new Error(`Google token: ${JSON.stringify(body)}`);
+  if (!body.access_token) throw new Error('Google refused the service account key');
   return body.access_token as string;
 }
