@@ -24,6 +24,9 @@ class NoteCard extends StatefulWidget {
   final VoidCallback onOpen;
   final void Function(Offset? at)? onMenu;
 
+  /// A tap on an item's box, without opening the note; null where a note cannot be changed, as in the trash.
+  final ValueChanged<CardLine>? onTick;
+
   const NoteCard({
     super.key,
     required this.item,
@@ -33,6 +36,7 @@ class NoteCard extends StatefulWidget {
     this.path,
     this.footer,
     this.onMenu,
+    this.onTick,
   });
 
   static const gridHeight = 176.0;
@@ -56,9 +60,13 @@ class _NoteCardState extends State<NoteCard> {
     final fallback = Directionality.of(context);
     final lines = [
       for (final l in widget.item.lines)
-        if (l.trim().isNotEmpty) l,
+        if (l.text.trim().isNotEmpty) l,
     ].take(widget.asList ? 3 : 8);
     final touch = context.isPhone || !isDesktopLike;
+    final canTick =
+        widget.onTick != null &&
+        (context.select<AppController, bool>((a) => a.tree.account(note.accountId)?.canEdit ?? false));
+    final item = widget.item;
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -76,13 +84,24 @@ class _NoteCardState extends State<NoteCard> {
             ),
           ),
         for (final l in lines)
-          Text(
-            l,
-            maxLines: widget.asList ? 1 : 2,
-            overflow: TextOverflow.ellipsis,
-            textDirection: directionOf(l, fallback),
-            style: t.bodyMedium?.copyWith(color: ink, height: 1.35),
-          ),
+          if (l.isItem)
+            _CardItem(
+              line: l,
+              ink: ink,
+              box: swatch?.ink ?? scheme.primary,
+              soft: soft,
+              oneLine: widget.asList,
+              direction: directionOf(l.text, fallback),
+              onTick: canTick ? () => widget.onTick!(l) : null,
+            )
+          else
+            Text(
+              l.text,
+              maxLines: widget.asList ? 1 : 2,
+              overflow: TextOverflow.ellipsis,
+              textDirection: directionOf(l.text, fallback),
+              style: t.bodyMedium?.copyWith(color: ink, height: 1.35),
+            ),
         if (note.title.trim().isEmpty && lines.isEmpty)
           Text(
             'Empty note',
@@ -92,6 +111,7 @@ class _NoteCardState extends State<NoteCard> {
     );
 
     final labels = [if (widget.path case final p? when p.isNotEmpty) p, ?widget.footer];
+    final done = item.items > 0 ? '${item.ticked} of ${item.items}' : null;
     final card = Material(
       color: swatch?.fill ?? scheme.surface,
       shape: RoundedRectangleBorder(
@@ -120,13 +140,32 @@ class _NoteCardState extends State<NoteCard> {
                     child: OverflowBox(alignment: Alignment.topLeft, maxHeight: double.infinity, child: content),
                   ),
                 ),
-              if (labels.isNotEmpty) ...[
+              if (labels.isNotEmpty || done != null) ...[
                 const SizedBox(height: 8),
-                Text(
-                  labels.join('  ·  '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.labelSmall?.copyWith(color: soft),
+                Row(
+                  children: [
+                    if (done != null) ...[
+                      Icon(
+                        item.ticked == item.items ? Icons.task_alt_rounded : Icons.checklist_rounded,
+                        size: 15,
+                        color: soft,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        done,
+                        style: t.labelSmall?.copyWith(color: soft, fontWeight: FontWeight.w600),
+                      ),
+                      if (labels.isNotEmpty) const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: Text(
+                        labels.join('  ·  '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.labelSmall?.copyWith(color: soft),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ],
@@ -137,7 +176,12 @@ class _NoteCardState extends State<NoteCard> {
 
     return Semantics(
       button: true,
-      label: [if (note.pinned) 'Pinned', note.title.isEmpty ? 'Note' : note.title, ...labels].join(', '),
+      label: [
+        if (note.pinned) 'Pinned',
+        note.title.isEmpty ? 'Note' : note.title,
+        if (done != null) '$done ticked',
+        ...labels,
+      ].join(', '),
       onLongPressHint: widget.onMenu == null ? null : 'Options',
       child: MouseRegion(
         onEnter: (_) => setState(() => _hovering = true),
@@ -181,6 +225,7 @@ class NoteCards extends StatelessWidget {
   final String? Function(NoteItem item)? footer;
   final ValueChanged<NoteItem> onOpen;
   final void Function(NoteItem item, Offset? at)? onMenu;
+  final void Function(NoteItem item, CardLine line)? onTick;
 
   const NoteCards({
     super.key,
@@ -192,6 +237,7 @@ class NoteCards extends StatelessWidget {
     this.path,
     this.footer,
     this.onMenu,
+    this.onTick,
   });
 
   @override
@@ -233,6 +279,7 @@ class NoteCards extends StatelessWidget {
       footer: footer?.call(i),
       onOpen: () => onOpen(i),
       onMenu: onMenu == null ? null : (at) => onMenu!(i, at),
+      onTick: onTick == null ? null : (l) => onTick!(i, l),
     );
     if (asList) {
       return Column(
@@ -399,5 +446,73 @@ class _PagedNotesState extends State<PagedNotes> {
       );
     }
     return widget.builder(context, page);
+  }
+}
+
+/// An item on a card: its box, which ticks it without opening the note, and its words.
+class _CardItem extends StatelessWidget {
+  final CardLine line;
+  final Color ink;
+  final Color box;
+  final Color soft;
+  final bool oneLine;
+  final TextDirection direction;
+  final VoidCallback? onTick;
+
+  const _CardItem({
+    required this.line,
+    required this.ink,
+    required this.box,
+    required this.soft,
+    required this.oneLine,
+    required this.direction,
+    required this.onTick,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: 14.0 * line.indent.clamp(0, BlockKind.maxIndent), bottom: 1),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 24,
+            height: 22,
+            child: Checkbox(
+              value: line.checked,
+              onChanged: onTick == null ? null : (_) => onTick!(),
+              visualDensity: const VisualDensity(
+                horizontal: VisualDensity.minimumDensity,
+                vertical: VisualDensity.minimumDensity,
+              ),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              activeColor: box,
+              side: BorderSide(color: soft, width: 1.6),
+              semanticLabel: 'Tick',
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Text(
+                line.text,
+                maxLines: oneLine ? 1 : 2,
+                overflow: TextOverflow.ellipsis,
+                textDirection: direction,
+                style: t.bodyMedium?.copyWith(
+                  color: line.checked ? ink.withValues(alpha: 0.55) : ink,
+                  height: 1.35,
+                  decoration: line.checked ? TextDecoration.lineThrough : null,
+                  decorationColor: ink.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

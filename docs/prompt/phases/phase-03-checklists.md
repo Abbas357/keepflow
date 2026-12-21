@@ -54,16 +54,16 @@ Decisions 6, 11 and 12 in `decisions.md` apply. A checklist item is a block of k
 
 ## Acceptance criteria
 
-- [ ] One note holds a line of text, three items, a line of text and two more items, in that
+- [x] One note holds a line of text, three items, a line of text and two more items, in that
       order, after a restart and on a second device.
-- [ ] Two devices offline tick different items of one list; after sync both ticks are there.
-- [ ] Ticking a parent ticks its two children; unticking one child unticks the parent.
-- [ ] With "move to the bottom", a ticked item shows under "Ticked", and unticked it returns
+- [x] Two devices offline tick different items of one list; after sync both ticks are there.
+- [x] Ticking a parent ticks its two children; unticking one child unticks the parent.
+- [x] With "move to the bottom", a ticked item shows under "Ticked", and unticked it returns
       to its old place.
-- [ ] Moving a parent with Alt+Down takes its children and keeps their depth.
-- [ ] Delete ticked removes them, and Undo brings every one back in place.
-- [ ] An item can be ticked on the card, and the card's count changes.
-- [ ] A fourth level of indent is refused.
-- [ ] Tests cover depth and parents, the three ways of showing ticked items, moving with
+- [x] Moving a parent with Alt+Down takes its children and keeps their depth.
+- [x] Delete ticked removes them, and Undo brings every one back in place.
+- [x] An item can be ticked on the card, and the card's count changes.
+- [x] A fourth level of indent is refused.
+- [x] Tests cover depth and parents, the three ways of showing ticked items, moving with
       children, ticks merged from two devices, and the database upgrade.
-- [ ] Notes written in Phase 2 read exactly as before (rule 1).
+- [x] Notes written in Phase 2 read exactly as before (rule 1).

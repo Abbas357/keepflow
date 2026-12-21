@@ -5,13 +5,19 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 2;
+  static const version = 3;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
 
   /// Parents first. A table after [baseTables] comes with a migration that may not have been run yet.
   static const syncedTables = [...baseTables, 'notes', 'note_blocks'];
+
+  /// Columns added to a synced table after its first migration, with their defaults. A cloud that lacks one
+  /// takes the rows that hold the default without it; the others wait in the outbox for its migration.
+  static const laterColumns = {
+    'notes': {'checked_mode': 'stay'},
+  };
 
   static Future<Database> open() async {
     final (factory, path) = await openFactory(fileName);
@@ -36,6 +42,7 @@ class AppDatabase {
     final batch = db.batch();
     if (from < 1) _shell(batch);
     if (from < 2 && to >= 2) _notes(batch);
+    if (from < 3 && to >= 3) _checklists(batch);
     await batch.commit(noResult: true);
   }
 
@@ -151,6 +158,11 @@ class AppDatabase {
     batch.execute('CREATE INDEX idx_blocks_note ON note_blocks(note_id, position, id) WHERE deleted_at IS NULL');
     _outboxTriggers(batch, 'notes');
     _outboxTriggers(batch, 'note_blocks');
+  }
+
+  /// Where a note's ticked items show: in place, at the bottom of their list, or not at all.
+  static void _checklists(Batch batch) {
+    batch.execute("ALTER TABLE notes ADD COLUMN checked_mode TEXT NOT NULL DEFAULT 'stay'");
   }
 
   static const _accountColumnsSynced =

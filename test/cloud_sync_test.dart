@@ -28,6 +28,9 @@ class _FakeCloud {
     'note_blocks': {},
   };
   final notified = <List<String>>[];
+
+  /// Columns a later migration adds, not run on this cloud yet.
+  final lacking = <String, Set<String>>{};
   // A minute ahead of the devices' clocks: no device's own later change may lose to the cloud's stamp.
   var _clock = DateTime.now().toUtc().add(const Duration(minutes: 1));
   var _ids = 0;
@@ -143,6 +146,16 @@ class _FakeCloud {
         final rows = [
           for (final r in decoded is List ? decoded : [decoded]) Map<String, dynamic>.from(r as Map),
         ];
+        final unknown = rows.expand((r) => r.keys).where((k) => lacking[table]?.contains(k) ?? false).firstOrNull;
+        if (unknown != null) {
+          res.statusCode = 400;
+          reply = {
+            'code': 'PGRST204',
+            'details': null,
+            'hint': null,
+            'message': "Could not find the '$unknown' column of '$table' in the schema cache",
+          };
+        } else
         // As Postgres would: one refused row refuses the whole statement.
         if (rows.any((r) => !_canWrite(uid, table, r))) {
           res.statusCode = 403;
@@ -273,6 +286,11 @@ class _Device {
   }
 
   Future<List<String>> lines(String noteId) async => [for (final b in await app.notes.blocks(noteId)) b.text];
+
+  Future<List<String>> ticked(String noteId) async => [
+    for (final b in await app.notes.blocks(noteId))
+      if (b.checked) b.text,
+  ];
 
   List<String> paths() => [
     for (final a in app.accounts) a.name,
@@ -416,5 +434,84 @@ void main() {
     expect((await laptop.app.notes.note(doc.id))!.categoryId, ideas.categoryId);
     expect(laptop.app.noteCount(ideas), 1);
     expect(laptop.app.noteCount(work), 1);
+  });
+
+  test('two devices offline tick different items of one list: after sync both ticks are there', () async {
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final shop = Place.top(phone.app.accounts.single.id);
+    final doc = NoteDoc.fresh(id: AppRepository.newId(), accountId: shop.accountId!, newId: AppRepository.newId)
+      ..setTitle('Shopping');
+    doc
+      ..paste(0, 0, 0, 'Market\nmilk\nbread\neggs\nHardware\nnails\nglue')
+      ..toggleItems([1, 2, 3, 5, 6]);
+    await phone.app.saveDoc(doc.takeSave()!);
+    await sync.sync();
+    final noteChanged = cloud.tables['notes']![doc.id]!['changed_at'];
+    sync.dispose();
+
+    // On a second device the note holds its text and items in the same order.
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_ali);
+    sync.dispose();
+    expect(
+      [for (final b in await laptop.app.notes.blocks(doc.id)) '${b.kind} ${b.text}'],
+      [
+        'text Market', 'check milk', 'check bread', 'check eggs', 'text Hardware', 'check nails', 'check glue', //
+      ],
+    );
+
+    // Both offline: milk ticked on the phone's card, eggs in the note on the laptop.
+    await phone.app.tickItem(doc.id, doc.blocks[1].id);
+    await laptop.edit(doc.id, (d) => d.tick(3));
+    for (final device in [phone, laptop, phone]) {
+      sync = await device.signIn(_ali);
+      expect(sync.error, isNull);
+      sync.dispose();
+    }
+    expect(await phone.ticked(doc.id), ['milk', 'eggs']);
+    expect(await laptop.ticked(doc.id), ['milk', 'eggs']);
+    // A tick changes the item's row only.
+    expect(cloud.tables['notes']![doc.id]!['changed_at'], noteChanged);
+  });
+
+  test('a cloud without the checked_mode column keeps syncing; a note that needs it waits for its migration', () async {
+    cloud.lacking['notes'] = {'checked_mode'};
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final home = Place.top(phone.app.accounts.single.id);
+    Future<String> write(String title) async {
+      final d = NoteDoc.fresh(id: AppRepository.newId(), accountId: home.accountId!, newId: AppRepository.newId)
+        ..setTitle(title);
+      await phone.app.saveDoc(d.takeSave()!);
+      return d.id;
+    }
+
+    final plain = await write('Plain');
+    final list = await write('Ticked at the bottom');
+    await phone.app.setCheckedMode((await phone.app.notes.note(list))!, CheckedMode.bottom);
+    await sync.sync();
+    expect(sync.status, SyncState.synced);
+    expect(sync.error, isNull);
+    expect(cloud.tables['notes']!.keys, [plain]);
+    expect(cloud.tables['notes']![plain]!.containsKey('checked_mode'), isFalse);
+    expect(cloud.tables['note_blocks'], hasLength(2));
+    // It waits on this device without counting as a change to sync, as rows for a table the cloud lacks do.
+    expect(sync.pending, 0);
+    expect(await phone.app.repo.db.query('sync_outbox', where: 'row_id = ?', whereArgs: [list]), hasLength(1));
+    sync.dispose();
+
+    // The migration is run: the note that waited goes up, its mode with it.
+    cloud.lacking.clear();
+    sync = await phone.signIn(_ali);
+    expect(sync.pending, 0);
+    expect(cloud.tables['notes']![list]!['checked_mode'], CheckedMode.bottom);
+    sync.dispose();
+
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_ali);
+    expect((await laptop.app.notes.note(list))!.checkedMode, CheckedMode.bottom);
+    expect((await laptop.app.notes.note(plain))!.checkedMode, CheckedMode.stay);
+    sync.dispose();
   });
 }

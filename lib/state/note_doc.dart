@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import '../data/models/models.dart';
 import 'positions.dart';
@@ -56,6 +57,25 @@ class DocBlock {
     this.stamp = '',
     DateTime? edited,
   }) : edited = edited ?? DateTime.fromMillisecondsSinceEpoch(0);
+
+  bool get isItem => kind == BlockKind.check;
+
+  /// Its depth in a list; a line that is not an item is at the top.
+  int get level => isItem ? indent : 0;
+
+  /// What it held, for an Undo that puts it back.
+  DocBlock copy() => DocBlock(
+    id: id,
+    kind: kind,
+    text: text,
+    marks: marks,
+    checked: checked,
+    indent: indent,
+    position: position,
+    createdAt: createdAt,
+    stamp: stamp,
+    edited: edited,
+  );
 
   factory DocBlock.of(Block b) => DocBlock(
     id: b.id,
@@ -176,6 +196,38 @@ class Merged {
   bool get any => texts.isNotEmpty || order || title;
 }
 
+/// One row of a note as it shows: a block, or the "Ticked" line that ends a list's open items.
+class ViewRow {
+  /// The block's index in [NoteDoc.blocks]; -1 on a "Ticked" line.
+  final int block;
+  final int depth;
+
+  /// On a "Ticked" line: the id of the first item of its list, how many are ticked, and whether they are folded away.
+  final String list;
+  final int ticked;
+  final bool folded;
+
+  const ViewRow.block(this.block, this.depth) : list = '', ticked = 0, folded = false;
+  const ViewRow.ticked(this.list, this.ticked, this.folded) : block = -1, depth = 0;
+
+  bool get isBlock => block >= 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ViewRow &&
+      other.block == block &&
+      other.depth == depth &&
+      other.list == list &&
+      other.ticked == ticked &&
+      other.folded == folded;
+
+  @override
+  int get hashCode => Object.hash(block, depth, list, ticked, folded);
+
+  @override
+  String toString() => isBlock ? 'ViewRow($block, $depth)' : 'ViewRow.ticked($list, $ticked${folded ? ', folded' : ''})';
+}
+
 /// A note as it is being written: the title and the blocks in order, apart from any screen.
 class NoteDoc {
   static const maxBlocks = 2000;
@@ -185,6 +237,11 @@ class NoteDoc {
   static const tooLong = LimitProblem('A line holds up to 10,000 characters. Press Enter to start a new one.');
   static const tooMany = LimitProblem('A note holds up to 2,000 lines. Start another note for the rest.');
   static const titleTooLong = LimitProblem('A title holds up to 10,000 characters.');
+  static const tooDeep = LimitProblem('A list goes three levels deep, no further.');
+  static const notUnder = LimitProblem('An item goes at most one level further in than the item above it.');
+
+  /// Typed at the start of a line, each makes it an item.
+  static const boxes = ['[] ', '[ ] '];
 
   final String id;
   final String accountId;
@@ -220,17 +277,19 @@ class NoteDoc {
     this._newId,
   ) : _titleStamp = noteStamp;
 
+  /// [list]: its first line is an item.
   factory NoteDoc.fresh({
     required String id,
     required String accountId,
     String? categoryId,
+    bool list = false,
     required String Function() newId,
   }) => NoteDoc._(
     id,
     accountId,
     categoryId,
     '',
-    [DocBlock(id: newId(), position: 1, createdAt: isoNow())],
+    [DocBlock(id: newId(), kind: list ? BlockKind.check : BlockKind.text, position: 1, createdAt: isoNow())],
     false,
     '',
     newId,
@@ -252,7 +311,7 @@ class NoteDoc {
 
   /// No words. A block of a kind this version does not know is never taken for empty.
   bool get isEmpty =>
-      title.trim().isEmpty && blocks.every((b) => b.kind == BlockKind.text && b.text.trim().isEmpty);
+      title.trim().isEmpty && blocks.every((b) => BlockKind.wordsOnly(b.kind) && b.text.trim().isEmpty);
   bool get dirty => _titleDirty || _dirty.isNotEmpty || _removed.isNotEmpty;
 
   int indexOf(String blockId) => blocks.indexWhere((b) => b.id == blockId);
@@ -261,9 +320,14 @@ class NoteDoc {
   String get body => blocks.map((b) => b.text).join('\n');
 
   void _touch(DocBlock b) {
+    _mark(b);
+    _words = true;
+  }
+
+  /// Changed, but not in its words: a tick, a move or a depth. Only the block's row is written, not the note's.
+  void _mark(DocBlock b) {
     b.edited = DateTime.now();
     _dirty.add(b.id);
-    _words = true;
   }
 
   void setTitle(String text) {
@@ -292,40 +356,50 @@ class NoteDoc {
   /// Backspace at the start of block [i]: it joins the one before, and the cursor sits where they meet.
   Caret? join(int i) {
     if (i <= 0 || i >= blocks.length) return null;
-    return _join(i - 1);
+    return _join(i - 1, i);
   }
 
   /// Delete at the end of block [i]: the next one joins it.
   Caret? joinNext(int i) {
     if (i < 0 || i >= blocks.length - 1) return null;
-    return _join(i);
+    return _join(i, i + 1);
   }
 
-  /// Block [i + 1] joins block [i]. A line keeps its id, so an empty one is the one that goes: a change made to
+  /// Block [from] joins block [into], the line shown above it, which need not be the one before it in order.
+  Caret joinTo(int into, int from) => _join(into, from);
+
+  /// Block [bi] joins block [ai]. A line keeps its id, so an empty one is the one that goes: a change made to
   /// the other line on another device still finds it.
-  Caret _join(int i) {
-    final a = blocks[i];
-    final b = blocks[i + 1];
+  Caret _join(int ai, int bi) {
+    final a = blocks[ai];
+    final b = blocks[bi];
     final at = a.text.length;
     if (at + b.text.length > maxChars) throw tooLong;
     if (a.text.isEmpty && b.text.isNotEmpty) {
-      _drop(i);
-      return Caret(i, 0);
+      _drop(ai);
+      return Caret(bi > ai ? bi - 1 : bi, 0);
     }
     if (b.text.isNotEmpty) {
       a.text += b.text;
       _touch(a);
     }
-    _drop(i + 1);
-    return Caret(i, at);
+    _drop(bi);
+    return Caret(ai > bi ? ai - 1 : ai, at);
   }
 
-  Caret insert(int index, {String text = ''}) {
+  Caret insert(int index, {String text = '', String kind = BlockKind.text, int indent = 0}) {
     if (blocks.length >= maxBlocks) throw tooMany;
     if (text.length > maxChars) throw tooLong;
     final at = index.clamp(0, blocks.length);
     final r = Positions.insert(at > 0 ? blocks[at - 1].position : null, _run(at), 1);
-    final b = DocBlock(id: _newId(), text: text, position: r.fresh.single, createdAt: isoNow());
+    final b = DocBlock(
+      id: _newId(),
+      kind: kind,
+      indent: indent,
+      text: text,
+      position: r.fresh.single,
+      createdAt: isoNow(),
+    );
     _place(r.moved);
     blocks.insert(at, b);
     _touch(b);
@@ -380,6 +454,15 @@ class NoteDoc {
   /// the last when the first is empty (Enter at the start of a line), so a line's id stays with its words; the
   /// others are new blocks above and below it.
   Caret _lines(int i, List<String> lines, int line, int offset) {
+    // Enter in an empty item steps out a level, and at the top turns it into text.
+    if (blocks[i].isItem && blocks[i].text.isEmpty && lines.length == 2 && lines.every((l) => l.isEmpty)) {
+      if (blocks[i].indent > 0) {
+        indent(i, -1);
+      } else {
+        setKind(i, BlockKind.text);
+      }
+      return Caret(i, 0);
+    }
     if (lines.any((l) => l.length > maxChars)) throw tooLong;
     if (blocks.length + lines.length - 1 > maxBlocks) throw tooMany;
     final start = i;
@@ -430,6 +513,350 @@ class NoteDoc {
     _pending.remove(b.id);
     if (b.stamp.isNotEmpty) _removed[b.id] = DateTime.now();
     _words = true;
+  }
+
+  // ------------------------------------------------------------------ lists
+
+  /// The end (not included) of item [i]'s children: the items after it that are indented further.
+  int childrenEnd(int i) {
+    final b = blocks[i];
+    var end = i + 1;
+    if (!b.isItem) return end;
+    while (end < blocks.length && blocks[end].isItem && blocks[end].indent > b.indent) {
+      end++;
+    }
+    return end;
+  }
+
+  /// The items item [i] sits under, the nearest first.
+  List<int> parentsOf(int i) {
+    final out = <int>[];
+    if (!blocks[i].isItem) return out;
+    var level = blocks[i].indent;
+    for (var k = i - 1; k >= 0 && blocks[k].isItem && level > 0; k--) {
+      if (blocks[k].indent < level) {
+        out.add(k);
+        level = blocks[k].indent;
+      }
+    }
+    return out;
+  }
+
+  /// Line [i] becomes [kind]. Text sits at the top and holds no tick.
+  void setKind(int i, String kind) {
+    final b = blocks[i];
+    if (b.kind == kind) return;
+    b.kind = kind;
+    if (kind == BlockKind.text) {
+      b.indent = 0;
+      b.checked = false;
+    }
+    _touch(b);
+  }
+
+  /// Lines [lines] (indexes) become items, or text when every one is an item already. A kind this version does
+  /// not know is left as it is.
+  void toggleItems(Iterable<int> lines) {
+    final known = [
+      for (final k in lines)
+        if (BlockKind.wordsOnly(blocks[k].kind)) k,
+    ];
+    final all = known.every((k) => blocks[k].isItem);
+    for (final k in known) {
+      setKind(k, all ? BlockKind.text : BlockKind.check);
+    }
+  }
+
+  /// Every line of text with words in it becomes an item.
+  void everyLineToItem() {
+    for (final (k, b) in blocks.indexed) {
+      if (b.kind == BlockKind.text && b.text.trim().isNotEmpty) setKind(k, BlockKind.check);
+    }
+  }
+
+  void itemsToText() {
+    for (final (k, b) in blocks.indexed) {
+      if (b.isItem) setKind(k, BlockKind.text);
+    }
+  }
+
+  /// [text] typed into line [i]: "[] " or "[ ] " just typed at the start of a line of text makes it an item and
+  /// goes. Gives how many letters went from the start.
+  int typed(int i, String text) {
+    final b = blocks[i];
+    if (b.kind == BlockKind.text) {
+      for (final box in boxes) {
+        if (text.startsWith(box) && !b.text.startsWith(box)) {
+          setText(i, text.substring(box.length));
+          setKind(i, BlockKind.check);
+          return box.length;
+        }
+      }
+    }
+    setText(i, text);
+    return 0;
+  }
+
+  /// Ticks or unticks item [i] (the other way from now when [to] is null) with its children. Unticking it
+  /// unticks the items it sits under too. Each changes only its own row.
+  void tick(int i, {bool? to}) {
+    final b = blocks[i];
+    if (!b.isItem) return;
+    final v = to ?? !b.checked;
+    for (var k = i; k < childrenEnd(i); k++) {
+      _check(blocks[k], v);
+    }
+    if (!v) {
+      for (final p in parentsOf(i)) {
+        _check(blocks[p], false);
+      }
+    }
+  }
+
+  void _check(DocBlock b, bool v) {
+    if (b.checked == v || !b.isItem) return;
+    b.checked = v;
+    _mark(b);
+  }
+
+  /// Every ticked item unticked. Gives their ids, for Undo.
+  List<String> untickAll() {
+    final ids = <String>[];
+    for (final b in blocks) {
+      if (b.isItem && b.checked) {
+        ids.add(b.id);
+        _check(b, false);
+      }
+    }
+    return ids;
+  }
+
+  /// Undo of [untickAll]: those ticked again.
+  void tickAgain(Iterable<String> ids) {
+    final set = ids.toSet();
+    for (final b in blocks) {
+      if (set.contains(b.id)) _check(b, true);
+    }
+  }
+
+  /// Tab (+1) and Shift+Tab (-1): item [i] and its children a level in or out. Throws [tooDeep] past three levels,
+  /// and [notUnder] further in than one level below the line that shows above it in [mode].
+  void indent(int i, int by, {String mode = CheckedMode.stay}) {
+    final b = blocks[i];
+    if (!b.isItem || by == 0) return;
+    var from = i;
+    var end = childrenEnd(i);
+    if (by < 0) {
+      if (b.indent == 0) return;
+    } else {
+      for (var k = i; k < end; k++) {
+        if (blocks[k].indent + by > BlockKind.maxIndent) throw tooDeep;
+      }
+      var j = i - 1;
+      while (j >= 0 && _apart(i, j, mode)) {
+        j--;
+      }
+      final above = j >= 0 && blocks[j].isItem ? blocks[j].indent : -1;
+      if (b.indent + by > above + 1) throw notUnder;
+      // In under the line that shows above it, not under items that show elsewhere.
+      if (j + 1 < i) {
+        from = _moveRun(i, end, j + 1);
+        end = from + (end - i);
+      }
+    }
+    for (var k = from; k < end; k++) {
+      blocks[k].indent = math.max(0, blocks[k].indent + by);
+      _mark(blocks[k]);
+    }
+  }
+
+  /// In Bottom and Hide modes, whether line [k] shows apart from line [i]: one is ticked and the other open.
+  bool _apart(int i, int k, String mode) =>
+      CheckedMode.known(mode) != CheckedMode.stay &&
+      blocks[i].isItem &&
+      blocks[k].isItem &&
+      blocks[i].checked != blocks[k].checked;
+
+  /// Alt+Up and Alt+Down: line [i] and its children go past the line above (or below), or past a whole item with
+  /// its children when it sits at the same depth. Items that show apart in [mode] are passed over. Their depth stays
+  /// where it fits. Gives line [i]'s new index, or null when it is at the edge.
+  int? moveUnit(int i, {required bool up, String mode = CheckedMode.stay}) {
+    final end = childrenEnd(i);
+    final level = blocks[i].level;
+    if (up) {
+      var j = i - 1;
+      while (j >= 0 && _apart(i, j, mode)) {
+        j--;
+      }
+      if (j < 0) return null;
+      while (j > 0 && (blocks[j].level > level || _apart(i, j, mode))) {
+        j--;
+      }
+      return _moveRun(i, end, j);
+    }
+    var k = end;
+    while (k < blocks.length && _apart(i, k, mode)) {
+      k++;
+    }
+    if (k >= blocks.length) return null;
+    final next = blocks[k].level >= level ? childrenEnd(k) : k + 1;
+    return _moveRun(i, end, next);
+  }
+
+  /// Dragged: line [i] and its children go in before line [to] ([blocks.length] for the end), at [depth] if
+  /// given, else at their own. Gives line [i]'s new index, or null when it stays where it is.
+  int? moveUnitTo(int i, int to, {int? depth}) {
+    final end = childrenEnd(i);
+    if (to >= i && to <= end) return null;
+    return _moveRun(i, end, to, depth: depth);
+  }
+
+  /// Blocks [from] to [end] (not included) go in before block [to], an index outside them, in one step. Only
+  /// they get new positions, unless there is no room. An item's depth is made to fit under the line above it.
+  int _moveRun(int from, int end, int to, {int? depth}) {
+    final run = blocks.sublist(from, end);
+    final rest = [...blocks.take(from), ...blocks.skip(end)];
+    final at = to > from ? to - run.length : to;
+    final r = Positions.insert(
+      at > 0 ? rest[at - 1].position : null,
+      [for (final b in rest.skip(at)) (b.id, b.position)],
+      run.length,
+    );
+    for (final (k, b) in run.indexed) {
+      b.position = r.fresh[k];
+      _mark(b);
+    }
+    blocks
+      ..clear()
+      ..addAll([...rest.take(at), ...run, ...rest.skip(at)]);
+    _place(r.moved);
+    final head = run.first;
+    if (head.isItem) {
+      final above = at > 0 && blocks[at - 1].isItem ? blocks[at - 1].indent + 1 : 0;
+      final want = math.min(depth ?? head.indent, math.min(above, BlockKind.maxIndent));
+      final by = want - head.indent;
+      if (by != 0) {
+        for (final b in run) {
+          if (!b.isItem) continue;
+          b.indent = (b.indent + by).clamp(0, BlockKind.maxIndent);
+          _mark(b);
+        }
+      }
+    }
+    return at;
+  }
+
+  /// Item [i] and its children out of the note. Gives copies of what went, for Undo.
+  List<DocBlock> removeItem(int i) => removeWhere(
+    {for (var k = i; k < childrenEnd(i); k++) blocks[k].id},
+  );
+
+  /// Every ticked item out of the note. Gives copies of what went, for Undo.
+  List<DocBlock> removeTicked() => removeWhere({
+    for (final b in blocks)
+      if (b.isItem && b.checked) b.id,
+  });
+
+  /// The blocks of [ids] out of the note; it keeps one line to type in. Gives copies of what went, for Undo.
+  List<DocBlock> removeWhere(Set<String> ids) {
+    final gone = [
+      for (final b in blocks)
+        if (ids.contains(b.id)) b.copy(),
+    ];
+    if (gone.isEmpty) return gone;
+    final list = blocks.firstWhere((b) => ids.contains(b.id)).isItem;
+    for (var k = blocks.length - 1; k >= 0; k--) {
+      if (ids.contains(blocks[k].id)) _drop(k);
+    }
+    if (blocks.isEmpty) {
+      final b = DocBlock(
+        id: _newId(),
+        kind: list ? BlockKind.check : BlockKind.text,
+        position: gone.last.position + 1,
+        createdAt: isoNow(),
+      );
+      blocks.add(b);
+      _touch(b);
+    }
+    return gone;
+  }
+
+  /// Undo of a removal: each comes back where it was, with what it held.
+  void bringBack(List<DocBlock> gone) {
+    // The empty line left when everything went goes again.
+    if (blocks.length == 1 && blocks.single.text.isEmpty && !gone.any((g) => g.id == blocks.single.id)) _drop(0);
+    for (final g in gone) {
+      if (indexOf(g.id) >= 0) continue;
+      _removed.remove(g.id);
+      final b = g.copy();
+      blocks.add(b);
+      _touch(b);
+    }
+    blocks.sort(_compare);
+  }
+
+  /// How many items are ticked, and how many there are.
+  (int, int) get tally {
+    var items = 0;
+    var ticked = 0;
+    for (final b in blocks) {
+      if (!b.isItem) continue;
+      items++;
+      if (b.checked) ticked++;
+    }
+    return (ticked, items);
+  }
+
+  /// The rows to show. With [CheckedMode.stay] every block, in order, at its depth. With [CheckedMode.bottom] each
+  /// list (a run of items) shows its open items, then a "Ticked" line and its ticked items, unless the list's id
+  /// is in [folded]. With [CheckedMode.hide] the ticked items do not show. Only the showing moves: the order of
+  /// the blocks stays as it is, so an item unticked is back where it was.
+  List<ViewRow> view(String mode, {Set<String> folded = const {}}) {
+    final rows = <ViewRow>[];
+    final stay = CheckedMode.known(mode) == CheckedMode.stay;
+    var i = 0;
+    while (i < blocks.length) {
+      if (!blocks[i].isItem) {
+        rows.add(ViewRow.block(i, 0));
+        i++;
+        continue;
+      }
+      var end = i;
+      while (end < blocks.length && blocks[end].isItem) {
+        end++;
+      }
+      if (stay) {
+        for (var k = i; k < end; k++) {
+          rows.add(ViewRow.block(k, blocks[k].indent.clamp(0, BlockKind.maxIndent)));
+        }
+      } else {
+        final ticked = [
+          for (var k = i; k < end; k++)
+            if (blocks[k].checked) k,
+        ];
+        _section(rows, [
+          for (var k = i; k < end; k++)
+            if (!blocks[k].checked) k,
+        ]);
+        if (mode == CheckedMode.bottom && ticked.isNotEmpty) {
+          final list = blocks[i].id;
+          final fold = folded.contains(list);
+          rows.add(ViewRow.ticked(list, ticked.length, fold));
+          if (!fold) _section(rows, ticked);
+        }
+      }
+      i = end;
+    }
+    return rows;
+  }
+
+  /// Items lifted out of their list sit under those of their parents that came with them.
+  void _section(List<ViewRow> rows, List<int> items) {
+    final here = items.toSet();
+    for (final k in items) {
+      final depth = parentsOf(k).where(here.contains).length;
+      rows.add(ViewRow.block(k, math.min(depth, BlockKind.maxIndent)));
+    }
   }
 
   /// What to write now, or null if nothing is to be written. A note never saved that holds no word is not kept.
@@ -514,7 +941,10 @@ class NoteDoc {
         continue;
       }
       if (!_later(r.updatedAt, local.stamp)) continue;
-      if (r.id == focused) {
+      // A tick on the line being typed in shows at once when its words are the same: the cursor cannot move.
+      final same =
+          r.deletedAt == null && r.text == local.text && r.position == local.position && !_dirty.contains(r.id);
+      if (r.id == focused && !same) {
         _pending[r.id] = r;
         continue;
       }

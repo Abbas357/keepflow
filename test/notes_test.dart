@@ -232,7 +232,7 @@ void main() {
       final page = await app.notes.inPlace(myNotes());
       expect(page.total, 1);
       expect(page.items.single.note.title, 'Shopping');
-      expect(page.items.single.lines, ['milk', 'bread', 'eggs']);
+      expect([for (final l in page.items.single.lines) l.text], ['milk', 'bread', 'eggs']);
       // An empty note is never kept.
       expect(NoteDoc.fresh(id: 'x', accountId: myNotes().accountId!, newId: newId).takeSave(), isNull);
     });
@@ -465,7 +465,7 @@ void main() {
     await db.close();
 
     db = await AppDatabase.openWith(databaseFactoryFfi, path);
-    expect(await db.getVersion(), 2);
+    expect(await db.getVersion(), AppDatabase.version);
     for (final t in before.keys) {
       expect(await db.query(t), before[t], reason: t);
     }

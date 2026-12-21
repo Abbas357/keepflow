@@ -160,6 +160,63 @@ Future<Note> _note(AppController app, Place p, String title, List<String> lines,
   return (await app.notes.note(doc.id))!;
 }
 
+/// A note of lines and items: "  [x] eggs" is a ticked item one level in, "Market" a line of text.
+Future<Note> _list(AppController app, Place p, String title, List<String> lines, {String? color, String? mode}) async {
+  final doc = NoteDoc.fresh(
+    id: AppRepository.newId(),
+    accountId: p.accountId!,
+    categoryId: p.categoryId,
+    newId: AppRepository.newId,
+  )..setTitle(title);
+  final box = RegExp(r'^( *)\[([ x])\] ');
+  doc.paste(0, 0, 0, [for (final l in lines) l.replaceFirst(box, '')].join('\n'));
+  for (final (i, l) in lines.indexed) {
+    final m = box.firstMatch(l);
+    if (m == null) continue;
+    doc.blocks[i]
+      ..kind = BlockKind.check
+      ..indent = m.group(1)!.length ~/ 2
+      ..checked = m.group(2) == 'x';
+  }
+  await app.saveDoc(doc.takeSave()!);
+  var n = (await app.notes.note(doc.id))!;
+  if (color != null) await app.colorNote(n, color);
+  if (mode != null) await app.setCheckedMode(n, mode);
+  return (await app.notes.note(doc.id))!;
+}
+
+/// Shopping lists holds lists: one mixed with text, one three levels deep, one for each way of showing ticks.
+Future<Map<String, Object>> _lists(AppController app) async {
+  final shop = Place.top(app.accounts.firstWhere((a) => a.name == 'Shopping lists').id);
+  final mixed = await _list(app, shop, 'Saturday', [
+    'Market first, then the hardware shop.',
+    '[x] Milk',
+    '[ ] Bread',
+    '[x] Eggs',
+    'Hardware',
+    '[ ] Nails',
+    '[x] Wood glue',
+  ], color: 'amber');
+  final levels = await _list(app, shop, 'Trip to Lahore', [
+    '[ ] Pack',
+    '  [ ] Clothes',
+    '    [x] Shirts',
+    '      [x] Two white ones',
+    '      [x] The blue one',
+    '    [ ] Socks',
+    '  [ ] Charger',
+    '[ ] Tickets',
+    '  [x] Book the train',
+    '  [ ] Seats by the window',
+  ]);
+  final lines = ['[x] Rice', '[ ] Lentils', '[x] Onions', '[ ] Tomatoes', '[ ] Yoghurt', '[x] Tea', '[ ] Sugar'];
+  final bottom = await _list(app, shop, 'Groceries', lines, mode: CheckedMode.bottom, color: 'fern');
+  await _list(app, shop, 'Pharmacy', ['[ ] Plasters', '[x] Vitamin D', '[ ] Sun cream'], mode: CheckedMode.hide);
+  await _list(app, shop, 'For the party', ['Saturday at seven', '[x] Balloons', '[x] Candles', '[x] Cake']);
+  await _note(app, shop, 'Gift ideas', ['A good pen for Sara', 'Tea set']);
+  return {'shop': shop, 'mixed': mixed, 'levels': levels, 'bottom': bottom};
+}
+
 /// Work holds notes of every kind; Reading holds 250, for the pages.
 Future<Map<String, Object>> _notes(AppController app) async {
   final work = Place.top(app.accounts.firstWhere((a) => a.name == 'Work').id);
@@ -421,6 +478,41 @@ void main() {
     });
     go(tester, Routes.trash);
     await _shot(tester, 'trash_$tag');
+  });
+
+  scene('lists', (tester, tag, phone, dark) async {
+    final (s, a, made) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      return (s, a, await _lists(a));
+    }))!;
+    final shop = made['shop']! as Place;
+    final bottom = made['bottom']! as Note;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(shop)));
+    await _shot(tester, 'lists_cards_$tag');
+
+    go(tester, Routes.place(shop, note: (made['mixed']! as Note).id));
+    await _shot(tester, 'list_mixed_$tag');
+    go(tester, Routes.place(shop, note: (made['levels']! as Note).id));
+    await _shot(tester, 'list_levels_$tag');
+
+    go(tester, Routes.place(shop, note: bottom.id));
+    await _shot(tester, 'list_bottom_$tag');
+    await tester.tap(find.text('Ticked'));
+    await _shot(tester, 'list_bottom_${tag}_folded');
+    await tester.tap(find.byTooltip('List options'));
+    await _shot(tester, 'list_menu_$tag');
+    await tester.tap(find.text('Hide'), warnIfMissed: false);
+    await _shot(tester, 'list_hide_$tag');
+    await tester.tap(find.byTooltip('List options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stay in place'), warnIfMissed: false);
+    await _shot(tester, 'list_stay_$tag');
+
+    // A new list: its first line is an item.
+    go(tester, Routes.place(shop));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(RegExp('^New list')));
+    await _shot(tester, 'list_new_$tag');
   });
 
   scene('welcome', (tester, tag, phone, dark) async {

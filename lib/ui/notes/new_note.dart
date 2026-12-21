@@ -11,17 +11,21 @@ import '../../state/app_controller.dart';
 /// The browser keeps Ctrl+N for a new window, so the web says Alt+N; both work wherever they reach the app.
 const newNoteKey = kIsWeb ? 'Alt+N' : 'Ctrl+N';
 
+/// A new note that starts as a list. The browser keeps Ctrl+L for its address bar.
+const newListKey = kIsWeb ? 'Alt+L' : 'Ctrl+L';
+
 /// Opens a new note in [place], or, from Home or a place this person cannot write in, in the category last
-/// written in. [page] is the page of notes the person was on, kept for when the note closes.
-void startNote(BuildContext context, Place place, {int page = 1}) {
+/// written in. [page] is the page of notes the person was on, kept for when the note closes. [list]: its first
+/// line is a checklist item.
+void startNote(BuildContext context, Place place, {int page = 1, bool list = false}) {
   final app = context.read<AppController>();
   final here = !place.isHome && app.canWriteNotes(place);
   if (!here && app.newNotePlace == null) return;
-  final id = app.startNote();
+  final id = app.startNote(list: list);
   context.go(Routes.place(here ? place : const Place.home(), page: here ? page : 1, note: id));
 }
 
-/// Ctrl+N (Cmd+N) and Alt+N from anywhere in the app.
+/// Ctrl+N (Cmd+N) and Alt+N from anywhere in the app; Ctrl+L and Alt+L for a list.
 class NewNoteKeys extends StatefulWidget {
   final Widget child;
 
@@ -45,7 +49,8 @@ class _NewNoteKeysState extends State<NewNoteKeys> {
   }
 
   bool _onKey(KeyEvent e) {
-    if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.keyN || !mounted) return false;
+    final list = e.logicalKey == LogicalKeyboardKey.keyL;
+    if (e is! KeyDownEvent || !(list || e.logicalKey == LogicalKeyboardKey.keyN) || !mounted) return false;
     final keys = HardwareKeyboard.instance;
     final ctrl = keys.isControlPressed || keys.isMetaPressed;
     if (keys.isShiftPressed || !(ctrl ^ keys.isAltPressed)) return false;
@@ -56,7 +61,7 @@ class _NewNoteKeysState extends State<NewNoteKeys> {
     final place = parts.length >= 2 && parts.first == 'c'
         ? (parts.length == 2 ? Place.top(parts[1]) : Place.sub(parts[1], parts[2]))
         : const Place.home();
-    startNote(context, place, page: int.tryParse(uri.queryParameters['page'] ?? '') ?? 1);
+    startNote(context, place, page: int.tryParse(uri.queryParameters['page'] ?? '') ?? 1, list: list);
     return true;
   }
 

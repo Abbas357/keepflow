@@ -78,28 +78,62 @@ class NoteRepository {
     final at = page.clamp(1, pages);
     final rows = await db.rawQuery('$sql LIMIT ${NotePage.size} OFFSET ${(at - 1) * NotePage.size}', args);
     final notes = rows.map(Note.fromRow).toList();
-    return NotePage([for (final (i, lines) in (await _previews(notes)).indexed) NoteItem(notes[i], lines)], total, at);
+    final lines = await _previews(notes);
+    final tallies = await _tallies(notes);
+    return NotePage(
+      [
+        for (final (i, n) in notes.indexed)
+          NoteItem(n, lines[i], items: tallies[n.id]?.$2 ?? 0, ticked: tallies[n.id]?.$1 ?? 0),
+      ],
+      total,
+      at,
+    );
   }
 
   static int _firstInt(List<Map<String, Object?>> rows) =>
       rows.isEmpty ? 0 : (rows.first.values.first as num? ?? 0).toInt();
 
-  /// The first lines of each, in one round trip.
-  Future<List<List<String>>> _previews(List<Note> notes) async {
+  /// The first lines of each, in one round trip. Ticked items are left out of a note that moves them to the
+  /// bottom or hides them: its card shows what is still to do.
+  Future<List<List<CardLine>>> _previews(List<Note> notes) async {
     if (notes.isEmpty) return const [];
     final batch = db.batch();
     for (final n in notes) {
+      final open = n.checkedMode == CheckedMode.stay ? '' : "AND NOT (kind = '${BlockKind.check}' AND checked = 1)";
       batch.rawQuery(
-        '''SELECT substr(text, 1, 300) AS text FROM note_blocks
-           WHERE note_id = ? AND deleted_at IS NULL ORDER BY position, id LIMIT $_previewLines''',
+        '''SELECT id, kind, substr(text, 1, 300) AS text, checked, indent FROM note_blocks
+           WHERE note_id = ? AND deleted_at IS NULL $open ORDER BY position, id LIMIT $_previewLines''',
         [n.id],
       );
     }
     final results = await batch.commit();
     return [
       for (final r in results)
-        [for (final row in (r as List).cast<Map<String, Object?>>()) row['text'] as String? ?? ''],
+        [
+          for (final row in (r as List).cast<Map<String, Object?>>())
+            CardLine(
+              row['id'] as String,
+              row['text'] as String? ?? '',
+              kind: row['kind'] as String? ?? BlockKind.text,
+              checked: (row['checked'] as int? ?? 0) == 1,
+              indent: row['indent'] as int? ?? 0,
+            ),
+        ],
     ];
+  }
+
+  /// How many items each note holds and how many are ticked, by note id: (ticked, items).
+  Future<Map<String, (int, int)>> _tallies(List<Note> notes) async {
+    if (notes.isEmpty) return const {};
+    final rows = await db.rawQuery(
+      '''SELECT note_id, COUNT(*) AS items, SUM(checked) AS ticked FROM note_blocks
+         WHERE note_id IN (${_marks(notes.length)}) AND kind = ? AND deleted_at IS NULL GROUP BY note_id''',
+      [for (final n in notes) n.id, BlockKind.check],
+    );
+    return {
+      for (final r in rows)
+        r['note_id'] as String: ((r['ticked'] as num? ?? 0).toInt(), (r['items'] as num? ?? 0).toInt()),
+    };
   }
 
   /// The notes directly in [p], pinned first, a page at a time.
@@ -299,6 +333,8 @@ class NoteRepository {
   Future<void> setPinned(String id, bool pinned) => _set(id, {'pinned': pinned ? 1 : 0});
 
   Future<void> setColor(String id, String? color) => _set(id, {'color': color});
+
+  Future<void> setCheckedMode(String id, String mode) => _set(id, {'checked_mode': mode});
 
   Future<void> moveTo(String id, String? categoryId) => _set(id, {'category_id': categoryId});
 

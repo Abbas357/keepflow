@@ -64,7 +64,7 @@ class AppController extends ChangeNotifier {
   /// Bumped on every write so pages that load their own data know to reload.
   int revision = 0;
 
-  /// Bumped when sync brings rows: an open note takes them in then.
+  /// Bumped when rows are written outside the open note, by sync or by a tick on a card: it takes them in then.
   int arrivals = 0;
 
   Map<(String, String?), int> _counts = const {};
@@ -270,17 +270,21 @@ class AppController extends ChangeNotifier {
     return null;
   }
 
-  final _fresh = <String>{};
+  /// New notes begun on this device, and whether each began as a list.
+  final _fresh = <String, bool>{};
 
-  /// A new note's id. The editor opens it empty, and it is written once it holds a word.
-  String startNote() {
+  /// A new note's id. The editor opens it empty, and it is written once it holds a word. [list]: its first line
+  /// is an item.
+  String startNote({bool list = false}) {
     final id = AppRepository.newId();
-    _fresh.add(id);
+    _fresh[id] = list;
     return id;
   }
 
   /// Whether [id] is a new note begun on this device: any other id that is not in the database is closed.
-  bool isFresh(String id) => _fresh.contains(id);
+  bool isFresh(String id) => _fresh.containsKey(id);
+
+  bool startsAsList(String id) => _fresh[id] ?? false;
 
   /// Notes are written by owners and editors; Home holds none.
   bool canWriteNotes(Place p) => !p.isHome && (tree.account(p.accountId)?.canEdit ?? false);
@@ -293,6 +297,48 @@ class AppController extends ChangeNotifier {
     await notesChanged();
     return stamps;
   }
+
+  (String, void Function(String blockId))? _openTicks;
+
+  /// The open editor of a note takes the ticks made on its card, so what is typed in it and not written yet stays.
+  void openForTicks(String noteId, void Function(String blockId) tick) => _openTicks = (noteId, tick);
+
+  void closedForTicks(void Function(String blockId) tick) {
+    if (_openTicks?.$2 == tick) _openTicks = null;
+  }
+
+  /// Ticks or unticks an item from its card, with the same rules as in the note. Only the items' rows change.
+  Future<void> tickItem(String noteId, String blockId) async {
+    if (_openTicks case (final id, final tick) when id == noteId) {
+      tick(blockId);
+      return;
+    }
+    await changeNote(noteId, (doc) {
+      final i = doc.indexOf(blockId);
+      if (i >= 0) doc.tick(i);
+    });
+  }
+
+  /// A change to a note that is not open, made on it as it is now in the database.
+  Future<void> changeNote(String noteId, void Function(NoteDoc doc) change) async {
+    final note = await notes.note(noteId);
+    if (note == null || note.deletedAt != null || note.trashedAt != null) return;
+    if (!(tree.account(note.accountId)?.canEdit ?? false)) return;
+    final doc = NoteDoc.load(note, await notes.blocks(noteId), newId: AppRepository.newId);
+    change(doc);
+    final save = doc.takeSave();
+    if (save == null) return;
+    await notes.save(save);
+    await wroteOutside();
+  }
+
+  /// Rows of a note were written outside its open editor: it takes them in, as it does what sync brings.
+  Future<void> wroteOutside() async {
+    arrivals++;
+    await notesChanged();
+  }
+
+  Future<void> setCheckedMode(Note n, String mode) => _then(notes.setCheckedMode(n.id, mode));
 
   Future<void> pinNote(Note n, bool pinned) => _then(notes.setPinned(n.id, pinned));
   Future<void> colorNote(Note n, String? color) => _then(notes.setColor(n.id, color));

@@ -250,6 +250,9 @@ class Note {
   final String createdBy;
   final DateTime createdAt;
 
+  /// Where its ticked items show: a [CheckedMode].
+  final String checkedMode;
+
   /// Sync's own stamp, as stored: never shown.
   final String updatedAt;
   final DateTime? deletedAt;
@@ -267,6 +270,7 @@ class Note {
     this.trashedAt,
     this.createdBy = '',
     required this.createdAt,
+    this.checkedMode = CheckedMode.stay,
     required this.updatedAt,
     this.deletedAt,
   });
@@ -286,14 +290,33 @@ class Note {
     trashedAt: r['trashed_at'] == null ? null : fromIso(r['trashed_at'] as String),
     createdBy: r['created_by'] as String? ?? '',
     createdAt: fromIso(r['created_at'] as String),
+    checkedMode: CheckedMode.known(r['checked_mode'] as String?),
     updatedAt: r['updated_at'] as String,
     deletedAt: r['deleted_at'] == null ? null : fromIso(r['deleted_at'] as String),
   );
 }
 
+/// Where a note's ticked items show. It changes only how the list looks, never the order of its rows.
+abstract final class CheckedMode {
+  static const stay = 'stay';
+  static const bottom = 'bottom';
+  static const hide = 'hide';
+
+  /// A mode this version does not know shows the items in place.
+  static String known(String? mode) => mode == bottom || mode == hide ? mode! : stay;
+}
+
 /// What a block holds. A name this version does not know is kept as it is and shown as text.
 abstract final class BlockKind {
   static const text = 'text';
+
+  /// A checklist item: `checked` and `indent` (0 to [maxIndent]) are its own.
+  static const check = 'check';
+
+  static const maxIndent = 3;
+
+  /// Kinds that hold only their words, so one with none is empty.
+  static bool wordsOnly(String kind) => kind == text || kind == check;
 }
 
 /// One line of a note's content: one row, so each syncs on its own.
@@ -357,12 +380,27 @@ class Block {
   };
 }
 
-/// A note as a card shows it: the row and its first lines.
+/// One line of a note as a card shows it.
+class CardLine {
+  final String id;
+  final String kind;
+  final String text;
+  final bool checked;
+  final int indent;
+
+  const CardLine(this.id, this.text, {this.kind = BlockKind.text, this.checked = false, this.indent = 0});
+
+  bool get isItem => kind == BlockKind.check;
+}
+
+/// A note as a card shows it: the row, its first lines, and how many of its items are ticked.
 class NoteItem {
   final Note note;
-  final List<String> lines;
+  final List<CardLine> lines;
+  final int items;
+  final int ticked;
 
-  const NoteItem(this.note, this.lines);
+  const NoteItem(this.note, this.lines, {this.items = 0, this.ticked = 0});
 }
 
 /// One page of a list of notes, and how many there are in all.

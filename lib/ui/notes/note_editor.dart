@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,8 @@ import 'package:provider/provider.dart';
 import '../../core/category_icons.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/platform.dart';
+import '../../core/utils/responsive.dart';
 import '../../core/utils/text_direction.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/app_repository.dart';
@@ -87,8 +90,32 @@ class _NoteEditorState extends State<NoteEditor> {
   /// The block or the title the cursor is in.
   String? _focused;
 
-  /// Whole blocks selected, from the first to the second index as the person went.
-  (int, int)? _blocks;
+  /// Whole blocks selected, from the first to the second as the person went: places in the order they show. A
+  /// change to which lines show ends it, so it never points at other lines.
+  (int, int)? _picked;
+  List<String> _pickedOver = const [];
+
+  (int, int)? get _blocks {
+    final p = _picked;
+    if (p == null || _doc == null) return null;
+    final ids = _shownIds();
+    return ids.isNotEmpty && listEquals(ids, _pickedOver) ? p : null;
+  }
+
+  set _blocks((int, int)? p) {
+    _picked = p;
+    _pickedOver = p == null ? const [] : _shownIds();
+  }
+
+  /// The block the cursor was in last, for the buttons under the note.
+  String? _last;
+
+  /// Lists whose ticked items are folded away, by the id of their first item.
+  final _folded = <String>{};
+
+  /// Where a dragged item would go: above or below the line of this block.
+  (String, bool)? _dropAt;
+  final _sheetKey = GlobalKey();
 
   Timer? _timer;
   Future<void>? _saving;
@@ -121,6 +148,7 @@ class _NoteEditorState extends State<NoteEditor> {
   void dispose() {
     _disposed = true;
     _app.removeListener(_onApp);
+    _app.closedForTicks(_tickFromCard);
     _life.dispose();
     // Left without closing: by the path, the browser's back, or another note opened in its place.
     if (!_left) unawaited(_leave());
@@ -151,6 +179,7 @@ class _NoteEditorState extends State<NoteEditor> {
         id: widget.noteId,
         accountId: place.accountId!,
         categoryId: place.categoryId,
+        list: _app.startsAsList(widget.noteId),
         newId: AppRepository.newId,
       );
     } else {
@@ -164,8 +193,9 @@ class _NoteEditorState extends State<NoteEditor> {
     setState(() => _doc = doc);
     _syncFields();
     if (!_readOnly) {
+      _app.openForTicks(doc.id, _tickFromCard);
       if (note == null) {
-        _focusAt(const Caret(0, 0));
+        _focusFirst();
       } else if (doc.title.isEmpty && doc.body.isEmpty) {
         _titleFocus.requestFocus();
       }
@@ -291,7 +321,16 @@ class _NoteEditorState extends State<NoteEditor> {
         _changed(structure: true);
         return;
       }
-      doc.setText(i, text);
+      final cut = doc.typed(i, text);
+      if (cut > 0) {
+        final at = f.text.selection.baseOffset - cut;
+        f.text.value = TextEditingValue(
+          text: doc.blocks[i].text,
+          selection: TextSelection.collapsed(offset: at.clamp(0, doc.blocks[i].text.length)),
+        );
+        _changed(structure: true);
+        return;
+      }
     } on LimitProblem catch (p) {
       final old = doc.blocks[i].text;
       f.text.value = TextEditingValue(
@@ -410,10 +449,12 @@ class _NoteEditorState extends State<NoteEditor> {
     }
     final rows = await _app.notes.blocks(doc.id, removed: true);
     if (!mounted) return;
+    final place = _cursorPlace;
     final merged = doc.merge(note, rows, focused: _focused);
     _note = note;
     _edited = note.editedAt;
     _apply(merged);
+    _keepCursorShown(place);
   }
 
   void _apply(Merged m) {
@@ -427,6 +468,7 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_disposed) return;
     if (has) {
       _focused = id;
+      if (id != NoteDoc.titleFocus && _last != id) setState(() => _last = id);
       if (_blocks != null) setState(() => _blocks = null);
       return;
     }
@@ -479,13 +521,13 @@ class _NoteEditorState extends State<NoteEditor> {
     final key = e.logicalKey;
     final keys = HardwareKeyboard.instance;
     if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
-      _focusAt(const Caret(0, 0));
+      _focusFirst();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown && !keys.isShiftPressed && !keys.isAltPressed) {
       final sel = _title.selection;
       if (sel.isCollapsed && sel.baseOffset == _title.text.length) {
-        _focusAt(const Caret(0, 0));
+        _focusFirst();
         return KeyEventResult.handled;
       }
     }
@@ -508,11 +550,43 @@ class _NoteEditorState extends State<NoteEditor> {
     final atEnd = collapsed && sel.baseOffset == text.length;
     final rtl = directionOf(text, Directionality.of(context)) == TextDirection.rtl;
     final plain = !keys.isShiftPressed && !keys.isAltPressed && !_ctrl;
+    final item = doc.blocks[i].isItem;
+    // Lines are reached in the order they show, which is not their order when ticked items go to the bottom.
+    final shown = _shown();
+    final at = shown.indexOf(i);
+    final before = at > 0 ? shown[at - 1] : null;
+    final after = at >= 0 && at < shown.length - 1 ? shown[at + 1] : null;
+
+    if (!_readOnly) {
+      if (key == LogicalKeyboardKey.keyC && _ctrl && keys.isShiftPressed) {
+        _toggleItems([i]);
+        return KeyEventResult.handled;
+      }
+      if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) && _ctrl) {
+        if (item) _tick(i);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.tab && item && !_ctrl && !keys.isAltPressed) {
+        _indent(i, keys.isShiftPressed ? -1 : 1);
+        return KeyEventResult.handled;
+      }
+      final vertical = key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown;
+      if (vertical && keys.isAltPressed && !_ctrl && !keys.isShiftPressed) {
+        _moveLine(i, up: key == LogicalKeyboardKey.arrowUp);
+        return KeyEventResult.handled;
+      }
+    }
 
     try {
       if (key == LogicalKeyboardKey.backspace && atStart && !_readOnly && !_ctrl) {
-        if (i == 0) return text.isEmpty && doc.blocks.length > 1 ? _removeEmpty(id, i) : KeyEventResult.handled;
-        final caret = doc.join(i)!;
+        // An item turns into text first; the next Backspace joins it to the line above.
+        if (item) {
+          doc.setKind(i, BlockKind.text);
+          _changed(structure: true);
+          return KeyEventResult.handled;
+        }
+        if (before == null) return text.isEmpty && after != null ? _removeEmpty(id, i, after) : KeyEventResult.handled;
+        final caret = doc.joinTo(before, i);
         _carry(id, caret);
         _syncFields();
         _focusAt(caret);
@@ -521,8 +595,8 @@ class _NoteEditorState extends State<NoteEditor> {
       }
       // Alt+Delete is the note's own key: it goes on to the trash, not to the next line.
       final join = !_ctrl && !keys.isAltPressed;
-      if (key == LogicalKeyboardKey.delete && atEnd && !_readOnly && i < doc.blocks.length - 1 && join) {
-        final caret = doc.joinNext(i)!;
+      if (key == LogicalKeyboardKey.delete && atEnd && !_readOnly && after != null && join) {
+        final caret = doc.joinTo(i, after);
         _carry(id, caret);
         _syncFields();
         _focusAt(caret);
@@ -537,49 +611,52 @@ class _NoteEditorState extends State<NoteEditor> {
     if (key == LogicalKeyboardKey.arrowUp && !keys.isAltPressed && !_ctrl && _onEdgeLine(f, first: true)) {
       if (keys.isShiftPressed) {
         if (sel.extentOffset != 0) return KeyEventResult.ignored;
-        _selectBlocks(i, math.max(0, i - 1));
+        _selectBlocks(at, math.max(0, at - 1));
         return KeyEventResult.handled;
       }
-      if (i == 0) {
+      if (before == null) {
         _titleFocus.requestFocus();
         _title.selection = TextSelection.collapsed(offset: _title.text.length);
       } else {
-        _focusAt(Caret(i - 1, doc.blocks[i - 1].text.length));
+        _focusAt(Caret(before, doc.blocks[before].text.length));
       }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown && !keys.isAltPressed && !_ctrl && _onEdgeLine(f, first: false)) {
       if (keys.isShiftPressed) {
         if (sel.extentOffset != text.length) return KeyEventResult.ignored;
-        _selectBlocks(i, math.min(doc.blocks.length - 1, i + 1));
+        _selectBlocks(at, math.min(shown.length - 1, at + 1));
         return KeyEventResult.handled;
       }
-      if (i < doc.blocks.length - 1) _focusAt(Caret(i + 1, 0));
+      if (after != null) _focusAt(Caret(after, 0));
       return KeyEventResult.handled;
     }
     final back = rtl ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft;
     final forward = rtl ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight;
-    if (key == back && plain && atStart && i > 0) {
-      _focusAt(Caret(i - 1, doc.blocks[i - 1].text.length));
+    if (key == back && plain && atStart && before != null) {
+      _focusAt(Caret(before, doc.blocks[before].text.length));
       return KeyEventResult.handled;
     }
-    if (key == forward && plain && atEnd && i < doc.blocks.length - 1) {
-      _focusAt(Caret(i + 1, 0));
+    if (key == forward && plain && atEnd && after != null) {
+      _focusAt(Caret(after, 0));
       return KeyEventResult.handled;
     }
     // A second Ctrl+A, once the line is all selected, takes in every line.
     if (key == LogicalKeyboardKey.keyA && _ctrl && !keys.isShiftPressed) {
       if (text.isEmpty || (sel.start == 0 && sel.end == text.length)) {
-        _selectBlocks(0, doc.blocks.length - 1);
+        _selectBlocks(0, shown.length - 1);
         return KeyEventResult.handled;
       }
     }
     return KeyEventResult.ignored;
   }
 
-  KeyEventResult _removeEmpty(String id, int i) {
-    _doc!.remove(i);
-    final caret = Caret(math.min(i, _doc!.blocks.length - 1), 0);
+  /// Backspace in the first line shown, when it is empty: it goes, and the cursor goes to the line after it.
+  KeyEventResult _removeEmpty(String id, int i, int after) {
+    final doc = _doc!;
+    final next = doc.blocks[after].id;
+    doc.remove(i);
+    final caret = Caret(math.max(0, doc.indexOf(next)), 0);
     _carry(id, caret);
     _syncFields();
     _focusAt(caret);
@@ -588,6 +665,7 @@ class _NoteEditorState extends State<NoteEditor> {
   }
 
   void _selectBlocks(int anchor, int extent) {
+    if (anchor < 0) return;
     setState(() => _blocks = (anchor, extent));
     _bodyFocus.requestFocus();
   }
@@ -596,26 +674,47 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_blocks != null && mounted) setState(() => _blocks = null);
   }
 
+  /// The selected places in the order lines show.
   (int, int) get _range {
     final (a, b) = _blocks!;
-    return (math.min(a, b), math.max(a, b));
+    final last = _shown().length - 1;
+    return (math.min(a, b).clamp(0, last), math.max(a, b).clamp(0, last));
   }
 
-  String get _selectedText {
+  /// The selected blocks, by index, in the order they show.
+  List<int> get _selected {
+    final shown = _shown();
     final (lo, hi) = _range;
-    return [for (final b in _doc!.blocks.sublist(lo, hi + 1)) b.text].join('\n');
+    return shown.sublist(lo, hi + 1);
+  }
+
+  String _textOf(Iterable<int> lines) => [for (final k in lines) _doc!.blocks[k].text].join('\n');
+
+  /// The selected blocks with the children of the items among them, which go with them, in their order.
+  List<int> get _selectedWithChildren {
+    final doc = _doc!;
+    final all = <int>{};
+    for (final k in _selected) {
+      for (var c = k; c < doc.childrenEnd(k); c++) {
+        all.add(c);
+      }
+    }
+    return all.toList()..sort();
   }
 
   void _deleteBlocks() {
     final doc = _doc!;
-    final (lo, hi) = _range;
-    for (var k = hi; k >= lo; k--) {
-      doc.remove(k);
-    }
+    final shownBefore = _shown();
+    final (lo, _) = _range;
+    final keep = lo > 0 ? doc.blocks[shownBefore[lo - 1]].id : null;
+    final gone = doc.removeWhere({for (final k in _selectedWithChildren) doc.blocks[k].id});
     _blocks = null;
     _syncFields();
-    _focusAt(Caret(math.min(lo, doc.blocks.length - 1), 0));
+    final shown = _shown();
+    final at = keep == null ? 0 : shown.indexOf(doc.indexOf(keep)) + 1;
+    if (shown.isNotEmpty) _focusAt(Caret(shown[at.clamp(0, shown.length - 1)], 0));
     _changed(structure: true);
+    _undoable(gone.length == 1 ? 'Line deleted' : '${plural(gone.length, 'line')} deleted', (d) => d.bringBack(gone));
   }
 
   KeyEventResult _onBodyKey(FocusNode _, KeyEvent e) {
@@ -624,29 +723,256 @@ class _NoteEditorState extends State<NoteEditor> {
     final keys = HardwareKeyboard.instance;
     final key = e.logicalKey;
     final (anchor, extent) = _blocks!;
-    final last = doc.blocks.length - 1;
+    final shown = _shown();
+    final last = shown.length - 1;
+    final here = shown[extent.clamp(0, last)];
     if (keys.isShiftPressed && key == LogicalKeyboardKey.arrowUp) {
       setState(() => _blocks = (anchor, math.max(0, extent - 1)));
     } else if (keys.isShiftPressed && key == LogicalKeyboardKey.arrowDown) {
       setState(() => _blocks = (anchor, math.min(last, extent + 1)));
+    } else if (_ctrl && keys.isShiftPressed && key == LogicalKeyboardKey.keyC) {
+      if (!_readOnly) _toggleItems(_selected);
     } else if (_ctrl && key == LogicalKeyboardKey.keyA) {
       setState(() => _blocks = (0, last));
-    } else if (_ctrl && (key == LogicalKeyboardKey.keyC || key == LogicalKeyboardKey.keyX)) {
-      unawaited(Clipboard.setData(ClipboardData(text: _selectedText)));
-      if (key == LogicalKeyboardKey.keyX && !_readOnly) _deleteBlocks();
+    } else if (_ctrl && key == LogicalKeyboardKey.keyC) {
+      unawaited(Clipboard.setData(ClipboardData(text: _textOf(_selected))));
+    } else if (_ctrl && key == LogicalKeyboardKey.keyX) {
+      unawaited(Clipboard.setData(ClipboardData(text: _textOf(_readOnly ? _selected : _selectedWithChildren))));
+      if (!_readOnly) _deleteBlocks();
     } else if ((key == LogicalKeyboardKey.backspace || key == LogicalKeyboardKey.delete) && !_readOnly) {
       _deleteBlocks();
     } else if (key == LogicalKeyboardKey.escape ||
         key == LogicalKeyboardKey.arrowUp ||
         key == LogicalKeyboardKey.arrowDown) {
-      _focusAt(Caret(extent, 0));
+      _focusAt(Caret(here, 0));
     } else if (keys.isShiftPressed || keys.isAltPressed || keys.isControlPressed || keys.isMetaPressed) {
       return KeyEventResult.ignored;
     } else {
-      _focusAt(Caret(extent, doc.blocks[extent].text.length));
+      _focusAt(Caret(here, doc.blocks[here].text.length));
       return KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
+  }
+
+  // ------------------------------------------------------------------ lists
+
+  String get _mode => CheckedMode.known(_note?.checkedMode);
+
+  List<ViewRow> _rows() => _doc!.view(_mode, folded: _folded);
+
+  /// The blocks that show, by index, in the order they show.
+  List<int> _shown() => [
+    for (final r in _rows())
+      if (r.isBlock) r.block,
+  ];
+
+  List<String> _shownIds() => [for (final k in _shown()) _doc!.blocks[k].id];
+
+  /// The cursor in the first line that shows, or in a new one when none does.
+  void _focusFirst() {
+    final shown = _shown();
+    shown.isEmpty ? _newLastLine() : _focusAt(Caret(shown.first, 0));
+  }
+
+  /// What the buttons under the note act on: the selected lines, else the line the cursor was in last.
+  List<int> get _target {
+    final doc = _doc;
+    if (doc == null) return const [];
+    if (_blocks != null) return _selected;
+    final i = _last == null ? -1 : doc.indexOf(_last!);
+    return i < 0 ? const [] : [i];
+  }
+
+  /// After a change to what shows: the cursor never stays in a line that is no longer there.
+  void _keepCursorShown(int place) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final doc = _doc;
+      final id = _focused;
+      if (!_alive || doc == null || id == null || id == NoteDoc.titleFocus) return;
+      final shown = _shown();
+      if (shown.contains(doc.indexOf(id))) return;
+      if (shown.isEmpty) {
+        _bodyFocus.requestFocus();
+        return;
+      }
+      _focusAt(Caret(shown[place.clamp(0, shown.length - 1)], 0));
+    });
+  }
+
+  int get _cursorPlace {
+    final doc = _doc;
+    final id = _focused;
+    if (doc == null || id == null) return 0;
+    return math.max(0, _shown().indexOf(doc.indexOf(id)));
+  }
+
+  void _tick(int i) {
+    final place = _cursorPlace;
+    _doc!.tick(i);
+    _changed(structure: true);
+    _keepCursorShown(place);
+  }
+
+  /// An item ticked on this note's card while the note is open.
+  void _tickFromCard(String blockId) {
+    final i = _doc?.indexOf(blockId) ?? -1;
+    if (i < 0 || !_alive || _readOnly) return;
+    _tick(i);
+    unawaited(_save());
+  }
+
+  void _toggleItems(List<int> lines) {
+    if (lines.isEmpty) return;
+    _doc!.toggleItems(lines);
+    _changed(structure: true);
+    _refocus(lines.first);
+  }
+
+  void _indent(int i, int by) {
+    try {
+      _doc!.indent(i, by, mode: _mode);
+    } on LimitProblem catch (p) {
+      _tell(p.message);
+      return;
+    }
+    _changed(structure: true);
+  }
+
+  void _moveLine(int i, {required bool up}) {
+    final doc = _doc!;
+    final id = doc.blocks[i].id;
+    final to = doc.moveUnit(i, up: up, mode: _mode);
+    if (to == null) return;
+    _changed(structure: true);
+    _refocus(doc.indexOf(id));
+  }
+
+  /// The cursor back in line [i] after a button under the note was used, where it was in it.
+  void _refocus(int i) {
+    final doc = _doc!;
+    if (i < 0 || i >= doc.blocks.length || _blocks != null) return;
+    final f = _fields[doc.blocks[i].id];
+    final at = f?.text.selection.baseOffset ?? -1;
+    _focusAt(Caret(i, at < 0 ? doc.blocks[i].text.length : at));
+  }
+
+  void _fold(String list) {
+    final place = _cursorPlace;
+    setState(() => _folded.contains(list) ? _folded.remove(list) : _folded.add(list));
+    _keepCursorShown(place);
+  }
+
+  /// Item [i] and its children out of the note, with Undo.
+  void _removeItem(int i) {
+    final doc = _doc!;
+    final gone = doc.removeItem(i);
+    _syncFields();
+    _changed(structure: true);
+    _undoable(gone.length == 1 ? 'Item removed' : '${plural(gone.length, 'item')} removed', (d) => d.bringBack(gone));
+  }
+
+  /// A change to many lines at once, which Undo takes back; after the note is closed, on the note as it is then.
+  void _undoable(String message, void Function(NoteDoc doc) undo) {
+    _messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(label: 'Undo', onPressed: () => unawaited(_undo(undo))),
+        ),
+      );
+  }
+
+  Future<void> _undo(void Function(NoteDoc doc) undo) async {
+    final doc = _doc;
+    if (doc == null || _readOnly) return;
+    if (!_alive) return _app.changeNote(doc.id, undo);
+    undo(doc);
+    _syncFields();
+    _changed(structure: true);
+  }
+
+  Future<void> _setMode(String mode) async {
+    final n = await _written();
+    if (n == null || !mounted) return;
+    final place = _cursorPlace;
+    await _app.setCheckedMode(n, mode);
+    await _refresh();
+    _keepCursorShown(place);
+  }
+
+  void _untickAll() {
+    final doc = _doc!;
+    final ids = doc.untickAll();
+    if (ids.isEmpty) return _tell('No item is ticked.');
+    _changed(structure: true);
+    _undoable('${plural(ids.length, 'item')} unticked', (d) => d.tickAgain(ids));
+  }
+
+  void _deleteTicked() {
+    final doc = _doc!;
+    final place = _cursorPlace;
+    final gone = doc.removeTicked();
+    if (gone.isEmpty) return _tell('No item is ticked.');
+    _syncFields();
+    _changed(structure: true);
+    _keepCursorShown(place);
+    _undoable('${plural(gone.length, 'ticked item')} deleted', (d) => d.bringBack(gone));
+  }
+
+  void _everyLine(bool items) {
+    final doc = _doc!;
+    items ? doc.everyLineToItem() : doc.itemsToText();
+    _changed(structure: true);
+  }
+
+  // ------------------------------------------------------------------ dragging
+
+  bool _canDrop(String dragged, int onto) {
+    final doc = _doc!;
+    final from = doc.indexOf(dragged);
+    return from >= 0 && (onto < from || onto >= doc.childrenEnd(from));
+  }
+
+  void _overDrop(String onto, Offset at) {
+    final box = _fields[onto]?.key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return;
+    final below = box.globalToLocal(at).dy > box.size.height / 2;
+    if (_dropAt != (onto, below)) setState(() => _dropAt = (onto, below));
+  }
+
+  /// A dragged item goes in above or below the line it was let go on, as a sibling of the item there, or as the
+  /// first child of a parent it was let go under.
+  void _drop(String dragged) {
+    final doc = _doc!;
+    final drop = _dropAt;
+    setState(() => _dropAt = null);
+    if (drop == null) return;
+    final (onto, below) = drop;
+    final k = doc.indexOf(onto);
+    final from = doc.indexOf(dragged);
+    if (k < 0 || from < 0) return;
+    final b = doc.blocks[k];
+    final to = below ? k + 1 : k;
+    final depth = !b.isItem
+        ? 0
+        : below && doc.childrenEnd(k) > k + 1
+        ? b.indent + 1
+        : b.indent;
+    if (doc.moveUnitTo(from, to, depth: depth) == null) return;
+    _changed(structure: true);
+  }
+
+  /// While dragging near the top or the bottom of the note, it scrolls.
+  void _dragScroll(Offset at) {
+    final box = _sheetKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !_scroll.hasClients) return;
+    final y = box.globalToLocal(at).dy;
+    const edge = 56.0;
+    final p = _scroll.position;
+    final by = y < edge ? -(edge - y) / 3 : (y > box.size.height - edge ? (y - box.size.height + edge) / 3 : 0.0);
+    if (by != 0) _scroll.jumpTo((p.pixels + by).clamp(p.minScrollExtent, p.maxScrollExtent));
   }
 
   /// Esc and the shortcuts of the note's actions, wherever the cursor is in it.
@@ -787,11 +1113,12 @@ class _NoteEditorState extends State<NoteEditor> {
       id: doc.id,
       accountId: to.accountId!,
       categoryId: to.categoryId,
+      list: doc.blocks.first.isItem,
       newId: AppRepository.newId,
     );
     setState(() => _doc = fresh);
     _syncFields();
-    _focusAt(const Caret(0, 0));
+    _focusFirst();
   }
 
   // ------------------------------------------------------------------ the screen
@@ -814,6 +1141,7 @@ class _NoteEditorState extends State<NoteEditor> {
               children: [
                 _bar(context, doc),
                 Expanded(child: _sheet(context, doc, swatch)),
+                if (!_readOnly) _tools(context, doc),
                 _foot(context, doc),
               ],
             ),
@@ -967,42 +1295,118 @@ class _NoteEditorState extends State<NoteEditor> {
         style: t.titleLarge?.copyWith(color: ink, fontWeight: FontWeight.w600),
         decoration: plain(_readOnly ? null : 'Title'),
         onChanged: _onTitle,
-        onSubmitted: (_) => _focusAt(const Caret(0, 0)),
+        onSubmitted: (_) => _focusFirst(),
       ),
     );
 
     // Each line takes the direction of its first letter; an empty one keeps the one before it.
     var direction = directionOf(doc.title, fallback);
+    final touch = context.isPhone || !isDesktopLike;
+    final rows = _rows();
+    final shownCount = rows.where((r) => r.isBlock).length;
     final lines = <Widget>[];
-    for (final (i, b) in doc.blocks.indexed) {
+    var place = 0;
+    for (final r in rows) {
+      if (!r.isBlock) {
+        lines.add(
+          _TickedLine(
+            key: ValueKey('ticked ${r.list}'),
+            count: r.ticked,
+            folded: r.folded,
+            color: hint,
+            onTap: () => _fold(r.list),
+          ),
+        );
+        continue;
+      }
+      final i = r.block;
+      final b = doc.blocks[i];
       final f = _field(b);
       direction = directionOf(b.text, direction);
       final inherited = direction;
-      final chosen = range != null && i >= range.$1 && i <= range.$2;
-      lines.add(
-        KeyedSubtree(
-          key: f.key,
-          child: Container(
-            decoration: chosen
-                ? BoxDecoration(color: scheme.primary.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(6))
-                : null,
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: f.text,
-              builder: (context, v, _) => TextField(
-                controller: f.text,
-                focusNode: f.focus,
-                readOnly: _readOnly,
-                maxLines: null,
-                keyboardType: TextInputType.multiline,
-                textInputAction: TextInputAction.newline,
-                textCapitalization: TextCapitalization.sentences,
-                textDirection: directionOf(v.text, inherited),
-                style: t.bodyLarge?.copyWith(color: ink, height: 1.45),
-                decoration: plain(i == 0 && doc.blocks.length == 1 && !_readOnly ? 'Note' : null),
-                onChanged: (text) => _onText(f.id, text),
-                onTap: _clearBlocks,
-              ),
+      final chosen = range != null && place >= range.$1 && place <= range.$2;
+      place++;
+      final ticked = b.isItem && b.checked;
+      final style = t.bodyLarge?.copyWith(
+        color: ticked ? ink.withValues(alpha: 0.55) : ink,
+        height: 1.45,
+        decoration: ticked ? TextDecoration.lineThrough : null,
+        decorationColor: ink.withValues(alpha: 0.55),
+      );
+      // The field keeps its key wherever the line is, so turning a line into an item never takes the cursor away.
+      final field = KeyedSubtree(
+        key: f.key,
+        child: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: f.text,
+          builder: (context, v, _) => TextField(
+            controller: f.text,
+            focusNode: f.focus,
+            readOnly: _readOnly,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            textCapitalization: TextCapitalization.sentences,
+            textDirection: directionOf(v.text, inherited),
+            style: style,
+            decoration: plain(
+              shownCount == 1 && doc.blocks.length == 1 && !_readOnly ? (b.isItem ? 'List item' : 'Note') : null,
             ),
+            onChanged: (text) => _onText(f.id, text),
+            onTap: _clearBlocks,
+          ),
+        ),
+      );
+      final line = _Line(
+        key: ValueKey(b.id),
+        id: b.id,
+        item: b.isItem,
+        checked: b.checked,
+        depth: r.depth,
+        readOnly: _readOnly,
+        touch: touch,
+        focus: f.focus,
+        ink: swatch?.ink ?? scheme.primary,
+        muted: hint,
+        field: field,
+        onTick: () => _tick(doc.indexOf(b.id)),
+        onRemove: () => _removeItem(doc.indexOf(b.id)),
+        onDragUpdate: _dragScroll,
+        onDragEnd: () => setState(() => _dropAt = null),
+      );
+      final drop = _dropAt;
+      lines.add(
+        DragTarget<String>(
+          key: ValueKey('drop ${b.id}'),
+          onWillAcceptWithDetails: (d) => !_readOnly && _canDrop(d.data, doc.indexOf(b.id)),
+          onMove: (d) => _overDrop(b.id, d.offset),
+          onLeave: (_) {
+            if (_dropAt?.$1 == b.id) setState(() => _dropAt = null);
+          },
+          onAcceptWithDetails: (d) => _drop(d.data),
+          builder: (context, _, _) => Container(
+            decoration: BoxDecoration(
+              color: chosen ? scheme.primary.withValues(alpha: 0.16) : null,
+              borderRadius: chosen ? BorderRadius.circular(6) : null,
+              border: drop?.$1 == b.id
+                  ? Border(
+                      top: drop!.$2 ? BorderSide.none : BorderSide(color: scheme.primary, width: 2),
+                      bottom: drop.$2 ? BorderSide(color: scheme.primary, width: 2) : BorderSide.none,
+                    )
+                  : null,
+            ),
+            child: line,
+          ),
+        ),
+      );
+    }
+    final hidden = _mode == CheckedMode.hide ? doc.tally.$1 : 0;
+    if (hidden > 0) {
+      lines.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            '${plural(hidden, 'ticked item')} hidden',
+            style: t.labelLarge?.copyWith(color: hint),
           ),
         ),
       );
@@ -1013,17 +1417,20 @@ class _NoteEditorState extends State<NoteEditor> {
       onKeyEvent: _onBodyKey,
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
-        // A tap below the last line puts the cursor at its end.
+        // A tap below the last line puts the cursor at its end; with no line showing, it starts a new one.
         onTapUp: (d) {
           if (_readOnly) return;
-          final last = _fields[doc.blocks.last.id];
-          final box = last?.key.currentContext?.findRenderObject() as RenderBox?;
+          final shown = _shown();
+          if (shown.isEmpty) return _newLastLine();
+          final last = doc.blocks[shown.last];
+          final box = _fields[last.id]?.key.currentContext?.findRenderObject() as RenderBox?;
           if (box == null || !box.attached) return;
           if (d.globalPosition.dy > box.localToGlobal(Offset(0, box.size.height)).dy) {
-            _focusAt(Caret(doc.blocks.length - 1, doc.blocks.last.text.length));
+            _focusAt(Caret(shown.last, last.text.length));
           }
         },
         child: Scrollbar(
+          key: _sheetKey,
           controller: _scroll,
           child: SingleChildScrollView(
             controller: _scroll,
@@ -1039,6 +1446,94 @@ class _NoteEditorState extends State<NoteEditor> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Every line is hidden: a new one to type in, an item if the note ends with a list.
+  void _newLastLine() {
+    final doc = _doc!;
+    final last = doc.blocks.last;
+    try {
+      final caret = doc.insert(
+        doc.blocks.length,
+        kind: last.isItem ? BlockKind.check : BlockKind.text,
+        indent: last.isItem ? last.indent : 0,
+      );
+      _syncFields();
+      _focusAt(caret);
+      _changed(structure: true);
+    } on LimitProblem catch (p) {
+      _tell(p.message);
+    }
+  }
+
+  /// The buttons under the note: items, depth, order, and the list's own menu.
+  Widget _tools(BuildContext context, NoteDoc doc) {
+    final target = _target;
+    final one = target.length == 1 ? target.single : null;
+    final item = one != null && doc.blocks[one].isItem;
+    final mode = _mode;
+    final (ticked, items) = doc.tally;
+    final phone = context.isPhone;
+    IconButton button(String tip, IconData icon, VoidCallback? onPressed) => IconButton(
+      tooltip: tip,
+      icon: Icon(icon),
+      visualDensity: phone ? VisualDensity.standard : VisualDensity.compact,
+      onPressed: onPressed,
+    );
+    PopupMenuItem<void Function()> act(void Function() run, bool on, IconData icon, String label) =>
+        PopupMenuItem(
+          value: run,
+          enabled: on,
+          child: ListTile(enabled: on, leading: Icon(icon), title: Text(label)),
+        );
+    return TextFieldTapRegion(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          children: [
+            button('Checkbox (Ctrl+Shift+C)', Icons.check_box_outlined, target.isEmpty ? null : () => _toggleItems(target)),
+            button('Indent (Tab)', Icons.format_indent_increase_rounded, item ? () => _indent(one, 1) : null),
+            button('Outdent (Shift+Tab)', Icons.format_indent_decrease_rounded, item ? () => _indent(one, -1) : null),
+            button('Move up (Alt+Up)', Icons.arrow_upward_rounded, one == null ? null : () => _moveLine(one, up: true)),
+            button(
+              'Move down (Alt+Down)',
+              Icons.arrow_downward_rounded,
+              one == null ? null : () => _moveLine(one, up: false),
+            ),
+            const Spacer(),
+            PopupMenuButton<void Function()>(
+              tooltip: 'List options',
+              icon: const Icon(Icons.checklist_rounded),
+              onSelected: (act) => act(),
+              itemBuilder: (context) => [
+                const PopupMenuItem(enabled: false, height: 32, child: Text('Ticked items')),
+                for (final (m, label) in [
+                  (CheckedMode.stay, 'Stay in place'),
+                  (CheckedMode.bottom, 'Move to the bottom'),
+                  (CheckedMode.hide, 'Hide'),
+                ])
+                  CheckedPopupMenuItem(
+                    value: () => unawaited(_setMode(m)),
+                    checked: mode == m,
+                    child: Text(label),
+                  ),
+                const PopupMenuDivider(),
+                act(_untickAll, ticked > 0, Icons.remove_done_rounded, 'Untick all'),
+                act(_deleteTicked, ticked > 0, Icons.delete_sweep_outlined, 'Delete ticked'),
+                const PopupMenuDivider(),
+                act(
+                  () => _everyLine(true),
+                  doc.blocks.any((b) => b.kind == BlockKind.text && b.text.trim().isNotEmpty),
+                  Icons.playlist_add_check_rounded,
+                  'Turn every line into an item',
+                ),
+                act(() => _everyLine(false), items > 0, Icons.notes_rounded, 'Turn items into text'),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1167,6 +1662,189 @@ class _WrittenByState extends State<_WrittenBy> {
         final who = snap.data?.where((m) => m.userId == userId).firstOrNull;
         return who == null ? const SizedBox.shrink() : Text('Written by ${who.label}');
       },
+    );
+  }
+}
+
+/// One line of the note: its field, and for an item its handle, its box and a button that removes it.
+class _Line extends StatefulWidget {
+  final String id;
+  final bool item;
+  final bool checked;
+  final int depth;
+  final bool readOnly;
+  final bool touch;
+  final FocusNode focus;
+
+  /// The box's colour when ticked, and the colour of the handle and the empty box.
+  final Color ink;
+  final Color muted;
+  final Widget field;
+  final VoidCallback onTick;
+  final VoidCallback onRemove;
+  final ValueChanged<Offset> onDragUpdate;
+  final VoidCallback onDragEnd;
+
+  const _Line({
+    super.key,
+    required this.id,
+    required this.item,
+    required this.checked,
+    required this.depth,
+    required this.readOnly,
+    required this.touch,
+    required this.focus,
+    required this.ink,
+    required this.muted,
+    required this.field,
+    required this.onTick,
+    required this.onRemove,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+  });
+
+  static const step = 28.0;
+
+  @override
+  State<_Line> createState() => _LineState();
+}
+
+class _LineState extends State<_Line> {
+  bool _hovering = false;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    if (!w.item) return w.field;
+    final scheme = Theme.of(context).colorScheme;
+    final handle = Draggable<String>(
+      data: w.id,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      onDragStarted: () => setState(() => _dragging = true),
+      onDragUpdate: (d) => w.onDragUpdate(d.globalPosition),
+      onDragEnd: (_) => _ended(),
+      onDraggableCanceled: (_, _) => _ended(),
+      feedback: Material(
+        elevation: 6,
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Icon(Icons.drag_indicator_rounded, size: 20, color: w.muted),
+        ),
+      ),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.grab,
+        child: Tooltip(
+          message: 'Drag to move',
+          child: SizedBox(
+            width: 22,
+            height: 31,
+            child: Icon(Icons.drag_indicator_rounded, size: 18, color: w.muted),
+          ),
+        ),
+      ),
+    );
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: Opacity(
+        opacity: _dragging ? 0.4 : 1,
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(start: w.depth * _Line.step),
+          child: ListenableBuilder(
+            listenable: w.focus,
+            builder: (context, field) {
+              final near = _hovering || w.focus.hasFocus;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!w.readOnly) Opacity(opacity: w.touch || near ? 1 : 0, child: handle),
+                  SizedBox(
+                    width: 32,
+                    height: 31,
+                    child: Checkbox(
+                      value: w.checked,
+                      onChanged: w.readOnly ? null : (_) => w.onTick(),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      activeColor: w.ink,
+                      side: BorderSide(color: w.muted, width: 2),
+                      semanticLabel: 'Tick',
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(child: field!),
+                  if (!w.readOnly)
+                    Visibility(
+                      visible: near,
+                      maintainSize: true,
+                      maintainAnimation: true,
+                      maintainState: true,
+                      child: IconButton(
+                        tooltip: 'Remove item',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(Icons.close_rounded, size: 18, color: w.muted),
+                        onPressed: w.onRemove,
+                      ),
+                    ),
+                ],
+              );
+            },
+            child: w.field,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _ended() {
+    if (mounted) setState(() => _dragging = false);
+    widget.onDragEnd();
+  }
+}
+
+/// The line above a list's ticked items when they go to the bottom: a tap folds them away or shows them.
+class _TickedLine extends StatelessWidget {
+  final int count;
+  final bool folded;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _TickedLine({super.key, required this.count, required this.folded, required this.color, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 2),
+      child: DecoratedBox(
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: color.withValues(alpha: 0.3)))),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Tooltip(
+            message: folded ? 'Show ticked items' : 'Fold ticked items',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(2, 8, 10, 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(folded ? Icons.chevron_right_rounded : Icons.expand_more_rounded, size: 20, color: color),
+                    const SizedBox(width: 6),
+                    Text('Ticked', style: t.labelLarge?.copyWith(color: color)),
+                    const SizedBox(width: 8),
+                    Text('$count', style: t.labelLarge?.copyWith(color: color.withValues(alpha: 0.8))),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

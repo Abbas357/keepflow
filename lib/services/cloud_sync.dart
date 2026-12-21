@@ -84,6 +84,12 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Tables the cloud project does not have yet (a migration still to be run). Their rows wait in the outbox.
   final _cloudLacks = <String, DateTime>{};
+
+  /// Columns of [AppDatabase.laterColumns] the cloud project does not have yet, by (table, column).
+  final _cloudLacksColumn = <(String, String), DateTime>{};
+
+  /// Rows that wait in the outbox for a column the cloud lacks, by table: not counted as changes to sync.
+  final _held = <String, Set<String>>{};
   static const _askAgainAfter = Duration(minutes: 30);
   Timer? _debounce;
   Timer? _periodic;
@@ -294,6 +300,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     if (u?.id == _uid) return;
     _uid = u?.id;
     _cloudLacks.clear();
+    _held.clear();
     if (u == null) {
       unawaited(_pushes.stop());
       _periodic?.cancel();
@@ -431,6 +438,43 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
+  /// A column added after its table's first migration, whose migration is still to be run: rows that hold its
+  /// default go up without it, and the others wait in the outbox. True when [e] says so.
+  bool _lacksColumn(String table, PostgrestException e) {
+    // PostgREST's "column not in the schema cache", or Postgres's own "no such column".
+    if (e.code != 'PGRST204' && e.code != '42703') return false;
+    final later = AppDatabase.laterColumns[table]?.keys ?? const <String>[];
+    final column = later.where((c) => e.message.contains("'$c'") || e.message.contains('"$c"')).firstOrNull;
+    if (column == null) return false;
+    _cloudLacksColumn[(table, column)] = DateTime.now();
+    debugPrint('KeepFlow sync: the cloud has no "$table.$column" column yet; rows that need it wait on this device');
+    return true;
+  }
+
+  /// [rows] as the cloud can take them now, and the ids of those that must wait for a column it lacks.
+  (List<Map<String, Object?>>, Set<String>) _withoutLacking(String table, List<Map<String, Object?>> rows) {
+    final defaults = AppDatabase.laterColumns[table] ?? const <String, String>{};
+    final now = DateTime.now();
+    final lacks = {
+      for (final c in defaults.keys)
+        if (_cloudLacksColumn[(table, c)] case final at? when now.difference(at) < _askAgainAfter) c,
+    };
+    if (lacks.isEmpty) return (rows, const {});
+    final send = <Map<String, Object?>>[];
+    final held = <String>{};
+    for (final r in rows) {
+      if (lacks.any((c) => r[c] != null && r[c] != defaults[c])) {
+        held.add(r['id'] as String);
+      } else {
+        send.add({
+          for (final e in r.entries)
+            if (!lacks.contains(e.key)) e.key: e.value,
+        });
+      }
+    }
+    return (send, held);
+  }
+
   /// Safe to call any time. A call during a run makes it go round once more and waits for that round,
   /// so on return what the caller just did is through.
   Future<void> sync() {
@@ -519,11 +563,21 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _push() async {
     final changed = <String>{};
+    _held.clear();
     for (final table in AppDatabase.syncedTables) {
       if (_lacks(table)) continue;
+      // Read past rows held back for a column the cloud lacks, which stay queued.
+      var after = 0;
       while (true) {
-        final queued = await _db.query('sync_outbox', where: 'tbl = ?', whereArgs: [table], orderBy: 'seq', limit: 200);
+        final queued = await _db.query(
+          'sync_outbox',
+          where: 'tbl = ? AND seq > ?',
+          whereArgs: [table, after],
+          orderBy: 'seq',
+          limit: 200,
+        );
         if (queued.isEmpty) break;
+        after = queued.last['seq'] as int;
 
         final upserts = [
           for (final q in queued)
@@ -534,13 +588,20 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
             if (q['op'] == 'delete') q['row_id'] as String,
         ];
 
+        var held = const <String>{};
         if (upserts.isNotEmpty) {
           final rows = await _db.query(table, where: 'id IN (${_marks(upserts.length)})', whereArgs: upserts);
           final owned = table == 'categories' ? const <String>{} : await _ownedAccounts();
           final payload = [for (final r in rows) ?_toCloud(table, r, owned)];
-          if (!await _upload(table, payload)) break;
+          final waits = await _upload(table, payload);
+          if (waits == null) break;
+          held = waits;
+          _held.putIfAbsent(table, () => {}).addAll(held);
           if (!_quiet.contains(table)) {
-            changed.addAll([for (final r in payload) (r['account_id'] ?? r['id']) as String]);
+            changed.addAll([
+              for (final r in payload)
+                if (!held.contains(r['id'])) (r['account_id'] ?? r['id']) as String,
+            ]);
           }
         }
         // Categories are only soft-deleted in the cloud; people removed from one are really removed.
@@ -548,27 +609,38 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           await _guard(() => _client.from(table).delete().inFilter('id', deletes));
         }
 
-        final seqs = [for (final q in queued) q['seq']];
-        await _db.delete('sync_outbox', where: 'seq IN (${_marks(seqs.length)})', whereArgs: seqs);
+        final seqs = [
+          for (final q in queued)
+            if (!held.contains(q['row_id'])) q['seq'],
+        ];
+        if (seqs.isNotEmpty) {
+          await _db.delete('sync_outbox', where: 'seq IN (${_marks(seqs.length)})', whereArgs: seqs);
+        }
       }
     }
     await _tellOthers(changed);
   }
 
-  /// False when the cloud has no such table yet: the rows stay queued for when it does.
-  Future<bool> _upload(String table, List<Map<String, Object?>> rows) async {
-    if (rows.isEmpty) return true;
-    try {
-      await _client.from(table).upsert(rows);
-    } on PostgrestException catch (e) {
-      if (_waitsForCloud(table, e)) return false;
-      if (!_rejectCodes.contains(e.code)) rethrow;
-      // One row is refused: send them one by one so the rest still go.
-      for (final r in rows) {
-        await _guard(() => _client.from(table).upsert(r));
+  /// Gives the ids of rows that stay queued for a column the cloud lacks, or null when it has no such table yet:
+  /// then they all stay queued for when it does.
+  Future<Set<String>?> _upload(String table, List<Map<String, Object?>> rows) async {
+    final later = AppDatabase.laterColumns[table]?.length ?? 0;
+    for (var tries = 0; ; tries++) {
+      final (send, held) = _withoutLacking(table, rows);
+      if (send.isEmpty) return held;
+      try {
+        await _client.from(table).upsert(send);
+      } on PostgrestException catch (e) {
+        if (_waitsForCloud(table, e)) return null;
+        if (tries < later && _lacksColumn(table, e)) continue;
+        if (!_rejectCodes.contains(e.code)) rethrow;
+        // One row is refused: send them one by one so the rest still go.
+        for (final r in send) {
+          await _guard(() => _client.from(table).upsert(r));
+        }
       }
+      return held;
     }
-    return true;
   }
 
   Future<void> _guard(Future<void> Function() call) async {
@@ -929,17 +1001,24 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       for (final t in _cloudLacks.keys)
         if (_lacks(t)) "'$t'",
     ];
-    final n = await _count(
+    var n = await _count(
       'SELECT COUNT(*) FROM sync_outbox${lacking.isEmpty ? '' : ' WHERE tbl NOT IN (${lacking.join(', ')})'}',
     );
+    for (final MapEntry(key: table, value: ids) in _held.entries) {
+      if (ids.isEmpty || _lacks(table)) continue;
+      n -= await _count('SELECT COUNT(*) FROM sync_outbox WHERE tbl = ? AND row_id IN (${_marks(ids.length)})', [
+        table,
+        ...ids,
+      ]);
+    }
     if (n != pending) {
       pending = n;
       notifyListeners();
     }
   }
 
-  Future<int> _count(String sql) async {
-    final rows = await _db.rawQuery(sql);
+  Future<int> _count(String sql, [List<Object?>? args]) async {
+    final rows = await _db.rawQuery(sql, args);
     return (rows.first.values.first as num? ?? 0).toInt();
   }
 

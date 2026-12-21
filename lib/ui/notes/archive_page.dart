@@ -52,6 +52,7 @@ class ArchivePage extends StatelessWidget {
                 path: (i) => notePath(app, i.note),
                 onOpen: (i) => go(note: i.note.id),
                 onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
+                onTick: (i, l) => context.read<AppController>().tickItem(i.note.id, l.id),
               ),
               Pager(
                 page: p,

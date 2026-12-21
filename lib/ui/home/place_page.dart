@@ -81,6 +81,8 @@ class _PlacePageState extends State<PlacePage> {
 
   void _newNote() => startNote(context, _place, page: widget.page);
 
+  void _newList() => startNote(context, _place, page: widget.page, list: true);
+
   void _up() {
     final p = _place;
     if (!p.isHome) _go(context.read<AppController>().tree.parentOf(p));
@@ -166,11 +168,26 @@ class _PlacePageState extends State<PlacePage> {
         child: Scaffold(
           drawer: drawer ? const AppMenu() : null,
           floatingActionButton: canNew && context.isPhone && !_searching
-              ? FloatingActionButton.extended(
-                  tooltip: 'New note',
-                  onPressed: _newNote,
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('New note'),
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FloatingActionButton(
+                      heroTag: 'new list',
+                      tooltip: 'New list',
+                      onPressed: _newList,
+                      backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+                      foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                      child: const Icon(Icons.checklist_rounded),
+                    ),
+                    const SizedBox(width: 12),
+                    FloatingActionButton.extended(
+                      heroTag: 'new note',
+                      tooltip: 'New note',
+                      onPressed: _newNote,
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('New note'),
+                    ),
+                  ],
                 )
               : null,
           appBar: _TopBar(
@@ -199,6 +216,7 @@ class _PlacePageState extends State<PlacePage> {
                     openId: widget.noteId,
                     canNew: canNew,
                     onNew: _newNote,
+                    onNewList: _newList,
                     onOpen: _openNote,
                     onPage: _toPage,
                   )
@@ -443,6 +461,7 @@ class _Content extends StatelessWidget {
   final String? openId;
   final bool canNew;
   final VoidCallback onNew;
+  final VoidCallback onNewList;
   final ValueChanged<Note> onOpen;
   final ValueChanged<int> onPage;
 
@@ -454,6 +473,7 @@ class _Content extends StatelessWidget {
     required this.openId,
     required this.canNew,
     required this.onNew,
+    required this.onNewList,
     required this.onOpen,
     required this.onPage,
   });
@@ -467,7 +487,7 @@ class _Content extends StatelessWidget {
         ? [for (final a in tree.tops) tile(Place.top(a.id), a.name, a.icon, a.color, shared: a.sharedLook)]
         : [for (final c in tree.children(place)) tile(Place.sub(c.accountId, c.id), c.name, c.icon, c.color)];
     final canEdit = app.canEdit(place);
-    final takeNote = canNew && !context.isPhone ? _TakeANote(onTap: onNew) : null;
+    final takeNote = canNew && !context.isPhone ? _TakeANote(onTap: onNew, onList: onNewList) : null;
 
     if (tiles.isEmpty && (place.isHome || app.noteCount(place) == 0)) {
       final empty = place.isHome
@@ -480,7 +500,10 @@ class _Content extends StatelessWidget {
               icon: Icons.sticky_note_2_outlined,
               title: 'Nothing here yet',
               message: [
-                if (canNew) context.isPhone ? 'New note starts one here.' : 'Take a note, or press $newNoteKey.',
+                if (canNew)
+                  context.isPhone
+                      ? 'New note starts one here, and the list button a checklist.'
+                      : 'Take a note, or press $newNoteKey. $newListKey starts a list.',
                 if (canEdit) 'The plus adds a sub-category.',
                 if (!canNew) 'Notes written here by the people who share it show up here.',
               ].join(' '),
@@ -522,8 +545,9 @@ class _Content extends StatelessWidget {
 /// The line above the cards that begins a note, on a wide screen.
 class _TakeANote extends StatelessWidget {
   final VoidCallback onTap;
+  final VoidCallback onList;
 
-  const _TakeANote({required this.onTap});
+  const _TakeANote({required this.onTap, required this.onList});
 
   @override
   Widget build(BuildContext context) {
@@ -541,13 +565,19 @@ class _TakeANote extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
             child: Row(
               children: [
                 Icon(Icons.edit_outlined, color: scheme.primary, size: 20),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text('Take a note', style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: muted)),
+                ),
+                IconButton(
+                  tooltip: 'New list ($newListKey)',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onList,
+                  icon: Icon(Icons.checklist_rounded, color: scheme.primary),
                 ),
               ],
             ),
@@ -603,6 +633,7 @@ class _Notes extends StatelessWidget {
             openId: openId,
             onOpen: (i) => onOpen(i.note),
             onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
+            onTick: (i, l) => context.read<AppController>().tickItem(i.note.id, l.id),
           ),
           Pager(page: page, onPage: onPage),
         ],
@@ -718,6 +749,7 @@ class _ResultsState extends State<_Results> {
                     ].join('  ·  '),
                     onOpen: (i) => widget.onOpenNote(i.note),
                     onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
+                    onTick: (i, l) => app.tickItem(i.note.id, l.id),
                   ),
                   Pager(page: p, onPage: (n) => setState(() => _page = n)),
                 ],
