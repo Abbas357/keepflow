@@ -182,6 +182,16 @@ showing, so it is one value for everyone who opens the note.
 * **Before 0003 is run** a note whose ticked items move to the bottom or hide keeps that on
   its device and waits to upload it; its lines, and every other note, sync as before.
 
+## Formatting (no migration)
+
+Formatting needs nothing new in Supabase. A line's kind (`h1`, `h2`, `bullet`, `number`, as
+well as `text` and `check`) goes in `note_blocks.kind`, which `0002` checks only for shape, so
+any later kind is kept. Styles inside a line go in `note_blocks.marks`, a column since `0002`:
+a JSON list of ranges, each with `kind` (`bold`, `italic`, `underline`, `strike`, `link`),
+`start`, `end` (letters as they are seen, so an emoji or a joined Urdu letter counts once) and
+`url` for a link. `text` stays plain, so search and older apps read the words as they are. An
+app that does not know a kind or a style keeps it and shows the words plainly.
+
 ## Sharing
 
 People sign in with Google, so they are found by the address Google verified. A top category

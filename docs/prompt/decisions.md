@@ -44,7 +44,7 @@ decisions they belong to.
   bullet, numbered line, image, video, file. They mix in one note, and each sits where it is
   put. Keep makes a note either all text or all checklist, turning one into the other
   flattens it, and it puts every picture at the top.
-- [ ] **7. Formatting, the same everywhere.** Bold, italic, underline, strikethrough, two
+- [x] **7. Formatting, the same everywhere.** Bold, italic, underline, strikethrough, two
   heading sizes, bullets, numbered lines and links, from a toolbar and from shortcuts
   (Ctrl+B and the rest), on the phone and on the web alike. What is typed is what shows: no
   visible marks. Keep's formatting came late and is not the same on every device.

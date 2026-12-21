@@ -3,8 +3,8 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 to 3 of 14 are done: the shell, its home screen of categories,
-notes, and checklists. Formatting comes with Phase 4.
+**Where it stands:** Phases 1 to 4 of 14 are done: the shell, its home screen of categories,
+notes, checklists and formatting. Order and working on many notes at once come with Phase 5.
 
 ## What it does now
 
@@ -29,6 +29,16 @@ notes, and checklists. Formatting comes with Phase 4.
   or removing it takes them along (drag by the handle, or Alt+Up and Alt+Down). Each note
   keeps its ticked items in place, at the bottom under a Ticked line that folds, or hidden.
   Untick all and Delete ticked come with Undo.
+- **Formatting.** Bold, italic, underline, strikethrough and links inside a line; headings,
+  bullets and numbered lines for whole lines, which nest with Tab like items and number by
+  themselves. From a toolbar (at the top of a note on a computer, above the keyboard on a
+  phone), from keys (Ctrl+B, I, U, Ctrl+Shift+X, Ctrl+K, Ctrl+Alt+1 and 2, Ctrl+Shift+8 and 7;
+  Cmd on a Mac), or typed at the start of a line (`# `, `## `, `- `, `* `, `1. `, with Undo
+  right after). What is typed is what shows, the same on a phone and on the web. Web
+  addresses and emails are links at once; a tap opens one on a phone, Ctrl+click on a
+  computer, and pointing at it shows its address with Open, Copy and Remove. Copy and paste
+  inside KeepFlow keeps the formatting; Copy as Markdown and Copy as plain text are in a
+  note's menu and a card's. Cards show the formatting in small.
 - **A note's actions:** Pin, Colour, Move to (inside its top category), Archive and Delete,
   with Undo for the last two. A tile shows how many notes are in it and under it.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for

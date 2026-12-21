@@ -30,14 +30,24 @@ const helpTopics = [
     'A line holds up to 10,000 characters and a note up to 2,000 lines. Past that the app says so and keeps what you wrote.',
   ]),
   HelpTopic(Icons.checklist_rounded, 'Lists', [
-    'Any line of a note can be an item with a box to tick, and items sit between lines of text. The box button under the note, or Ctrl+Shift+C, turns the line you are in (or the lines you selected) into items and back. Typing [] or [ ] and a space at the start of a line does the same.',
+    'Any line of a note can be an item with a box to tick, and items sit between lines of text. The box button in the toolbar of the note, or Ctrl+Shift+C, turns the line you are in (or the lines you selected) into items and back. Typing [] or [ ] and a space at the start of a line does the same.',
     'Tap the box, or press Ctrl+Enter, to tick an item. You can tick items on the card too, without opening the note; the card shows how many are done, as in 3 of 8.',
     'Enter starts the next item. Enter in an empty item steps it out a level, then turns it into text. Backspace at the start of an item turns it into text. Pasting many lines into an item makes an item of each.',
-    'Tab and Shift+Tab, or the buttons under the note, move an item in and out, up to three levels below the top. Ticking an item ticks the ones under it; unticking one unticks the items above it.',
+    'Tab and Shift+Tab, or the buttons in the toolbar, move an item in and out, up to three levels below the top. Ticking an item ticks the ones under it; unticking one unticks the items above it.',
     'Drag an item by its handle, or press Alt+Up and Alt+Down, to move it with the items under it. Removing an item removes them too, with Undo.',
-    'The list button under the note chooses where ticked items go: they stay in place, move to the bottom under a Ticked line you can fold, or hide. Unticked, an item goes back where it was.',
+    'The list button in the toolbar chooses where ticked items go: they stay in place, move to the bottom under a Ticked line you can fold, or hide. Unticked, an item goes back where it was.',
     'The same button has Untick all and Delete ticked, each with Undo, and turns every line into an item or every item into text.',
     'Two people can tick the same list at the same time: each tick changes only its own item, so none is lost.',
+  ]),
+  HelpTopic(Icons.format_bold_rounded, 'Formatting', [
+    'The toolbar sits at the top of an open note on a computer, and above the keyboard on a phone. Its buttons show what is on where the cursor is.',
+    'Select words and choose Bold, Italic, Underline, Strikethrough or Link. With nothing selected, a style you switch on is for what you type next, until you switch it off.',
+    'On a computer: Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X for strikethrough and Ctrl+K for a link. On a Mac, Cmd in place of Ctrl.',
+    'Whole lines: H1 and H2 make headings (Ctrl+Alt+1, Ctrl+Alt+2), and lines can be bullets (Ctrl+Shift+8) or numbered (Ctrl+Shift+7). Bullets and numbers go in with Tab like items, and numbers count by themselves at each level.',
+    'At the start of a line, # and a space makes a heading, ## a smaller one, - or * a bullet, and 1. a numbered line. Ctrl+Z right after, or Backspace, puts back what you typed.',
+    'Web addresses, www. addresses and emails are links as soon as you type or paste them. On a phone a tap opens one; on a computer Ctrl+click opens it and a plain click puts the cursor there. Point at a link, or hold it on a phone, to see its address with Open, Copy and Remove.',
+    'Copy and paste inside KeepFlow keeps the formatting and the kinds of lines. Words pasted from elsewhere come in plain.',
+    'Copy as Markdown and Copy as plain text are in the menu at the top of a note, and in a card\'s menu.',
   ]),
   HelpTopic(Icons.delete_outline_rounded, 'Archive and trash', [
     'Archive puts a note away: it leaves its category and waits in Archive, in the menu. Unarchive puts it back.',
@@ -59,7 +69,7 @@ const helpTopics = [
   HelpTopic(Icons.search_rounded, 'Search', [
     'The search box at the top finds categories by name, and notes that have every word you type in their title, text or items, in the one you are in and everything under it.',
     'On Home it looks in every category. Inside one, choose Everywhere to look in all of them.',
-    'On a computer, Ctrl+F or / opens the search box, and Ctrl+K searches the menu.',
+    'On a computer, Ctrl+F or / opens the search box, and Ctrl+K searches the menu (in a line of a note it adds a link).',
   ]),
   HelpTopic(Icons.group_outlined, 'Sharing', [
     'A top category is what is shared, with everything in it. Open its menu on Home and choose Share.',

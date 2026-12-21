@@ -360,3 +360,116 @@ the `lists` scene.
 - A drag scrolls the note near its edges only while the pointer moves.
 - A card shows its first 8 lines (3 in the list view); items past them are ticked in the note.
 - Not run on an Android device.
+
+## Phase 4: Formatting (2026-12-21)
+
+Bold, italic, underline, strikethrough and links inside a line; headings, bullets and numbered
+lines for whole lines; a toolbar, keys and typed shortcuts; links that open; copy that keeps
+the formatting, and Markdown and plain text out. Decision 7 was approved as written at its
+start.
+
+**Data.** Nothing new in either database: `keepflow.db` stays at version 3 and there is no
+migration. New kinds `h1`, `h2`, `bullet`, `number` go in `note_blocks.kind`; styles go in
+`note_blocks.marks`, a JSON list of `{kind, start, end, url?}`, with offsets in letters as
+seen (graphemes, rule 6). `text` stays plain. Old notes have `marks` null and read as before.
+
+**Logic, apart from screens.**
+- `lib/state/marked_text.dart`: `Mark`, `MarkKind` and `MarkedText`, a line's words with its
+  marks, always tidy (marks of one style that touch or overlap are one, sorted, cut to the
+  line). `parse` and `json` (marks that cannot be read are left out; unknown kinds are kept),
+  `add`, `remove`, `toggle`, `covers`, `over` (what typing at a point or over a selection
+  takes), `replace(start, end, words, on:)`, `diff` and `edit` (the change between two texts,
+  settled by the cursor when letters repeat), `slice`, `split`, `+`, `lines`, `joinLines`,
+  `paint`. `findLinks` finds http, https, www and emails in words (no punctuation that ends
+  a sentence); `linkAddress` keeps what a person typed as an address only for a web page,
+  an email or a phone number; `openableLink` opens only http, https, mailto and tel.
+- `lib/state/note_writers.dart`: `noteToMarkdown` and `noteToPlainText`, plain functions for
+  Phases 10 and 12. Markdown: the title as `#`, `h1` as `##`, `h2` as `###`, lists nested by
+  their content column, `- [ ]` for items, `<u>` for underline, `~~` for strikethrough,
+  overlapping marks nested with their spaces outside, and the rest escaped.
+- `models.dart`: `BlockKind.h1`, `h2`, `bullet`, `number`, `listed`, `heading` and `numbers`
+  (1, 2, 3 by run and by depth, again after any other line). `CardLine.marks`.
+- `note_doc.dart`: `DocLine` (a line's marked words, kind, depth and tick, for copy, paste
+  and Undo); `shortcuts` (`[] `, `[ ] `, `# `, `## `, `- `, `* `, `1. `), applied only when
+  the space is typed, not pasted, and `untype` for Undo; `setMarked`, `splitMarked` (Enter and
+  paste, marks split and joined with the words, pasted lines keeping their kinds),
+  `typedMarked`, `restoreLine`, `toggleKind`. Bullets and numbered lines indent, move and
+  step out with Enter like items, three levels deep. A list nests only under its own kind:
+  items under items, bullets and numbers under bullets and numbers (`DocBlock.holds`); a kind
+  change brings lines that no longer fit out to where they do.
+
+**Screens.**
+- `marked_field.dart`: `MarkedController`, a field's controller that keeps the marks in step
+  with every edit and draws them. What typing puts on is taken where the cursor is put down
+  (inside a mark, or over all of a selection); a style switched on or off there holds while
+  typing on. Typing at a mark's end goes on with it only while it is switched on. `LinkCard`
+  (address, Open, Copy address, Remove link) and `askLink` (Add a link, Edit link).
+- `note_editor.dart`: the toolbar is at the top of a note on a computer (it wraps when the
+  pane is narrow) and above the keyboard on a phone (it scrolls): Bold, Italic, Underline,
+  Strikethrough, Link, H1, H2, Bulleted list, Numbered list, Checkbox, Indent, Outdent, Move
+  up, Move down and the list menu, each lit when on where the cursor is. Keys: Ctrl+B, I, U,
+  Ctrl+Shift+X, Ctrl+K, Ctrl+Alt+1 and 2, Ctrl+Shift+8 and 7 (Cmd on a Mac), over the line
+  or over chosen lines. Ctrl+Z right after a style, a kind or a typed shortcut takes it back;
+  so does Backspace at the start of a line made by a shortcut. Headings are larger, bullets
+  change shape by depth, numbers use figures of one width. Links: a tap opens on a touch screen,
+  Ctrl+click with a mouse (a plain click puts the cursor), hover shows the card, a long press
+  or right click adds Open, Copy address and Remove link to the field's menu. Copy and Cut
+  (Ctrl+C, Ctrl+X, the menu) keep the marks and kinds for a paste (Ctrl+V or the menu's
+  Paste) inside KeepFlow; anything else comes in plain. The note's More menu has Copy as
+  Markdown and Copy as plain text.
+- `app_shell.dart`: Ctrl+B (sidebar) and Ctrl+K (menu search) stand aside while the cursor is
+  in a line of a note that can be changed (`NoteEditor.takes`); in the title they work.
+- `note_card.dart` and `note_repository.dart`: cards show headings, bullets, numbers and
+  marks in small, with links in the card's ink.
+- `note_actions.dart`: `copyNoteAs`; a card's menu has Copy as Markdown and Copy as plain
+  text, for viewers too.
+- Help: a Formatting topic; Lists names the toolbar; Search notes Ctrl+K in a note.
+
+**Fixed on the way** (found in the browser): the line the toolbar and Ctrl+B act on did not
+follow the cursor to the new line after Enter, which in Phase 3 sent Indent and Move to the
+line above; with the screen reader mode on, the first save took the cursor out of the line
+(the hover card's `OverlayPortal`; it is now an `OverlayEntry` put in while it shows); a
+letter typed right after the browser moved the cursor took the style of where the cursor had
+been.
+
+**Tests** (87, plus the pictures). New: `formatting_test` (23: every `MarkedText` operation,
+Urdu and emoji, repeated letters, unreadable marks, the field's controller with a cursor the
+browser moved, Enter and paste with marks, copied lines with kinds, Enter on a heading, every
+typed shortcut with Undo, numbering, bullets and numbers with Tab and Enter, nesting by kind
+with the tick back on Undo, links found and typed, both writers). `cloud_sync_test` adds
+formatting and kinds reaching a second device. `screenshots_test` adds the `formatting`
+scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes.
+- The `code-review` skill: 9 findings, all fixed (a typed letter taken for a paste, a tick
+  lost on Undo of a kind, Ctrl+K and Ctrl+B dead in the title, bullets nesting under items,
+  a pasted "- " turned into a bullet, a link put on the wrong letters after a sync while its
+  box was open, lines left too deep below a paste, AltGr with a digit taken as a heading key
+  on Windows, phone numbers refused as a link's address).
+- Pictures (`formatting` scene, phone and desktop, light and dark): cards with formatting, a
+  note with every kind, Bold lit while typing, the link box, the More menu.
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 3,658,147 bytes, up
+  from 3,602,639 after Phase 3.
+- In headless Chromium on the release build: `## ` then Ctrl+Z back to `## `; Ctrl+B on a
+  word, then typing after it (plain), inside it (bold), Ctrl+B off in the middle; bullets and
+  numbers with Tab, Shift+Tab and Enter out of an empty one; Ctrl+K on words with an address;
+  a pasted address showing as a link; Urdu with bold on one word; Copy as Markdown and as
+  plain text of that note, both right; the hover card with its address; a plain click not
+  opening, Ctrl+click opening a new tab; Ctrl+C and Ctrl+V of a line with a link keeping it;
+  toolbar clicks keeping the cursor and selection; Ctrl+K in the title opening the menu
+  search; at phone size, the toolbar at the bottom and a tap on an address opening it;
+  typing across Enter with the screen reader mode on. No errors in the console.
+
+**Left open.**
+- Ctrl+Z in a line takes back the last style, kind or shortcut only; the field's own undo
+  of words does not bring back marks that went with them. Phase 9 brings history and undo.
+- On the web a right click shows the browser's menu, not the field's; a paste from that menu
+  comes in plain. Pointing at a link still shows its card.
+- Driven faster than a person types (a script), Shift+arrows right after plain arrows can
+  start from where the cursor was a moment before: the browser moves the cursor for plain
+  arrows and tells the app a moment later. At a person's pace it is right.
+- Ctrl+Alt+1 and 2 do nothing with the right Alt key, which types letters on many
+  keyboards; the left one works.
+- Markdown puts underline as `<u>`, which not every reader shows.
+- Not run on an Android device; the live Supabase project was not used.
