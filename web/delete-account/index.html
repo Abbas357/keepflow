@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<!--
+  The public account deletion page Google Play asks for. Give this address in
+  Play Console, under App content, Data safety:
+  https://abbas357.github.io/cashflow/delete-account/
+
+  Plain HTML on purpose. GitHub Pages answers app addresses such as
+  /cashflow/settings/delete-account with its 404 file, which a store check can
+  read as a dead link, and the app's text cannot be read without running it.
+  This page answers 200 and can be read anywhere, with no app and no script.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How to delete your Cash Flow account and the data stored with it.">
+  <title>Delete your Cash Flow account</title>
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <style>
+    :root {
+      --bg: #F4F6F5; --card: #FFFFFF; --text: #1A1F1C; --muted: #5C6661;
+      --line: #DCE5E0; --brand: #006B3C; --danger: #E53935;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0F1412; --card: #1A211D; --text: #E7ECE9; --muted: #A0ABA5;
+        --line: #26302B; --brand: #3DCB86;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 32px 16px 48px; background: var(--bg); color: var(--text);
+      font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    main { max-width: 680px; margin: 0 auto; }
+    header { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+    header .logo { width: 56px; height: 56px; flex: none; }
+    header p { margin: 0; color: var(--muted); }
+    h1 { margin: 0; font-size: 26px; line-height: 1.25; }
+    h2 { margin: 0 0 8px; font-size: 18px; color: var(--brand); }
+    section {
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+      padding: 18px 20px; margin-top: 14px;
+    }
+    ol, ul { margin: 0; padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    li:last-child { margin-bottom: 0; }
+    section p { margin: 0; }
+    .action {
+      display: block; margin-top: 16px; padding: 13px 18px; border-radius: 10px;
+      background: var(--danger); color: #FFFFFF; font-weight: 600; text-align: center;
+      text-decoration: none;
+    }
+    .action:hover, .action:focus-visible { background: #C62828; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <svg class="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="#B3EBC3" d="M157 0H355C476 0 512 36 512 157V355C512 476 476 512 355 512H157C36 512 0 476 0 355V157C0 36 36 0 157 0Z"/><path fill="#9BDBB0" d="M95 200C95 188 103 181 115 183L410 178L424 372C425 386 416 394 401 396L132 440C118 442 110 435 109 422Z"/><path fill="#3C78D6" d="M82 176C80 155 90 145 106 140L320 76C346 69 366 82 370 102L384 170Z"/><path fill="#0D2E70" d="M98 170C98 160 104 156 114 153L322 93C340 88 352 98 355 112L365 170Z"/><circle cx="200" cy="181" r="50" fill="#E8900F"/><circle cx="200" cy="181" r="40" fill="#F9B12E"/><path fill="none" stroke="#DC860C" stroke-width="8" stroke-linecap="round" d="M213 165C208 159 191 159 190 169C189 179 213 178 213 190"/><circle cx="283" cy="157" r="56" fill="#F5A623"/><circle cx="279" cy="153" r="52" fill="#FFE07A"/><circle cx="283" cy="157" r="44" fill="#FFC83D"/><path fill="none" stroke="#E8971A" stroke-width="9" stroke-linecap="round" d="M283 124V190M298 140C292 132 270 131 268 143C266 155 298 153 298 167C298 181 272 182 266 173"/><path fill="#1B428F" d="M80 186C80 174 87 167 99 169Q212 202 382 157C399 154 407 164 408 176L416 351C417 368 407 376 392 379L122 424C109 427 103 419 102 406Z"/><path fill="#2759AE" d="M83 182C83 170 90 163 102 165Q215 198 385 153C402 150 410 160 411 172L419 345C420 362 410 370 395 373L125 418C112 421 106 413 105 400Z"/><path fill="none" stroke="#4C86DE" stroke-width="5" stroke-linecap="round" d="M88 172C92 167 97 165 102 166Q215 198 385 155C396 153 404 158 407 166"/><path fill="none" stroke="#6FA0EC" stroke-width="3" stroke-dasharray="11 9" stroke-linecap="round" d="M200 204L380 177Q403 174 404 197L406 350Q406 372 384 375L205 396"/><path fill="#173F87" d="M345 255L418 226C428 223 433 229 433 238L435 291C435 301 430 305 422 307L350 326C330 331 314 317 314 295C314 274 327 260 345 255Z"/><path fill="#2C62B8" d="M345 247L418 218C428 215 433 221 433 230L435 283C435 293 430 297 422 299L350 318C330 323 314 309 314 287C314 266 327 252 345 247Z"/><path fill="none" stroke="#4F8AE2" stroke-width="3" stroke-linecap="round" d="M331 256C337 251 341 249 347 247L418 219"/><circle cx="357" cy="282" r="18" fill="#F4A21F"/><circle cx="355" cy="279" r="14" fill="#FFC23D"/></svg>
+      <div>
+        <h1>Delete your Cash Flow account</h1>
+        <p>For the Cash Flow app on Android and the web</p>
+      </div>
+    </header>
+
+    <section>
+      <h2>How to delete your account</h2>
+      <ol>
+        <li>Open the delete account page with the button below, on any phone or computer. You do not need the app installed.</li>
+        <li>Sign in with the Google account you use in Cash Flow.</li>
+        <li>Read what will be removed, type DELETE and choose <strong>Delete my account permanently</strong>.</li>
+      </ol>
+      <a class="action" href="../settings/delete-account">Delete my account</a>
+    </section>
+
+    <section>
+      <h2>In the Android app</h2>
+      <p>While signed in, open <strong>Settings</strong> and choose <strong>Delete account</strong>, or tap your name at the bottom of the menu and choose <strong>Delete account</strong>.</p>
+    </section>
+
+    <section>
+      <h2>What is deleted</h2>
+      <ul>
+        <li>Your accounts, entries and change history, in the cloud and on the device you delete from. Accounts you shared are deleted for everyone in them.</li>
+        <li>The Google details Cash Flow holds: your name, email address, photo and sign-in.</li>
+        <li>Your profile, settings and receipt photos on that device.</li>
+        <li>Your place in accounts other people shared with you, invitations sent to you, and the notification registration of your phones.</li>
+        <li>The usage statistics record of the device you delete from: its random ID, country, currency and device type.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>What is kept</h2>
+      <ul>
+        <li>Entries you added to accounts other people own stay in their books, because they are part of those people's records. Your name is removed and they show as made by "Deleted user".</li>
+        <li>A copy on another phone or browser stays on that device until you use <strong>Settings, Delete all data</strong> on it or remove the app. Its usage statistics record stays until you delete it there, in <strong>Settings, Usage statistics</strong>.</li>
+        <li>Your Google account itself is not affected. Only its link to Cash Flow is removed.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>How long it takes</h2>
+      <p>Deletion happens at once and cannot be undone. Nothing is held back for a waiting period. Technical logs at our hosting provider, Supabase, may mention your account for a short time after that, until they expire on their own. If you sign in again later, you start with a new, empty account.</p>
+    </section>
+
+    <section>
+      <h2>Never signed in?</h2>
+      <p>Then your books are only on your device: use <strong>Settings, Delete all data</strong>, or remove the app. The only thing stored online is a usage statistics record with a random ID, your country, currency and device type. Delete it in <strong>Settings, Usage statistics</strong> before you remove the app.</p>
+    </section>
+
+    <section>
+      <h2>More about your data</h2>
+      <p>Read the <a href="../privacy/">Cash Flow privacy policy</a>.</p>
+    </section>
+  </main>
+</body>
+</html>

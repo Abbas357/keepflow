@@ -1,0 +1,19 @@
+# KeepFlow
+
+An offline-first notes app in Flutter for Android and the web, synced to Supabase. It began
+as a copy of the Cash Flow project and is its own app.
+
+- **Work follows the build prompt in `docs/prompt/`.** Start at `docs/prompt/Prompt.md`.
+  The rules for every phase are in `docs/prompt/rules.md`: read that file before building.
+  One phase per conversation, on the branch `main`.
+- **A large new request gets a written prompt first.** Add it to `docs/prompt/` and wait for
+  the user's approval before building anything.
+- **A push publishes nothing.** The Pages workflow runs only when started by hand, until the
+  release phase turns it on. Never turn it on earlier.
+- **Never touch Cash Flow.** Not its repository, its Supabase project, its package id
+  (`com.finance.cash_flow`), its AdMob ids or its Play listing.
+- **Commit messages are plain.** No `Co-Authored-By` line and no other attribution line.
+- **Look:** green palette, no gradients, light and dark themes, phone and desktop layouts. No
+  em dashes in any text, in the app or in the docs. Its own look, never Google Keep's.
+- **Flutter version:** the one in `.github/workflows/pages.yml`. If `flutter` is not installed
+  (a cloud session), run `bash tool/cloud_setup.sh`.

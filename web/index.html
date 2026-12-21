@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Cash Flow: all in one finance and expense management solution. Works offline.">
+
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Cash Flow">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>Cash Flow</title>
+  <link rel="manifest" href="manifest.json">
+  <script>
+    // The theme and the menu's width the person chose, read where the app
+    // keeps its settings, so this page already looks like their app.
+    (() => {
+      const saved = (key) => {
+        try { return JSON.parse(localStorage.getItem('flutter.' + key)); } catch (_) { return null; }
+      };
+      const root = document.documentElement;
+      const theme = saved('theme_mode');
+      if (theme === 'dark' || theme === 'light') root.dataset.theme = theme;
+      const width = Math.min(420, Math.max(220, Number(saved('sidebar_width')) || 272));
+      root.style.setProperty('--side', (saved('sidebar_collapsed') === true ? 60 : width) + 'px');
+      if (saved('sidebar_collapsed') === true) root.dataset.rail = '';
+    })();
+  </script>
+  <style>
+    /* Loading screen: the app's frame (the menu or the top bar) with the
+       logo and a progress bar where the page will be, shown while the app's
+       code loads. The app's own first screen (lib/boot.dart) is the same
+       frame in the same place, and carries the bar on from 85%. The sizes
+       are those of AppSidebar and SidebarSize (lib/ui/navigation). */
+    :root {
+      --bg: #F4F6F5; --surface: #FFFFFF; --line: #EEEEEE; --text: #1A1A1A;
+      --track: #DCE5E0; --fill: #006B3C; --side: 272px;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0F1412; --surface: #19201C; --line: #2B3530; --text: #E8ECEA;
+      --track: #26302B; --fill: #3DCB86;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0F1412; --surface: #19201C; --line: #2B3530; --text: #E8ECEA;
+        --track: #26302B; --fill: #3DCB86;
+      }
+    }
+    @font-face {
+      font-family: "Cash Flow bold"; font-display: block;
+      src: url("assets/assets/fonts/roboto-bold.ttf");
+    }
+    html, body { margin: 0; height: 100%; background: var(--bg); }
+    #splash { position: fixed; inset: 0; display: flex; transition: opacity 250ms ease; }
+    #splash.done { opacity: 0; }
+    #splash .side {
+      display: none; flex: none; position: relative; box-sizing: border-box;
+      width: calc(var(--side) + 9px); background: var(--surface);
+    }
+    #splash .side::after {
+      content: ""; position: absolute; top: 0; bottom: 0; right: 4px; width: 1px;
+      background: var(--line);
+    }
+    #splash .side .logo { position: absolute; left: 16px; top: 17px; width: 26px; height: 26px; }
+    #splash .side .name {
+      position: absolute; left: 52px; top: 20px; color: var(--text);
+      font: 16px/20px "Cash Flow bold", Roboto, sans-serif; letter-spacing: 0.15px;
+    }
+    :root[data-rail] #splash .side .logo { left: 17px; top: 17px; }
+    :root[data-rail] #splash .side .name { display: none; }
+    #splash .bar {
+      position: absolute; left: 16px; top: 16px; width: 24px; height: 24px;
+      fill: none; stroke: var(--text); stroke-width: 1.8; stroke-linecap: round;
+    }
+    #splash .page {
+      flex: 1; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 28px; margin-top: 56px;
+    }
+    #splash .page .logo { width: 96px; height: 96px; }
+    @media (min-width: 1080px) {
+      #splash .side { display: block; }
+      #splash .bar { display: none; }
+      #splash .page { margin-top: 0; }
+    }
+    #splash .track {
+      width: 140px; height: 4px; border-radius: 2px; overflow: hidden;
+      background: var(--track);
+    }
+    #splash .fill {
+      width: 0; height: 100%; border-radius: 2px; background: var(--fill);
+      transition: width 400ms ease-out;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #splash, #splash .fill { transition: none; }
+    }
+  </style>
+
+  <!-- A deploy puts the downloads to start straight away here, and the
+       script that registers the service worker (tool/web_cache_bust.dart).
+       Left as it is, a local build has neither. -->
+  <!-- FAST_START -->
+</head>
+<body>
+  <div id="splash" role="progressbar" aria-label="Loading Cash Flow">
+    <div class="side"><span class="name">Cash Flow</span></div>
+    <svg class="bar" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="4.5"/><path d="M8 8.75v6.5"/></svg>
+    <div class="page">
+      <svg class="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="#B3EBC3" d="M157 0H355C476 0 512 36 512 157V355C512 476 476 512 355 512H157C36 512 0 476 0 355V157C0 36 36 0 157 0Z"/><path fill="#9BDBB0" d="M95 200C95 188 103 181 115 183L410 178L424 372C425 386 416 394 401 396L132 440C118 442 110 435 109 422Z"/><path fill="#3C78D6" d="M82 176C80 155 90 145 106 140L320 76C346 69 366 82 370 102L384 170Z"/><path fill="#0D2E70" d="M98 170C98 160 104 156 114 153L322 93C340 88 352 98 355 112L365 170Z"/><circle cx="200" cy="181" r="50" fill="#E8900F"/><circle cx="200" cy="181" r="40" fill="#F9B12E"/><path fill="none" stroke="#DC860C" stroke-width="8" stroke-linecap="round" d="M213 165C208 159 191 159 190 169C189 179 213 178 213 190"/><circle cx="283" cy="157" r="56" fill="#F5A623"/><circle cx="279" cy="153" r="52" fill="#FFE07A"/><circle cx="283" cy="157" r="44" fill="#FFC83D"/><path fill="none" stroke="#E8971A" stroke-width="9" stroke-linecap="round" d="M283 124V190M298 140C292 132 270 131 268 143C266 155 298 153 298 167C298 181 272 182 266 173"/><path fill="#1B428F" d="M80 186C80 174 87 167 99 169Q212 202 382 157C399 154 407 164 408 176L416 351C417 368 407 376 392 379L122 424C109 427 103 419 102 406Z"/><path fill="#2759AE" d="M83 182C83 170 90 163 102 165Q215 198 385 153C402 150 410 160 411 172L419 345C420 362 410 370 395 373L125 418C112 421 106 413 105 400Z"/><path fill="none" stroke="#4C86DE" stroke-width="5" stroke-linecap="round" d="M88 172C92 167 97 165 102 166Q215 198 385 155C396 153 404 158 407 166"/><path fill="none" stroke="#6FA0EC" stroke-width="3" stroke-dasharray="11 9" stroke-linecap="round" d="M200 204L380 177Q403 174 404 197L406 350Q406 372 384 375L205 396"/><path fill="#173F87" d="M345 255L418 226C428 223 433 229 433 238L435 291C435 301 430 305 422 307L350 326C330 331 314 317 314 295C314 274 327 260 345 255Z"/><path fill="#2C62B8" d="M345 247L418 218C428 215 433 221 433 230L435 283C435 293 430 297 422 299L350 318C330 323 314 309 314 287C314 266 327 252 345 247Z"/><path fill="none" stroke="#4F8AE2" stroke-width="3" stroke-linecap="round" d="M331 256C337 251 341 249 347 247L418 219"/><circle cx="357" cy="282" r="18" fill="#F4A21F"/><circle cx="355" cy="279" r="14" fill="#FFC23D"/></svg>
+      <div class="track"><div class="fill"></div></div>
+    </div>
+  </div>
+  <script>
+    // Progress for the loading bar. Stages set a floor; between stages the
+    // bar creeps towards the next one so it never looks stuck.
+    // The same logo again, small, at the top of the menu.
+    document.querySelector('#splash .side').prepend(document.querySelector('#splash .logo').cloneNode(true));
+    window.splashProgress = (() => {
+      const fill = document.querySelector('#splash .fill');
+      let shown = 0, target = 8, cap = 20;
+      const draw = () => { fill.style.width = shown + '%'; };
+      const tick = setInterval(() => {
+        if (shown < target) shown = target;
+        else if (shown < cap) shown += (cap - shown) * 0.08;
+        draw();
+      }, 200);
+      draw();
+      return (floor, nextCap) => {
+        target = Math.max(target, floor);
+        cap = Math.max(nextCap ?? floor, target);
+        if (floor >= 100) {
+          clearInterval(tick);
+          shown = 100;
+          draw();
+        }
+      };
+    })();
+    // Flutter's first frame is the same frame with the same loading bar,
+    // drawn in the same place, so this one simply steps aside.
+    window.addEventListener('flutter-first-frame', () => {
+      window.splashProgress(85);
+      document.getElementById('splash')?.remove();
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

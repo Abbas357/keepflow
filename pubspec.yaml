@@ -1,0 +1,106 @@
+name: keepflow
+description: "KeepFlow: notes and lists that work offline and sync, for phone, desktop and web."
+publish_to: 'none'
+
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+  provider: ^6.1.5+1
+  sqflite: ^2.4.4+2
+  sqflite_common_ffi: ^2.4.4
+  sqflite_common_ffi_web: ^1.2.0
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  shared_preferences: ^2.5.6
+  intl: ^0.20.3
+  uuid: ^4.6.0
+  fl_chart: ^1.2.0
+  pdf: ^3.13.1
+  printing: ^5.15.1
+  file_picker: ^13.1.0
+  image_picker: ^1.2.4
+  go_router: ^18.1.0
+  supabase_flutter: ^2.18.3
+  http: ^1.6.0
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.4.2
+  flutter_local_notifications: ^22.3.2
+  # Pinned to the HRM app's versions, so Android builds reuse its Gradle cache.
+  firebase_core: 5.0.0
+  firebase_messaging: 17.0.0
+  url_launcher: ^6.3.3
+  google_mobile_ads: ^9.2.0
+  vector_graphics: ^1.3.2
+  timezone: ^0.11.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+  image: ^4.12.0
+  vector_graphics_compiler: ^1.3.4
+
+flutter:
+
+  uses-material-design: true
+
+  # The SVG files are compiled when the app is built, so the app carries no SVG reader. Compiled plainly, as flutter_svg drew them: the optimisers shift the edges by a shade.
+  assets:
+    - assets/brand/app_icon.png
+    - path: assets/brand/logo.svg
+      transformers:
+        - package: vector_graphics_compiler
+          args: ['--no-optimize-masks', '--no-optimize-clips', '--no-optimize-overdraw']
+    - path: assets/icons/types/
+      transformers:
+        - package: vector_graphics_compiler
+          args: ['--no-optimize-masks', '--no-optimize-clips', '--no-optimize-overdraw']
+
+  # On the web italic is fetched after the first screen: tool/web_cache_bust.dart takes it off the list of fonts and lib/boot.dart reads it.
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/roboto-regular.ttf
+        - asset: assets/fonts/roboto-italic.ttf
+          style: italic
+        - asset: assets/fonts/roboto-medium.ttf
+          weight: 500
+        - asset: assets/fonts/roboto-bold.ttf
+          weight: 700
+
+# App icons for every platform: `dart run tool/make_icons.dart`, then
+# `dart run flutter_launcher_icons`. Source: assets/brand/app_icon.png.
+flutter_launcher_icons:
+  image_path: "assets/brand/app_icon.png"
+  android: "ic_launcher"
+  min_sdk_android: 21
+  adaptive_icon_background: "#B0EAC2"
+  adaptive_icon_foreground: "assets/brand/app_icon_adaptive_fg.png"
+  adaptive_icon_foreground_inset: 0
+  ios: true
+  image_path_ios: "assets/brand/app_icon_square.png"
+  remove_alpha_ios: true
+  background_color_ios: "#B0EAC2"
+  web:
+    generate: true
+    image_path: "assets/brand/app_icon.png"
+    background_color: "#F4F6F5"
+    theme_color: "#006B3C"
+  windows:
+    generate: true
+    image_path: "assets/brand/app_icon.png"
+    icon_size: 256
+  macos:
+    generate: true
+    image_path: "assets/brand/app_icon_macos.png"
