@@ -39,16 +39,18 @@ class CategoryTree {
   static final empty = CategoryTree(const [], const []);
 
   /// [accounts] in Home's order, trashed ones left out. [categories] may hold trashed rows and rows whose parent is not here: they are left out, with all under them.
+  /// A loop of parents is broken as [loopBreaks] says.
   factory CategoryTree(List<Account> accounts, Iterable<Category> categories) {
     final tops = [for (final a in accounts) if (a.trashedAt == null) a];
     final byAccount = {for (final a in tops) a.id: a};
+    final breaks = loopBreaks(categories);
     final rows = {for (final c in categories) if (byAccount.containsKey(c.accountId) && c.trashedAt == null) c.id: c};
     final children = <(String, String?), List<Category>>{};
     final live = <String, Category>{};
-    // From each top category down, so a loop of parents or a missing parent leaves its rows out.
+    // From each top category down, so a missing parent leaves its rows out until it arrives.
     final waiting = <String?, List<Category>>{};
     for (final c in rows.values) {
-      (waiting[c.parentId] ??= []).add(c);
+      (waiting[breaks.contains(c.id) ? null : c.parentId] ??= []).add(c);
     }
     void visit(String accountId, String? parentId) {
       final list = [
@@ -69,6 +71,38 @@ class CategoryTree {
       visit(a.id, null);
     }
     return CategoryTree._(tops, byAccount, live, children);
+  }
+
+  /// The categories at which loops of parents are broken: each goes directly in its top category. Two devices
+  /// offline can make a loop (A under B on one, B under A on the other); it is broken at the one changed last,
+  /// ties by id. The rule reads the rows alone, so every device breaks it at the same place.
+  static Set<String> loopBreaks(Iterable<Category> categories) {
+    final rows = {for (final c in categories) c.id: c};
+    final seen = <String, bool>{};
+    final breaks = <String>{};
+    bool later(Category a, Category b) {
+      final c = a.updatedAt.compareTo(b.updatedAt);
+      return c != 0 ? c > 0 : a.id.compareTo(b.id) > 0;
+    }
+
+    for (final start in rows.keys) {
+      final path = <String>[];
+      String? id = start;
+      // false while on the path being walked, true once done.
+      while (id != null && rows.containsKey(id) && !seen.containsKey(id)) {
+        seen[id] = false;
+        path.add(id);
+        id = rows[id]!.parentId;
+      }
+      if (id != null && seen[id] == false) {
+        final loop = path.sublist(path.indexOf(id));
+        breaks.add(loop.reduce((a, b) => later(rows[a]!, rows[b]!) ? a : b));
+      }
+      for (final p in path) {
+        seen[p] = true;
+      }
+    }
+    return breaks;
   }
 
   /// Siblings by position, ties broken by id, so every device shows the same order.

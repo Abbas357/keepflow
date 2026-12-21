@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/models/models.dart';
+import 'note_order.dart';
 
 class SettingsController extends ChangeNotifier {
   final SharedPreferences _prefs;
@@ -149,6 +150,30 @@ class SettingsController extends ChangeNotifier {
 
   bool get notesAsList => _prefs.getBool(_kListView) ?? false;
   Future<void> setNotesAsList(bool v) => _set(_prefs.setBool(_kListView, v));
+
+  static const _kSort = 'note_sort:';
+  static const _kTileSort = 'tile_sort:';
+  static const _kCompact = 'cards_compact';
+  static const _kShowEdited = 'cards_show_edited';
+
+  /// The order of a category's notes, its own on this device; the Archive's is [archiveSort].
+  NoteSort noteSort(Place p) => NoteSort.parse(_prefs.getString('$_kSort$p'), NoteSort.hand);
+  Future<void> setNoteSort(Place p, NoteSort sort) => _set(_prefs.setString('$_kSort$p', sort.name));
+
+  NoteSort get archiveSort => NoteSort.parse(_prefs.getString('${_kSort}archive'), NoteSort.archived);
+  Future<void> setArchiveSort(NoteSort sort) => _set(_prefs.setString('${_kSort}archive', sort.name));
+
+  /// The order of the tiles in [p]: Home and each category choose apart.
+  TileSort tileSort(Place p) => TileSort.parse(_prefs.getString('$_kTileSort$p'));
+  Future<void> setTileSort(Place p, TileSort sort) => _set(_prefs.setString('$_kTileSort$p', sort.name));
+
+  /// Cards that show fewer lines, closer together.
+  bool get cardsCompact => _prefs.getBool(_kCompact) ?? false;
+  Future<void> setCardsCompact(bool v) => _set(_prefs.setBool(_kCompact, v));
+
+  /// When each note was last edited, at the foot of its card.
+  bool get showEdited => _prefs.getBool(_kShowEdited) ?? false;
+  Future<void> setShowEdited(bool v) => _set(_prefs.setBool(_kShowEdited, v));
 
   static const _kDraft = 'note_draft:';
 

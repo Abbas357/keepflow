@@ -3,6 +3,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../core/utils/days.dart';
 import '../models/models.dart';
 import '../../state/note_doc.dart';
+import '../../state/note_order.dart';
+import '../../state/positions.dart';
 import 'app_repository.dart';
 
 /// Notes and their blocks. Every write here is local; the outbox triggers queue it for the cloud.
@@ -20,8 +22,50 @@ class NoteRepository {
       (trashDays - daysBetween(trashedAt, now ?? DateTime.now())).clamp(0, trashDays);
 
   static const _shown = 'n.deleted_at IS NULL AND n.archived_at IS NULL AND n.trashed_at IS NULL';
-  static const _order = 'n.pinned DESC, n.position, n.id';
   static const _previewLines = 8;
+
+  /// Pinned notes first in a category, whatever the order. In title order the key is `k`, from [_from].
+  static String _orderBy(NoteSort sort) => switch (sort) {
+    NoteSort.hand => 'n.pinned DESC, n.position, n.id',
+    NoteSort.edited => 'n.pinned DESC, n.edited_at DESC, n.id',
+    NoteSort.created => 'n.pinned DESC, n.created_at DESC, n.id',
+    NoteSort.title => 'n.pinned DESC, k.title_key, n.id',
+    NoteSort.archived => 'n.archived_at DESC, n.id',
+  };
+
+  /// The Archive is not split by pin: a note is pinned only in its category.
+  static String _archiveOrderBy(NoteSort sort) => switch (sort) {
+    NoteSort.edited => 'n.edited_at DESC, n.id',
+    NoteSort.created => 'n.created_at DESC, n.id',
+    NoteSort.title => 'k.title_key, n.id',
+    _ => 'n.archived_at DESC, n.id',
+  };
+
+  Future<String> _from(NoteSort sort) async {
+    if (sort != NoteSort.title) return 'notes n';
+    await ensureTitleKeys();
+    return 'notes n LEFT JOIN note_keys k ON k.note_id = n.id';
+  }
+
+  /// The keys of title order for every note that lacks one: they go whenever a title or a first line changes.
+  /// In one transaction, so a save cannot slip in between reading a title and writing its key.
+  Future<void> ensureTitleKeys() => db.transaction((txn) async {
+    final rows = await txn.rawQuery('''SELECT n.id, n.title, CASE WHEN trim(n.title) = '' THEN (
+             SELECT substr(b.text, 1, 1000) FROM note_blocks b
+             WHERE b.note_id = n.id AND b.deleted_at IS NULL AND trim(b.text) <> '' ORDER BY b.position, b.id LIMIT 1
+           ) END AS first
+         FROM notes n
+         WHERE n.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM note_keys k WHERE k.note_id = n.id)''');
+    if (rows.isEmpty) return;
+    final batch = txn.batch();
+    for (final r in rows) {
+      batch.insert('note_keys', {
+        'note_id': r['id'],
+        'title_key': titleKey(r['title'] as String? ?? '', r['first'] as String? ?? ''),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await batch.commit(noResult: true);
+  });
 
   /// A stamp after the row's own, so a later change on this device is never taken for an older one (see 0002_notes.sql).
   static const _bump =
@@ -72,7 +116,14 @@ class NoteRepository {
     return ('n.account_id = ? AND n.category_id IN (SELECT id FROM live)', [scope.accountId]);
   }
 
-  Future<NotePage> _page(String sql, List<Object?> args, String countSql, List<Object?> countArgs, int page) async {
+  Future<NotePage> _page(
+    String sql,
+    List<Object?> args,
+    String countSql,
+    List<Object?> countArgs,
+    int page, {
+    List<String?> colours = const [],
+  }) async {
     final total = _firstInt(await db.rawQuery(countSql, countArgs));
     final pages = total == 0 ? 1 : (total + NotePage.size - 1) ~/ NotePage.size;
     final at = page.clamp(1, pages);
@@ -87,6 +138,7 @@ class NoteRepository {
       ],
       total,
       at,
+      colours: colours,
     );
   }
 
@@ -137,31 +189,193 @@ class NoteRepository {
     };
   }
 
-  /// The notes directly in [p], pinned first, a page at a time.
-  Future<NotePage> inPlace(Place p, {int page = 1}) {
-    const where = 'n.account_id = ? AND n.category_id IS ? AND $_shown';
-    final args = [p.accountId, p.categoryId];
+  /// The notes directly in [p], or those of one colour (`(null,)` for none).
+  static (String, List<Object?>) _inPlace(Place p, (String?,)? colour) => (
+    'n.account_id = ? AND n.category_id IS ? AND $_shown${colour == null ? '' : ' AND n.color IS ?'}',
+    [p.accountId, p.categoryId, if (colour != null) colour.$1],
+  );
+
+  /// The notes directly in [p] in [sort] order, pinned first, a page at a time.
+  Future<NotePage> inPlace(Place p, {int page = 1, NoteSort sort = NoteSort.hand, (String?,)? colour}) async {
+    final (where, args) = _inPlace(p, colour);
+    final (all, allArgs) = _inPlace(p, null);
+    final colours = [
+      for (final r in await db.rawQuery('SELECT DISTINCT n.color FROM notes n WHERE $all', allArgs))
+        r['color'] as String?,
+    ];
     return _page(
-      'SELECT n.* FROM notes n WHERE $where ORDER BY $_order',
+      'SELECT n.* FROM ${await _from(sort)} WHERE $where ORDER BY ${_orderBy(sort)}',
       args,
       'SELECT COUNT(*) FROM notes n WHERE $where',
+      args,
+      page,
+      colours: colours,
+    );
+  }
+
+  static List<(String, bool)> _ids(List<Map<String, Object?>> rows) => [
+    for (final r in rows) (r['id'] as String, (r['pinned'] as int? ?? 0) == 1),
+  ];
+
+  /// Every note [inPlace] lists, as ids with whether each is pinned: "Select all" reaches the pages not on screen.
+  Future<List<(String, bool)>> idsInPlace(Place p, {(String?,)? colour}) async {
+    final (where, args) = _inPlace(p, colour);
+    return _ids(await db.rawQuery('SELECT n.id, n.pinned FROM notes n WHERE $where', args));
+  }
+
+  static (String, String, List<Object?>) _archive() {
+    final (live, liveArgs) = _liveCategories(const Place.home());
+    final (within, args) = _within(const Place.home());
+    return (
+      live,
+      '$within AND n.deleted_at IS NULL AND n.trashed_at IS NULL AND n.archived_at IS NOT NULL',
+      [...liveArgs, ...args],
+    );
+  }
+
+  /// Archived notes of every category that shows, the latest put away first unless [sort] says otherwise.
+  Future<NotePage> archived({int page = 1, NoteSort sort = NoteSort.archived}) async {
+    final (live, where, args) = _archive();
+    return _page(
+      '$live SELECT n.* FROM ${await _from(sort)} WHERE $where ORDER BY ${_archiveOrderBy(sort)}',
+      args,
+      '$live SELECT COUNT(*) FROM notes n WHERE $where',
       args,
       page,
     );
   }
 
-  /// Archived notes of every category that shows, the latest first.
-  Future<NotePage> archived({int page = 1}) {
-    final (live, liveArgs) = _liveCategories(const Place.home());
-    final (within, args) = _within(const Place.home());
-    final where = '$within AND n.deleted_at IS NULL AND n.trashed_at IS NULL AND n.archived_at IS NOT NULL';
-    return _page(
-      '$live SELECT n.* FROM notes n WHERE $where ORDER BY n.archived_at DESC, n.id',
-      [...liveArgs, ...args],
-      '$live SELECT COUNT(*) FROM notes n WHERE $where',
-      [...liveArgs, ...args],
-      page,
-    );
+  Future<List<(String, bool)>> idsArchived() async {
+    final (live, where, args) = _archive();
+    return _ids(await db.rawQuery('$live SELECT n.id, n.pinned FROM notes n WHERE $where', args));
+  }
+
+  /// The top categories [ids] are in.
+  Future<Set<String>> accountsOf(List<String> ids) async => {
+    for (final chunk in _chunks(ids))
+      for (final r in await db.rawQuery(
+        'SELECT DISTINCT account_id FROM notes WHERE id IN (${_marks(chunk.length)})',
+        chunk,
+      ))
+        r['account_id'] as String,
+  };
+
+  // ---------------------------------------------------------------- order by hand
+
+  static const _group =
+      'account_id = ? AND category_id IS ? AND pinned = ? AND deleted_at IS NULL AND archived_at IS NULL '
+      'AND trashed_at IS NULL AND id != ?';
+
+  /// Puts note [id] just before or after [targetId], among the notes of the target's place that are pinned as it
+  /// is. The neighbours come from the database, so a note dropped at the edge of a page lands between that note
+  /// and the next one, on the next page. Only the moved note changes, unless its new neighbours leave no room.
+  Future<void> placeNote(String id, String targetId, {required bool after}) => db.transaction((txn) async {
+    final target = (await txn.query('notes', where: 'id = ?', whereArgs: [targetId])).firstOrNull;
+    if (target == null || id == targetId) return;
+    final group = [target['account_id'], target['category_id'], target['pinned'], id];
+    final at = (target['position'] as num).toDouble();
+    double? before = at;
+    if (!after) {
+      final above = await txn.rawQuery(
+        'SELECT position FROM notes WHERE $_group AND (position < ? OR (position = ? AND id < ?)) '
+        'ORDER BY position DESC, id DESC LIMIT 1',
+        [...group, at, at, targetId],
+      );
+      before = above.isEmpty ? null : (above.first['position'] as num).toDouble();
+    }
+    Future<List<(String, double)>> run([int? limit]) async => [
+      for (final r in await txn.rawQuery(
+        'SELECT id, position FROM notes WHERE $_group AND (position > ? OR (position = ? AND id ${after ? '>' : '>='} ?)) '
+        'ORDER BY position, id${limit == null ? '' : ' LIMIT $limit'}',
+        [...group, at, at, targetId],
+      ))
+        (r['id'] as String, (r['position'] as num).toDouble()),
+    ];
+    var placed = Positions.insert(before, await run(1), 1);
+    // No room between the neighbours: the run after them moves on, as far as it must.
+    if (placed.moved.isNotEmpty) placed = Positions.insert(before, await run(), 1);
+    await _positions(txn, {id: placed.fresh.single, ...placed.moved});
+  });
+
+  /// First or last among the notes of its place that are pinned as it is, across every page.
+  Future<void> moveToEdge(String id, {required bool top}) => db.transaction((txn) async {
+    final n = (await txn.query('notes', where: 'id = ?', whereArgs: [id])).firstOrNull;
+    if (n == null) return;
+    final edge = await txn.rawQuery('SELECT ${top ? 'MIN' : 'MAX'}(position) AS p FROM notes WHERE $_group', [
+      n['account_id'],
+      n['category_id'],
+      n['pinned'],
+      id,
+    ]);
+    final p = (edge.first['p'] as num?)?.toDouble();
+    if (p == null) return;
+    await _positions(txn, {id: top ? p - 1 : p + 1});
+  });
+
+  /// A move is not a word: `edited_at` stays as it was.
+  Future<void> _positions(DatabaseExecutor ex, Map<String, double> positions) async {
+    final now = isoNow();
+    for (final MapEntry(key: id, value: position) in positions.entries) {
+      await ex.rawUpdate('UPDATE notes SET position = ?, updated_at = $_bump WHERE id = ?', [position, now, now, id]);
+    }
+  }
+
+  // ---------------------------------------------------------------- many at once
+
+  /// Those of [ids] that are in one of [accounts] and not gone for good.
+  Future<List<String>> within(List<String> ids, List<String> accounts) async {
+    if (accounts.isEmpty) return const [];
+    return [
+      for (final chunk in _chunks(ids, 400))
+        for (final r in await db.rawQuery(
+          'SELECT id FROM notes WHERE id IN (${_marks(chunk.length)}) AND account_id IN (${_marks(accounts.length)}) '
+          'AND deleted_at IS NULL',
+          [...chunk, ...accounts],
+        ))
+          r['id'] as String,
+    ];
+  }
+
+  /// The [columns] of each of [ids] as they are now, for an Undo that puts back only what was changed.
+  Future<List<Map<String, Object?>>> snapshot(List<String> ids, List<String> columns) async => [
+    for (final chunk in _chunks(ids))
+      ...await db.query(
+        'notes',
+        columns: ['id', ...columns],
+        where: 'id IN (${_marks(chunk.length)}) AND deleted_at IS NULL',
+        whereArgs: chunk,
+      ),
+  ];
+
+  /// The same [values] on every one of [ids], in one transaction.
+  Future<void> setMany(List<String> ids, Map<String, Object?> values) async {
+    final now = isoNow();
+    final cols = values.keys.map((k) => '$k = ?').join(', ');
+    await db.transaction((txn) async {
+      for (final chunk in _chunks(ids)) {
+        await txn.rawUpdate(
+          'UPDATE notes SET $cols, updated_at = $_bump WHERE id IN (${_marks(chunk.length)}) AND deleted_at IS NULL',
+          [...values.values, now, now, ...chunk],
+        );
+      }
+    });
+  }
+
+  /// Each row of a [snapshot] back as it was.
+  Future<void> putBack(List<Map<String, Object?>> rows) async {
+    final now = isoNow();
+    await db.transaction((txn) async {
+      for (final r in rows) {
+        final values = {...r}..remove('id');
+        final cols = values.keys.map((k) => '$k = ?').join(', ');
+        await txn.rawUpdate('UPDATE notes SET $cols, updated_at = $_bump WHERE id = ? AND deleted_at IS NULL', [
+          ...values.values,
+          now,
+          now,
+          r['id'],
+        ]);
+      }
+    });
   }
 
   /// Notes put in the trash on their own, the latest first. Those inside a top category in the trash go with it.

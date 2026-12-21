@@ -447,7 +447,11 @@ class NotePage {
   final int total;
   final int page;
 
-  const NotePage(this.items, this.total, this.page);
+  /// The colours in use in the whole list, whatever it is filtered by; null is no colour. Only a place's list
+  /// has them.
+  final List<String?> colours;
+
+  const NotePage(this.items, this.total, this.page, {this.colours = const []});
 
   static const empty = NotePage([], 0, 1);
 

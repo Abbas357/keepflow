@@ -559,4 +559,78 @@ void main() {
     expect((await laptop.app.notes.note(plain))!.checkedMode, CheckedMode.stay);
     sync.dispose();
   });
+
+  test(
+    'two devices offline put two categories under each other: after sync both show one tree, nothing lost',
+    () async {
+      final phone = await _Device.open();
+      var sync = await phone.signIn(_ali);
+      final work = await phone.app.addCategory(const Place.home(), name: 'Work');
+      final a = await phone.app.addCategory(work, name: 'A');
+      final b = await phone.app.addCategory(work, name: 'B');
+      await phone.app.addCategory(b, name: 'Inside B');
+      for (final (p, title) in [(a, 'In A'), (b, 'In B')]) {
+        final d = NoteDoc.fresh(
+          id: AppRepository.newId(),
+          accountId: p.accountId!,
+          categoryId: p.categoryId,
+          newId: AppRepository.newId,
+        )..setTitle(title);
+        await phone.app.saveDoc(d.takeSave()!);
+      }
+      await sync.sync();
+      sync.dispose();
+      final laptop = await _Device.open();
+      sync = await laptop.signIn(_ali);
+      sync.dispose();
+
+      // Both offline: A under B on the phone, then B under A on the laptop.
+      await phone.app.moveCategoryInto(a, b);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await laptop.app.moveCategoryInto(b, a);
+
+      for (final device in [phone, laptop, phone, laptop]) {
+        sync = await device.signIn(_ali);
+        expect(sync.error, isNull);
+        sync.dispose();
+      }
+      // The later change, B under A, is the one undone: B goes directly in Work, and A stays under it.
+      List<String> below(_Device d) => [...d.paths().where((p) => p.contains(' > '))];
+      expect(below(phone), below(laptop));
+      expect(below(phone), ['Work > B', 'Work > B > Inside B', 'Work > B > A']);
+      for (final device in [phone, laptop]) {
+        expect(device.app.noteCount(work), 2);
+        expect((await device.app.notes.search(work, 'in')).total, 2);
+      }
+      expect(cloud.tables['categories']![b.categoryId]!['parent_id'], isNull);
+      expect(cloud.tables['categories']![a.categoryId]!['parent_id'], b.categoryId);
+    },
+  );
+
+  test('a card dragged between two others is there on a second device', () async {
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final work = await phone.app.addCategory(const Place.home(), name: 'Work');
+    final ids = <String>[];
+    for (final title in ['one', 'two', 'three', 'four']) {
+      final d = NoteDoc.fresh(id: AppRepository.newId(), accountId: work.accountId!, newId: AppRepository.newId)
+        ..setTitle(title);
+      await phone.app.saveDoc(d.takeSave()!);
+      ids.add(d.id);
+    }
+    Future<List<String>> titles(_Device d) async => [
+      for (final i in (await d.app.notes.inPlace(work)).items) i.note.title,
+    ];
+    expect(await titles(phone), ['four', 'three', 'two', 'one']);
+    final one = (await phone.app.notes.note(ids[0]))!;
+    await phone.app.placeNote(one, (await phone.app.notes.note(ids[3]))!, after: true);
+    expect(await titles(phone), ['four', 'one', 'three', 'two']);
+    await sync.sync();
+    sync.dispose();
+
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_ali);
+    expect(await titles(laptop), ['four', 'one', 'three', 'two']);
+    sync.dispose();
+  });
 }

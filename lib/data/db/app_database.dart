@@ -5,7 +5,7 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 3;
+  static const version = 4;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
@@ -43,6 +43,7 @@ class AppDatabase {
     if (from < 1) _shell(batch);
     if (from < 2 && to >= 2) _notes(batch);
     if (from < 3 && to >= 3) _checklists(batch);
+    if (from < 4 && to >= 4) _order(batch);
     await batch.commit(noResult: true);
   }
 
@@ -163,6 +164,35 @@ class AppDatabase {
   /// Where a note's ticked items show: in place, at the bottom of their list, or not at all.
   static void _checklists(Batch batch) {
     batch.execute("ALTER TABLE notes ADD COLUMN checked_mode TEXT NOT NULL DEFAULT 'stay'");
+  }
+
+  /// The orders of Phase 5. `note_keys` is this device's own: never synced, never backed up, and built again from
+  /// the notes when a key is missing (`NoteRepository.ensureTitleKeys`).
+  static void _order(Batch batch) {
+    batch.execute('''
+      CREATE TABLE note_keys (
+        note_id TEXT PRIMARY KEY,
+        title_key TEXT NOT NULL
+      )''');
+    // A key goes when what it is made of changes: the title, or the lines an untitled note is sorted by.
+    for (final (name, event, row) in [
+      ('notes_title', 'UPDATE OF title ON notes', 'NEW.id'),
+      ('notes_gone', 'DELETE ON notes', 'OLD.id'),
+      ('blocks_new', 'INSERT ON note_blocks', 'NEW.note_id'),
+      ('blocks_changed', 'UPDATE OF text, position, deleted_at ON note_blocks', 'NEW.note_id'),
+      ('blocks_gone', 'DELETE ON note_blocks', 'OLD.note_id'),
+    ]) {
+      batch.execute('''
+        CREATE TRIGGER note_keys_$name AFTER $event
+        BEGIN
+          DELETE FROM note_keys WHERE note_id = $row;
+        END''');
+    }
+    for (final (name, column) in [('edited', 'edited_at'), ('created', 'created_at')]) {
+      batch.execute('''
+        CREATE INDEX idx_notes_$name ON notes(account_id, category_id, pinned DESC, $column DESC, id)
+        WHERE deleted_at IS NULL AND archived_at IS NULL AND trashed_at IS NULL''');
+    }
   }
 
   static const _accountColumnsSynced =
