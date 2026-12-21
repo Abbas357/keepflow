@@ -2,8 +2,8 @@
 
 KeepFlow is **offline-first**. Every read and write goes to the SQLite database on the device.
 Signing in with Google adds a copy in Supabase that stays in step in the background, so the
-same categories appear on every phone and browser the person signs in on, and a top category
-can be shared with other people.
+same categories and notes appear on every phone and browser the person signs in on, and a top
+category can be shared with other people.
 
 Without a Supabase address in the build the app works fully on the device: Sign in is hidden
 and nothing is sent anywhere.
@@ -14,7 +14,8 @@ and nothing is sent anywhere.
  | UI  ->  AppRepository          |              | Auth: Google                 |
  |            |  SQL              |   upsert     | Postgres                     |
  |            v                   | -----------> |  accounts, account_members,  |
- |   local SQLite (always)        |              |  categories                  |
+ |   local SQLite (always)        |              |  categories, notes,          |
+ |                                |              |  note_blocks                 |
  |     triggers -> sync_outbox    |   select     |  RLS: owner/editor/viewer    |
  |            ^                   | <----------- |  updated_at stamped on write |
  |            |  CloudSync        |   realtime   |                              |
@@ -32,9 +33,10 @@ Flow's. Do these once, in order.
 1. **Create the project.** At https://supabase.com, New project. Name it `keepflow`, pick the
    region closest to the people who will use it, and keep the database password somewhere
    safe (the app never needs it). The free tier is enough.
-2. **Run the migration.** SQL editor, New query: paste all of
-   `supabase/migrations/0001_shell.sql` and Run. It is safe to run again. With the Supabase
-   CLI instead: `supabase link --project-ref <ref>` then `supabase db push`.
+2. **Run the migrations, in order.** SQL editor, New query: paste all of
+   `supabase/migrations/0001_shell.sql` and Run, then the same with
+   `supabase/migrations/0002_notes.sql`. Each is safe to run again. With the Supabase CLI
+   instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
    make a project for KeepFlow, then APIs and Services:
    * OAuth consent screen: External, app name KeepFlow, your support email. While it is in
@@ -89,7 +91,7 @@ Until step 7 the app runs exactly as before, fully on the device.
 
 ## How sync works (`lib/services/cloud_sync.dart`)
 
-1. **Outbox.** Triggers on the synced tables (`lib/data/db/app_database.dart`, version 1)
+1. **Outbox.** Triggers on the synced tables (`lib/data/db/app_database.dart`, version 2)
    record every insert, update and delete in `sync_outbox`, one row per changed record.
    Changes made offline, or before signing in, wait there. The order of the tiles on Home
    (`accounts.sort_order`) is each person's own on each device: changing it queues nothing.
@@ -98,7 +100,7 @@ Until step 7 the app runs exactly as before, fully on the device.
    has the empty starter "My notes", that one is dropped instead of uploaded, so it does not
    appear twice.
 3. **Upload.** Waiting rows go up with `upsert`, parents first: `accounts`, then
-   `account_members`, then `categories`. Only the owner uploads a top category and its
+   `account_members`, `categories`, `notes` and `note_blocks`. Only the owner uploads a top category and its
    invitations. A row the cloud refuses for good (a viewer's change, say) is counted and
    skipped so it cannot block the rest; network errors leave everything queued.
 4. **Download.** For each table, rows whose server `updated_at` is newer than the last
@@ -121,6 +123,38 @@ are really removed.
 a foreign key, checks that a parent is in the same top category, so a sub-category may upload
 before its parent. `position` is a real number: a tile dropped between two others takes a
 number between theirs.
+
+## Notes (`0002_notes.sql`)
+
+A note is one row of `notes` (its category, title, colour, pin, archive and trash times, who
+began it) and one row of `note_blocks` per line, each with a `position`. Each line syncs on
+its own, so two devices that change different lines of one note offline keep both changes,
+and lines added on both appear on both, in the same order (ties broken by `id`).
+
+* **The later change wins.** Each device stamps a row it changes after the stamp it last had
+  (`stampAfter`), and uploads that stamp as `changed_at`. In the cloud `keep_later` keeps the
+  stored row when an upload's `changed_at` is older, and `touch_updated_at` then stamps
+  `updated_at` anew, so the device that lost downloads the kept version. `updated_at` is the
+  cloud's clock and only orders downloads; `changed_at` is the devices' clock and only judges
+  which change is later, so a device whose clock is behind the cloud's never loses its own
+  next change. On the device the two are one column, `updated_at`, which holds `changed_at`.
+  When two devices change the same line, the change made later shows; the other is kept for
+  history from Phase 9.
+* **A line keeps its id.** Enter at the end of a line, or Backspace at the start of an empty
+  one, leaves the other line's row as it was, so a change made to it on another device still
+  finds it.
+* **The open note.** A change that arrives while the person types in a line leaves that line
+  alone until the cursor leaves it, unless they typed over it since. The person's own changes
+  coming back down change nothing.
+* **No notices yet.** Changes to notes send no push to the others; that comes with Phase 10.
+* **Same top category.** `check_note_category` refuses a note whose category is in another
+  top category, and `check_block_note` a line whose note is; one that arrives first is fine.
+* **Who may.** Members read; the owner and editors write; nobody deletes through the API.
+* **The trash.** A deleted note or category has `trashed_at`, for 30 days. Then, or on Delete
+  forever, it is gone for good: its words are blanked and `deleted_at` is set, so every
+  device hears of it. The device of someone who may write there does this; a viewer's waits
+  for the others. A top category is the owner's to remove.
+* **Before 0002 is run** the notes wait on each device (see below), and nothing fails.
 
 **Tables newer than the cloud.** `AppDatabase.baseTables` are the tables every project has. A
 table a later phase adds comes with its own migration, which may not have been run yet. When
@@ -148,8 +182,9 @@ These rules are kept in the database (row level security), not only on screen.
 
 ## Notifications
 
-**Android, by Firebase push.** After uploading changes to a category shared with others, the
-app calls the `notify-changes` function with the top categories they were in. It checks that
+**Android, by Firebase push.** After uploading changes to a category shared with others (its
+name, look or sub-categories; changes to notes are told from Phase 10), the app calls the
+`notify-changes` function with the top categories they were in. It checks that
 the caller owns or edits each one, then pushes "Ali made changes in Work" to the other
 members' phones (`push_devices`). It never sends what was changed. Each phone registers its
 Firebase token after sign-in and removes it on sign-out or when Settings, Changes in shared
@@ -183,7 +218,8 @@ for it. Both are here.
 
 `delete_my_account()` runs in one transaction: it removes invitations addressed to the person,
 then the person from `auth.users`, which takes their profile, phones, memberships, QR codes and
-every category they own (with everything in it, for everyone it was shared with). After the
+every category they own (with every note in it, for everyone it was shared with). Notes they
+wrote in other people's categories stay there. After the
 server agrees, the app removes everything on the device. If the server cannot be reached,
 nothing is removed.
 

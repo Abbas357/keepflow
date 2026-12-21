@@ -3,8 +3,8 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phase 1 of 14 is done: the shell and its home screen. Notes come with
-Phase 2.
+**Where it stands:** Phases 1 and 2 of 14 are done: the shell, its home screen of categories,
+and plain notes. Checklists come with Phase 3.
 
 ## What it does now
 
@@ -15,11 +15,24 @@ Phase 2.
   level.
 - **A tile's menu** (long press on a phone, right click or the small button on a computer):
   Rename, Icon and colour, Share, Delete. Tiles are dragged to a new place. Deleting asks
-  first when there are sub-categories, and Undo brings it all back.
-- **Search** in the top bar finds categories by name, where you are and everything under it.
+  first when there are sub-categories or notes, names how many, and Undo brings it all back.
+  A top category that holds notes is deleted only after its owner types its name.
+- **Notes** sit in a category under its tiles: a title and lines, saved by themselves as you
+  type, with no Save button. New note on a phone, Take a note or Ctrl+N (Alt+N in a browser)
+  on a computer. Cards in a grid or a list, pinned ones first, 100 to a page. From 900 px wide
+  an open note sits beside the list; on a phone it has the page to itself. Each line takes
+  the direction of its first letter, so Urdu and English mix.
+- **A note's actions:** Pin, Colour, Move to (inside its top category), Archive and Delete,
+  with Undo for the last two. A tile shows how many notes are in it and under it.
+- **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
+  30 days, then is gone for good on every device. Restore puts it back where it was, or in the
+  nearest place above it that is still there.
+- **Search** in the top bar finds categories by name and notes that have every word typed,
+  where you are and everything under it, or everywhere.
 - **Sharing:** a top category is shared, with everything in it, by Gmail address or QR code,
   as Can edit or View only.
-- **Backup and restore** to a file; **cloud sync** after Sign in with Google.
+- **Backup and restore** to a file, notes included; **cloud sync** after Sign in with Google,
+  each line of a note on its own, so two devices that change different lines keep both.
 - Light and dark, phone and desktop layouts.
 
 ## Running it

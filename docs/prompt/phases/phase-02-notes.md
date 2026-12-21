@@ -118,33 +118,33 @@ Phase 1 deletes a category into the trash before notes exist. With notes (decisi
 
 ## Acceptance criteria
 
-- [ ] A title and three lines typed, the app closed and opened: one note, three blocks, in
+- [x] A title and three lines typed, the app closed and opened: one note, three blocks, in
       order.
-- [ ] Enter after "Hello " in "Hello world" gives two blocks; Backspace at the start of the
+- [x] Enter after "Hello " in "Hello world" gives two blocks; Backspace at the start of the
       second joins them again with the cursor between the words.
-- [ ] 500 lines pasted become 500 blocks in under a second.
-- [ ] Leaving a note by any way (back, Esc, closing the tab, the app going to the background)
+- [x] 500 lines pasted become 500 blocks in under a second.
+- [x] Leaving a note by any way (back, Esc, closing the tab, the app going to the background)
       loses nothing.
-- [ ] A note made inside "Work > Meetings" is there and nowhere else. Moved to "Work > Ideas"
+- [x] A note made inside "Work > Meetings" is there and nowhere else. Moved to "Work > Ideas"
       it is only there, on a second device too. The tile of "Work" counts it both times.
-- [ ] A category with 250 notes has three pages (100, 100 and 50), its pinned notes on page
+- [x] A category with 250 notes has three pages (100, 100 and 50), its pinned notes on page
       1, and "101 to 200 of 250" on page 2. A note opened from page 2 and closed returns to
       page 2.
-- [ ] The first page of a category with 5,000 notes opens as fast as that of one with 50,
+- [x] The first page of a category with 5,000 notes opens as fast as that of one with 50,
       measured in a test on the device database.
-- [ ] Searching inside "Work" finds a note in "Work > Meetings" and not one in "My notes".
+- [x] Searching inside "Work" finds a note in "Work > Meetings" and not one in "My notes".
       Widened to everywhere, it finds both.
-- [ ] Two devices offline: one changes the first line, the other the third, and both add a
+- [x] Two devices offline: one changes the first line, the other the third, and both add a
       line at the end. After sync both devices show all four changes in the same order.
-- [ ] A change arriving by sync while typing in another block of the same note does not move
+- [x] A change arriving by sync while typing in another block of the same note does not move
       the cursor or drop a letter.
-- [ ] A deleted note shows 30 days left, can be restored with all its blocks, and after its
+- [x] A deleted note shows 30 days left, can be restored with all its blocks, and after its
       days are over is gone on every device with its words blanked.
-- [ ] "Meetings", deleted with 12 notes and a sub-category, is in the Trash as one entry and
+- [x] "Meetings", deleted with 12 notes and a sub-category, is in the Trash as one entry and
       none of its notes is found by search. Restored, the category, the sub-category and
       the 12 notes are back in place.
-- [ ] A note in Urdu types, shows and is found by the search box, right to left.
-- [ ] A viewer of a shared category reads notes and cannot change them.
-- [ ] Tests cover the document operations, positions, pages and counts, where the search box
+- [x] A note in Urdu types, shows and is found by the search box, right to left.
+- [x] A viewer of a shared category reads notes and cannot change them.
+- [x] Tests cover the document operations, positions, pages and counts, where the search box
       looks, the merge of two devices, the trash running out for a note and for a category,
       and the upgrade from version 1 with a backup made before it.

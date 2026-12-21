@@ -40,7 +40,7 @@ decisions they belong to.
 
 ## Notes
 
-- [ ] **6. Blocks.** A note is a title and a list of blocks: text, heading, checklist item,
+- [x] **6. Blocks.** A note is a title and a list of blocks: text, heading, checklist item,
   bullet, numbered line, image, video, file. They mix in one note, and each sits where it is
   put. Keep makes a note either all text or all checklist, turning one into the other
   flattens it, and it puts every picture at the top.
@@ -48,7 +48,7 @@ decisions they belong to.
   heading sizes, bullets, numbered lines and links, from a toolbar and from shortcuts
   (Ctrl+B and the rest), on the phone and on the web alike. What is typed is what shows: no
   visible marks. Keep's formatting came late and is not the same on every device.
-- [ ] **8. No small limits.** A note holds up to 2,000 blocks and a block up to 10,000
+- [x] **8. No small limits.** A note holds up to 2,000 blocks and a block up to 10,000
   characters. Categories are not counted and have no limit of depth. Keep stops a note near
   20,000 characters and at 50 labels.
 - [x] **9. Trash for 30 days, archive forever.** A deleted note stays 30 days and shows the
@@ -60,7 +60,7 @@ decisions they belong to.
 - [ ] **11. Checklists that do more.** Indent three levels (Keep: one). Ticking a parent ticks
   its children. For each note: ticked items stay in place, move to the bottom, or hide.
   Untick all and Delete ticked, each with Undo. Drag to reorder, or Alt+Up and Alt+Down.
-- [ ] **12. Two people, one note.** Each block syncs on its own, so two people editing
+- [x] **12. Two people, one note.** Each block syncs on its own, so two people editing
   different lines offline both keep their work, and two people ticking different items never
   undo each other. When both change the same block, the later one shows and the other is in
   the note's history (decision 16).

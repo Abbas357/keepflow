@@ -44,7 +44,6 @@ still exists, for a page whose category went away). A new person gets "My notes"
 **Screens.**
 - `lib/ui/home/place_page.dart`: one page for Home and every category. The top bar, the
   breadcrumb, search for the place, Esc and Alt+Up to go up, Ctrl+F and `/` to search.
-  Phase 2 puts notes where the "Notes" heading is now.
 - `lib/ui/home/category_grid.dart`: `CategoryGrid` of `TileData`, drag to reorder (long press
   on touch, plain drag with a mouse), `showTileMenu(context, place, at:)`, `deleteCategory`
   with Undo.
@@ -86,8 +85,7 @@ white. The app icons, splash and web icons are made from it (`README.md`, "Icons
 `tool/make_icons.dart` alone makes the web icons and favicon.
 
 **Tests** (30, plus the pictures): `categories_test` (the tree, names, moving, trash and
-restore, backup at every depth), `sync_outbox_test` (the outbox; a fresh database is version
-1 with the shell's tables only), `cloud_sync_test` (two people against a fake cloud: upload,
+restore, backup at every depth), `sync_outbox_test` (the outbox), `cloud_sync_test` (two people against a fake cloud: upload,
 invitation, a viewer refused, a second person sees the sub-categories, a push asked for),
 `viewer_test`, `delete_account_test`, `install_report_test`, `privacy_policy_test`.
 `screenshots_test` draws Home with one tile and with many, search, a tile's menu, the new
@@ -113,12 +111,141 @@ welcome popup and the logo, on phone and desktop, light and dark.
   reload.
 
 **Left open.**
-- The Trash page comes with Phase 2. Until then a deleted category comes back only by Undo;
-  it stays in the database with `trashed_at`, ready for that page.
-- The count of notes on a tile, and notes themselves, come with Phase 2.
 - Moving a sub-category to another parent is not offered (Phase 5).
 - No Supabase project exists yet, so nothing has run against a live one; `notify-changes` was
   not run or type-checked (no Deno here). Firebase is not set up.
 - `cupertino_icons` was removed with nothing importing it; the web build warns that the
   Cupertino icon font is missing. Nothing in `lib` draws one.
 - The device region lookup stays, for the install count, with `tool/make_zone_countries.py`.
+
+## Phase 2: Notes (2026-12-21)
+
+Notes of plain lines, kept in a category or on Home, with pin, colour, move, archive and a
+trash for notes and categories. Decisions 6, 8 and 12 were approved at its start.
+
+**Data.** `keepflow.db` is version 2. `AppDatabase._upgrade` adds `notes` (`category_id`
+null on Home, `title`, `color`, `pinned`, `position`, `edited_at`, `archived_at`,
+`trashed_at`, `created_by`) and `note_blocks` (`note_id`, `kind`, `text`, `marks`, `checked`,
+`indent`, `position`), with their outbox triggers. `kind` is always `text` for now; `marks`
+and `checked` wait for Phases 3 and 4. `openWith(factory, path, upTo:)` opens a database at
+an older version, for the upgrade test. A note gone for good keeps its row with its words
+blanked and `deleted_at` set, so it goes from every device. On the device, `updated_at` of a
+note or a block is the device's stamp of the change, which the cloud keeps as `changed_at`
+(see Sync).
+
+**Models.** `Note` (`place`), `Block`, `BlockKind`, `NoteItem` (a note with its first lines),
+`NotePage` (`size` 100, `pages`, `first`, `last`), and `stampAfter`, which gives a change a
+stamp later than the one it replaces even when a clock is behind.
+
+**Positions** (`lib/state/positions.dart`): reals with ties broken by id. `between`,
+`insert(before, after, count)` (it renumbers only when there is no room) and `moveTo`. The
+category tree uses it too.
+
+**The document** (`lib/state/note_doc.dart`, plain code). `NoteDoc` holds a note's title and
+blocks while it is open: `setTitle`, `setText`, `split`, `join`, `joinNext`, `insert`,
+`remove`, `move`, `paste`, `splitLines`. A line keeps its id with its words: Enter puts the
+text after the cursor in a new block below (at the start of a line, a new empty one above),
+and a join takes away the empty line, or else the second. Limits: 2,000 blocks and 10,000
+letters a block (`LimitProblem` holds the words to show). `takeSave` and `peekSave` give a
+`DocSave` of what changed; `merge(note, rows, focused:)` takes a change from sync and leaves
+the block being typed in alone until `leave(id)`. Both compare stamps: a row no later than
+the copy here (this device's own change coming back) changes nothing.
+
+**State.** `NoteRepository` (`lib/data/repositories/note_repository.dart`): `inPlace`,
+`archived`, `trashed`, `search` (a page each), `counts` (one GROUP BY, summed over the tree by
+the controller), `note`, `blocks`, `save`, `setPinned`, `setColor`, `moveTo`, `setArchived`,
+`setTrashed`, `restore`, `purge`, and `trashDays` 30 with `daysLeft`. Notes under a trashed
+category are left out of every list, count and search. Search folds capitals of ASCII
+letters only. `AppController` adds `noteCount(place)`, `notesGoingWith`, `startNote` and
+`isFresh` (a new note's id before it holds a word), `saveDoc`, the note actions, and the
+trash: `trashedCategories`, `restoreCategory`, `deleteCategoryForever`, `emptyTrash` and
+`purgeExpired` (run at start). A sub-category restored after its parent is gone goes to the
+top of its category (`AppRepository.untrashCategory(id, toTop:)`). Settings keep
+`notesAsList` and `noteDrafts`: what is typed waits there, a key per note
+(`note_draft:<id>`), written on every change, until the database has it.
+`AppController._replayDraft` writes each at the next start if the app closed first, and keeps
+one it cannot read. `NoteRepository.save` writes nothing into a note gone for good.
+
+**Screens.**
+- `lib/ui/notes/note_editor.dart`: `NoteEditor`, one `TextField` per block. The field with the
+  cursor goes with the cursor to its new block (`_carry`), so what is typed right after Enter
+  never lands in another field. Enter and paste make blocks; Backspace and Delete at the edges join; arrows cross blocks; Shift+Up and
+  Down at the edges and Ctrl+A twice select whole blocks. It saves 400 ms after typing stops,
+  and on leaving, on dispose and when the app goes to the background. No Save button. Each
+  line takes the direction of its first letter. Read only for a viewer and in the trash.
+  Leaving a note emptied here puts it in the trash, with Undo; a note only opened is left as
+  it is.
+- `lib/ui/notes/note_frame.dart`: `NoteFrame`, the open note as a page below
+  `Breakpoints.pane` (900) and as a pane beside the list from there. One tree either way: the
+  list stays mounted under a note open on a phone, so it keeps its place.
+- `lib/ui/notes/note_card.dart`: `NoteCard`, `NoteCards` (Pinned and Others, grid or list),
+  `Pager` ("101 to 200 of 250") and `PagedNotes` (says so when the notes cannot be read).
+- `lib/ui/notes/note_actions.dart`: `showNoteMenu`, `pickColour`, `pickPlace`, `NoteKeys`
+  (Alt+P, Alt+C, Alt+M, Alt+A, Alt+Delete, Esc), `confirmByName`, `plural`.
+- `lib/ui/notes/new_note.dart`: `startNote`, and `NewNoteKeys` (Alt+N on the web, Ctrl+N
+  elsewhere).
+- `lib/ui/notes/archive_page.dart` and `trash_page.dart`: `/archive` and `/trash`. A deleted
+  category is one entry in the Trash with what went with it.
+- `PlacePage` takes `?page=` and `?note=` (`Routes.place(p, page:, note:)`; Home under
+  `/archive` or `/trash` takes neither), shows "Take a
+  note" on wide screens and a New note button on phones, tiles on page 1 only, and searches
+  notes as well as categories. A tile shows its count of notes. Deleting a category with
+  notes names what goes with it; a top category with notes asks for its name.
+- `lib/core/utils/text_direction.dart`: `directionOf(text, fallback)`.
+
+**Sync and cloud.** `syncedTables` adds `notes` and `note_blocks`. A table the cloud does not
+have yet waits in the outbox, and each later table gets a realtime channel of its own.
+`CloudSync._changeStamped` tables send their `updated_at` as `changed_at`, take `changed_at`
+back as `updated_at`, and never let an older row replace a newer one here. Changes to notes
+send no push (`_quiet`; Phase 10). `supabase/migrations/0002_notes.sql`: the two tables with
+`changed_at`, row level security like categories, `check_note_category` and
+`check_block_note` (same top category, a child may arrive first), `keep_later` (an upload
+whose `changed_at` is older than the row's keeps the row), `touch_updated_at` on insert and
+update (the cloud's clock, for downloads only), and realtime for both.
+
+**Tests** (49, plus the pictures). New: `notes_test` (the document operations, a 500 line
+paste, limits, Urdu, the merge of two devices, positions, pages and counts, 5,000 notes
+against 50, where search looks, the trash running out for a note and for a category, a
+sub-category restored after its parent is gone, the upgrade from version 1 with a backup made
+before it, a line keeping its id, this device's own change coming back) and `editor_test`
+(typing, the journal, a change from sync while typing). `cloud_sync_test` adds two devices
+offline on one note, lines added with Enter, and a move reaching both, against a cloud whose
+clock is a minute ahead. `viewer_test` opens a note read only and shows notes as a list. `sync_outbox_test`: a fresh database is version 2.
+`screenshots_test` adds a category of notes, page 2, an open note, colours, move, search,
+the archive and the trash. `test/settle.dart` lets the database answer in widget tests.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes.
+- `0002_notes.sql` on Postgres 16 after `0001_shell.sql`, with Supabase's parts stubbed: it
+  ran twice, then 8 checks passed: a new row keeps the device's `changed_at` and gets the
+  cloud's `updated_at`; a device an hour behind keeps its own next change, on a line and on
+  the note; an editor's later change is kept; an older offline change loses and the row is
+  stamped again; a viewer changes nothing; no line goes into another category's note; a
+  stranger's note stays unseen. Not the live project.
+- The `code-review` skill: 14 findings, all fixed (later-wins on the devices' stamps, a line
+  keeping its id, drafts per note, a save timer that outlived its note, a note only opened
+  sent to the trash, the path after Move, words written into a note gone for good, a hidden
+  editor under Archive and Trash, the list losing its place, pushes on every note edit, a
+  search too long for SQLite, the list view, an unreadable draft stopping the start).
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 3,554,305 bytes, up
+  from 3,453,986 after Phase 1.
+- In headless Chromium on the release build: a title and three lines typed, reloaded, a line
+  added and the tab reloaded at once (kept), Esc, Enter after "Hello " and Backspace (the
+  cursor between the words), Urdu typed right to left and found by search, Alt+Delete to the
+  Trash from a new note and from one opened again.
+
+**Left open.**
+- Later wins per row. Two changes to the same line keep only the later one, and a title
+  changed on one device can lose to any change of that note on another, because the note's
+  row carries both. The other version is kept from Phase 9.
+- Later is judged by the devices' clocks: a device whose clock is far wrong can lose a change
+  to an older one made elsewhere, or win over a newer one.
+- No selection across blocks with the mouse; Shift+arrows and Ctrl+A do it.
+- A note that arrives by sync into a category already gone for good stays hidden.
+- Search folds capitals of ASCII letters only (Phase 6).
+- Alt shortcuts may clash with some keyboard layouts. Browsers keep Ctrl+N, so the web uses
+  Alt+N.
+- In headless Chromium with the screen reader mode on, the first click on the title of a new
+  note did not place the cursor; a second click did. Without it, it works.
+- The pictures cannot show Urdu (no Arabic font in the test); the browser check did.
+- Not run on an Android device; the save on going to the background is untested there.
