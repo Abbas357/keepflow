@@ -27,13 +27,13 @@ decisions they belong to.
   is what is shared, whole, with everything under it, with a role for each person: owner, can
   edit, view only. A sub-category is not shared alone. Keep has one flat list, shares one
   note at a time and has no view-only role.
-- [ ] **2. No ads.** The ad code and the ads package are removed in Phase 1.
-- [ ] **3. A new Supabase project.** KeepFlow gets its own project and its own Google sign-in
+- [x] **2. No ads.** The ad code and the ads package are removed in Phase 1.
+- [x] **3. A new Supabase project.** KeepFlow gets its own project and its own Google sign-in
   client, set up by the user from `docs/SUPABASE_SYNC.md`. Until its address and key are in
   the build, the app works fully on the device and hides Sign in.
-- [ ] **4. One branch, nothing published.** Phases are built on `main`. The web app and the
+- [x] **4. One branch, nothing published.** Phases are built on `main`. The web app and the
   APK are published only in the release phase.
-- [ ] **5. Packages a phase may add without asking again:** `image_picker`, `video_player` and
+- [x] **5. Packages a phase may add without asking again:** `image_picker`, `video_player` and
   `open_filex` (Phase 8), `share_plus` (Phase 10), `local_auth` (Phase 11), `archive`, `pdf`
   and `printing` (Phase 12). Any other package is asked for first. No rich text editor
   package: the editor is the project's own (decision 7).
@@ -51,11 +51,11 @@ decisions they belong to.
 - [ ] **8. No small limits.** A note holds up to 2,000 blocks and a block up to 10,000
   characters. Categories are not counted and have no limit of depth. Keep stops a note near
   20,000 characters and at 50 labels.
-- [ ] **9. Trash for 30 days, archive forever.** A deleted note stays 30 days and shows the
+- [x] **9. Trash for 30 days, archive forever.** A deleted note stays 30 days and shows the
   days left; Keep empties after 7. A deleted category goes to the trash whole, with every
   sub-category and note in it, for the same 30 days, and comes back whole. An archived note
   leaves its category's list and is still found by search.
-- [ ] **10. Colours.** Ten quiet colours of the app's own, each tuned for light and dark,
+- [x] **10. Colours.** Ten quiet colours of the app's own, each tuned for light and dark,
   used for notes and for category tiles. No background pictures.
 - [ ] **11. Checklists that do more.** Indent three levels (Keep: one). Ticking a parent ticks
   its children. For each note: ticked items stay in place, move to the bottom, or hide.

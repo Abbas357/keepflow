@@ -173,33 +173,33 @@ or a sub-category at any depth. It is written once and takes the place it shows.
 
 ## Acceptance criteria
 
-- [ ] `grep -ril "cash" lib test web android ios linux macos windows tool supabase pubspec.yaml`
+- [x] `grep -ril "cash" lib test web android ios linux macos windows tool supabase pubspec.yaml`
       finds nothing, and nothing of the app's own in `lib` is named for a ledger, an entry, an
       amount or a currency.
-- [ ] No account type, report, PDF, chart, ad or people code is left, and `pubspec.yaml` has
+- [x] No account type, report, PDF, chart, ad or people code is left, and `pubspec.yaml` has
       no package that nothing imports.
-- [ ] The app opens on Home with one tile, "My notes". The plus adds a category with a name,
+- [x] The app opens on Home with one tile, "My notes". The plus adds a category with a name,
       an icon and a colour; it can be renamed, given another icon and colour, dragged to a
       new position and deleted, in light and dark, on phone and desktop.
-- [ ] Inside "Work" the plus adds "Meetings", inside that "Weekly", inside that "2026": four
+- [x] Inside "Work" the plus adds "Meetings", inside that "Weekly", inside that "2026": four
       levels open, the path names each, and back goes up one at a time. A refresh on the web
       stays in the same place.
-- [ ] Two categories of one name under the same parent are refused; the same name under two
+- [x] Two categories of one name under the same parent are refused; the same name under two
       parents is allowed.
-- [ ] Typing "meet" in the search box on Home finds "Meetings" and shows "Work > Meetings";
+- [x] Typing "meet" in the search box on Home finds "Meetings" and shows "Work > Meetings";
       inside "My notes" it is not found.
-- [ ] Deleting "Work" asks, names how many sub-categories go with it, and Undo brings all of
+- [x] Deleting "Work" asks, names how many sub-categories go with it, and Undo brings all of
       it back in place.
-- [ ] With no Supabase address in the build, Sign in is hidden and nothing tries the network.
-- [ ] Against the fake cloud in the tests, a top category, its members and its sub-categories
+- [x] With no Supabase address in the build, Sign in is hidden and nothing tries the network.
+- [x] Against the fake cloud in the tests, a top category, its members and its sub-categories
       upload and download, a viewer cannot write, and an invitation joins a second person,
       who then sees the sub-categories.
-- [ ] `0001_shell.sql` runs on a clean Postgres with Supabase's parts stubbed, runs twice, and
+- [x] `0001_shell.sql` runs on a clean Postgres with Supabase's parts stubbed, runs twice, and
       its rules refuse a stranger, a viewer's write, and a sub-category whose parent is in
       another account.
-- [ ] Backup then erase then restore gives the same categories back, at every depth.
-- [ ] The app's icon and logo are KeepFlow's own.
-- [ ] `flutter analyze` is clean, `flutter test` passes, `flutter build web --release
+- [x] Backup then erase then restore gives the same categories back, at every depth.
+- [x] The app's icon and logo are KeepFlow's own.
+- [x] `flutter analyze` is clean, `flutter test` passes, `flutter build web --release
       --no-web-resources-cdn` succeeds, and `main.dart.js` is smaller than before the phase
       (record both sizes).
-- [ ] `docs/SUPABASE_SYNC.md` tells the user, step by step, how to set up the new project.
+- [x] `docs/SUPABASE_SYNC.md` tells the user, step by step, how to set up the new project.

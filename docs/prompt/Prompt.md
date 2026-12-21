@@ -72,20 +72,20 @@ that the user has not approved yet.
 
 | Phase | File | Status | Open |
 | --- | --- | --- | --- |
-| 1 The shell and categories | `phase-01-shell.md` | Next | Decisions 2 to 5, 9, 10 |
-| 2 Notes | `phase-02-notes.md` | Not started | Decisions 6, 8, 9, 10, 12 |
+| 1 The shell and categories | `phase-01-shell.md` | Done (2026-12-21) | |
+| 2 Notes | `phase-02-notes.md` | Next | Decisions 6, 8, 12 |
 | 3 Checklists | `phase-03-checklists.md` | Not started | Decisions 6, 11, 12 |
 | 4 Formatting | `phase-04-formatting.md` | Not started | Decision 7 |
 | 5 Order and many at once | `phase-05-order.md` | Not started | Decision 14 |
 | 6 Search | `phase-06-search.md` | Not started | Decision 15 |
 | 7 Reminders | `phase-07-reminders.md` | Not started | Decision 17 |
-| 8 Images, video and files | `phase-08-files.md` | Not started | Decisions 5, 6 |
+| 8 Images, video and files | `phase-08-files.md` | Not started | Decision 6 |
 | 9 History and undo | `phase-09-history.md` | Not started | Decision 16 |
 | 10 Working together | `phase-10-together.md` | Not started | Decisions 12, 19 |
-| 11 Lock | `phase-11-lock.md` | Not started | Decisions 5, 20 |
-| 12 Import and export | `phase-12-import-export.md` | Not started | Decisions 5, 21 |
+| 11 Lock | `phase-11-lock.md` | Not started | Decision 20 |
+| 12 Import and export | `phase-12-import-export.md` | Not started | Decision 21 |
 | 13 Links, templates, quick capture | `phase-13-links-templates.md` | Not started | Decisions 22, 23 |
-| 14 Release | `phase-14-release.md` | Not started | Decision 4 |
+| 14 Release | `phase-14-release.md` | Not started | |
 
 Stages: the base (1), writing (2 to 4), finding (5 and 6), around a note (7 to 9), with other
 people (10), keeping it safe and free to leave (11 and 12), speed-ups (13), release (14).

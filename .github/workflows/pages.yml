@@ -31,16 +31,19 @@ jobs:
 
       - run: flutter pub get
 
-      # Served from /keepflow/, not the site root.
+      # Served from /keepflow/, not the site root. SUPABASE_URL and SUPABASE_KEY are repository
+      # variables (docs/SUPABASE_SYNC.md); without them the app stays on the device.
       - run: >-
           flutter build web --release --no-web-resources-cdn --base-href /keepflow/
           --dart-define=BUILD_ID=${{ github.sha }}
+          --dart-define=SUPABASE_URL=${{ vars.SUPABASE_URL }}
+          --dart-define=SUPABASE_KEY=${{ vars.SUPABASE_KEY }}
 
       # A plain refresh then loads the new build (see the script).
       - run: dart tool/web_cache_bust.dart ${{ github.sha }}
 
       # Pages has no rewrite rules. Unknown paths (a refresh on
-      # /keepflow/notes) get 404.html, which is the app itself, so it
+      # /keepflow/c/<id>) get 404.html, which is the app itself, so it
       # opens on the page in the address.
       - run: cp build/web/index.html build/web/404.html
 
