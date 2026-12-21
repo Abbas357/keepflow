@@ -192,6 +192,26 @@ a JSON list of ranges, each with `kind` (`bold`, `italic`, `underline`, `strike`
 `url` for a link. `text` stays plain, so search and older apps read the words as they are. An
 app that does not know a kind or a style keeps it and shows the words plainly.
 
+## Order (no migration)
+
+Order needs nothing new in Supabase either. A card dragged by hand, and Move to top or to
+bottom, write the note's `position` (a real number, as since `0002`): the dragged note takes
+a number between its new neighbours, and only when two neighbours have no room between them
+does a short run of notes beside it get new numbers. Moving a category writes its
+`parent_id` and `position`. Choices made many at once (pin, colour, move, archive, delete)
+are ordinary changes to each note, so they sync one note at a time.
+
+What stays on the device: the order chosen for each category and for the Archive, grid or
+list, compact cards, the edited time on cards, the colour filter, and the key that sorts by
+title (`note_keys` in `keepflow.db`, built again from the notes when missing).
+
+Two devices offline can make a loop (A under B on one, B under A on the other). Every device
+breaks it the same way, at the category whose change is the later one (`updated_at`, then
+`id`), which goes directly into its top category. A device that may edit that top category
+writes this to its database, so it syncs like any change. A viewer shows the same tree at
+once, but until that change reaches it, the notes in those categories are left out of search
+and the Archive.
+
 ## Sharing
 
 People sign in with Google, so they are found by the address Google verified. A top category

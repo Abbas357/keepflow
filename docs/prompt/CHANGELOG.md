@@ -473,3 +473,111 @@ scene.
   keyboards; the left one works.
 - Markdown puts underline as `<u>`, which not every reader shows.
 - Not run on an Android device; the live Supabase project was not used.
+
+## Phase 5: Order and many at once (2026-12-21)
+
+Notes in the order a person wants across pages, dragged by hand, viewed as they like, and
+handled many at once; categories by name, moved, explained, and in a tree in the menu.
+Decision 14 was approved as written at its start. Built on the branch
+`claude/charming-franklin-xu4vr1`, on top of Phase 4's branch, at the user's choice: both reach
+`main` when the user merges them.
+
+**Data.** `keepflow.db` goes to version 4 (`_order`): a device-only table `note_keys (note_id,
+title_key)`, the key that sorts by title, with triggers that clear a note's key when its title
+or any of its lines change or it goes; `ensureTitleKeys` builds the missing ones before a
+title order is read. Indexes `idx_notes_edited` and `idx_notes_created` on shown notes. No
+synced table changed and there is no Supabase migration: `position` already existed on notes
+and categories. A backup made before the phase restores as it was (tested from version 3).
+
+**Logic, apart from screens.**
+- `note_order.dart`: `NoteSort` (by hand, last edited, date created, title, and last archived
+  for the Archive) and `TileSort` (by hand, by name). `naturalKey` and `titleKey`: capitals
+  ignored, runs of figures by their value (Arabic and Urdu figures too), titled notes first,
+  then untitled by their first line, then empty ones. `compareNatural` for tiles by name.
+- `note_repository.dart`: every order is sorted in SQL, a page at a time, pinned first, ties by
+  id. `inPlace(sort:, colour:)` also returns the colours in use; `idsInPlace` and `idsArchived`
+  (every id across the pages, for Select all). `placeNote` puts a note between its new
+  neighbours with a real number, and renumbers only the run that has no room;
+  `moveToEdge` (Move to top and bottom, across pages). `within`, `snapshot`, `setMany` and
+  `putBack` for a change to many notes with one Undo.
+- `category_tree.dart`: `loopBreaks`, the one rule every device uses to break a loop of
+  parents (at the latest change, ties by id); the tree, its paths and its parents follow it.
+- `app_controller.dart`: `_breakLoops` writes the break for top categories this person may
+  edit, so it syncs. `moveCategoryInto` (refused into another top category, under itself or
+  its own, or next to a name already there, as `MoveProblem`), `movesFor`, `tilesInOrder`,
+  `details` (`CategoryDetails`). `placeNote`, `noteToEdge`, and `pinNotes`, `colorNotes`,
+  `moveNotes` (inside one top category), `archiveNotes`, `trashNotes`, each returning a
+  `ManyUndo` for `undoMany`; only notes this person may change are touched, and an open note
+  takes the change in.
+- `note_selection.dart`: `NoteSelection`, the chosen ids across pages with whether each is
+  pinned: toggle, Shift range, add, `keepOnly` (notes gone from the list leave the choice).
+- `settings_controller.dart`, on the device: the order of notes for each place and for the
+  Archive, the order of tiles for each place, compact cards, the edited time on cards.
+
+**Screens.**
+- `many_notes.dart`: `NotesHeader` (how many, the order button, the View button), `ColourRow`
+  (a dot for each colour in use; a tap keeps only that colour, Show all), `SelectAllOffer`
+  ("Select all 340 in this category" once the page is chosen), `SelectionBar` (how many
+  chosen, Select all on this page, Pin or Unpin, Colour, Move to, Archive or Unarchive,
+  Delete; More for this note while one is chosen), and the actions with one Undo.
+- `note_card.dart`: cards compact or roomy, the edited time at their foot, a ring to choose
+  and a mark when chosen. Choosing: a long press on a phone, Ctrl+click and Shift+click on a
+  computer, any tap once choosing. By hand, a card is dragged among those of its group
+  (pinned or not) with a line where it will land: at once with a mouse, after a hold with a
+  finger (a held card let go unmoved is chosen), so a swipe still scrolls on a tablet.
+  `PagedNotes` keeps the last page on screen while only the order or the filter changes.
+- `place_page.dart` and `archive_page.dart`: the header, the colour row and the choice, with
+  Esc, Ctrl+A and Delete. Move to top and Move to bottom in a card's menu while the order is
+  by hand. An open note among the chosen closes before they are deleted, archived or moved.
+- Categories: the three dots at the top hold Categories by hand or by name (Home and each
+  category apart), Move to and Details. A tile's menu adds Move to and Details (Details for
+  viewers too). `category_details.dart`: the Move dialog and the Details dialog (where, sub-
+  categories in it and under it, notes, made, shared with).
+- `menu_tree.dart`: under Home in the menu, the categories as a tree that opens level by
+  level, opened down to the place on screen, which is marked.
+- Help: a topic "Order and many at once"; Notes, Arranging tiles and Renaming and deleting
+  say where the new things are.
+
+**Tests** (102, plus the pictures). New: `order_test` (13: the title key, every order across
+three pages with pinned on top and each category apart, Note 2 before Note 10 and the colour
+filter, a drag kept after a restart and at a page edge, the shortest renumbering, Move to top
+from page 3, a choice across pages with ten deleted and one Undo and all 340 moved, notes
+kept inside their top category and nothing for a viewer, Meetings moved under Projects with
+what is in it and the refusals, the loop rule and a looped tree's paths, a loop in the
+database repaired and queued, tiles by name, the version 3 to 4 upgrade with a backup).
+`cloud_sync_test` adds a loop made on two devices (both show the same tree, nothing missing)
+and a dragged card's place on a second device. `screenshots_test` adds the `order` scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes.
+- The `code-review` skill: 6 findings, all fixed (a viewer's looped tree could hang the app in
+  its paths and the trash; notes hidden by the colour filter stayed chosen; a double click on
+  Delete broke its Undo; on a tablet's browser a card's drag took the swipe from the list; the
+  menu tree threw on an address not yet in the tree; an open note could be deleted many at
+  once and still be edited).
+- Pictures (`order` scene, phone and desktop, light and dark): each order and its menu, the
+  View menu, compact grid and list, the edited time, the colour filter, notes chosen, Select
+  all, a tile's menu, Move "Meetings" into, the category options, Details, the tree in the
+  menu, Home by name, the Archive's orders. The other scenes still pass.
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 3,716,450 bytes, up
+  from 3,658,147 after Phase 4.
+- In headless Chromium on the release build: by hand, title (untitled notes by their first
+  line, Note 2 before Note 10, capitals ignored), last edited; a card dragged to the end kept
+  after a reload; Ctrl+click two, Pin and one Undo; Ctrl+click and Shift+click a range, the
+  Delete key and one Undo; a double click on Delete with the open note chosen (it closes, one
+  snackbar, one Undo for both); sub-categories by name; Move to with the category's own
+  under it not offered; the tree opened level by level to a deep one, marked; Details. At
+  phone size a long press chooses and a tap adds; at tablet size with touch a swipe scrolls
+  and a hold chooses. No errors in the console.
+
+**Left open.**
+- The Archive has no order by hand (Last archived instead) and is not split by pin.
+- Grid or list, compact cards and the edited time are one choice for the device, not for each
+  category. The colour filter is not in the address and is gone after leaving the category.
+- Moving a category has no Undo; it can be moved back.
+- Until an editor's device repairs a loop, a viewer sees the same tree, but notes in those
+  categories are left out of search and the Archive.
+- On a phone a long press now chooses a note; the note's own menu is under More in the bar.
+- Search results cannot be chosen many at once yet (Phase 6). On a tablet in a browser, notes
+  are chosen by a hold only while the order is by hand.
+- Not run on an Android device; the live Supabase project was not used.

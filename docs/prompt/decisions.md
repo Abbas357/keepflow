@@ -70,7 +70,7 @@ decisions they belong to.
 - [x] **13. One place for a note.** A note lives in exactly one category and can be moved to
   another. There are no labels: the categories, as deep as wanted, do that work, and search
   finds the rest.
-- [ ] **14. Sort and view.** By hand, last edited, created, or title, chosen for each
+- [x] **14. Sort and view.** By hand, last edited, created, or title, chosen for each
   category, remembered. Grid or list, cards compact or roomy. A card shows when it was last
   edited. Keep orders by hand only.
 - [x] **24. Pages of 100.** A list of notes longer than 100 (a category, search results,

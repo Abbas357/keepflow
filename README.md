@@ -3,8 +3,9 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 to 4 of 14 are done: the shell, its home screen of categories,
-notes, checklists and formatting. Order and working on many notes at once come with Phase 5.
+**Where it stands:** Phases 1 to 5 of 14 are done: the shell, its home screen of categories,
+notes, checklists, formatting, and order with many notes at once. Search that finds it comes
+with Phase 6.
 
 ## What it does now
 
@@ -14,9 +15,15 @@ notes, checklists and formatting. Order and working on many notes at once come w
   The path ("Work > Meetings > Weekly") is at the top, each part a link; back goes up one
   level.
 - **A tile's menu** (long press on a phone, right click or the small button on a computer):
-  Rename, Icon and colour, Share, Delete. Tiles are dragged to a new place. Deleting asks
-  first when there are sub-categories or notes, names how many, and Undo brings it all back.
-  A top category that holds notes is deleted only after its owner types its name.
+  Rename, Icon and colour, Share, Move to, Details, Delete. Tiles are dragged to a new place,
+  or kept by name (the three dots at the top, for Home and for each category apart). Move to
+  puts a sub-category, with all that is under it, under another category of the same top
+  category, never under itself. Details counts what is in it and under it, and says when it
+  was made and who shares it. Deleting asks first when there are sub-categories or notes,
+  names how many, and Undo brings it all back. A top category that holds notes is deleted
+  only after its owner types its name.
+- **The menu holds the categories as a tree** under Home, opened down to where you are, for
+  going straight to a deep one.
 - **Notes** sit in a category under its tiles: a title and lines, saved by themselves as you
   type, with no Save button. New note on a phone, Take a note or Ctrl+N (Alt+N in a browser)
   on a computer. Cards in a grid or a list, pinned ones first, 100 to a page. From 900 px wide
@@ -41,6 +48,15 @@ notes, checklists and formatting. Order and working on many notes at once come w
   note's menu and a card's. Cards show the formatting in small.
 - **A note's actions:** Pin, Colour, Move to (inside its top category), Archive and Delete,
   with Undo for the last two. A tile shows how many notes are in it and under it.
+- **Order and view.** Notes go by hand, last edited, date created or title (Note 2 before
+  Note 10, capitals ignored), chosen for each category and for the Archive, pinned ones always
+  first. By hand, a card is dragged among the others (hold it on a phone), and Move to top
+  and Move to bottom reach across pages. The View button picks grid or list, roomy or compact
+  cards, and the edited time on cards. A row of colour dots keeps only the notes of one
+  colour.
+- **Many notes at once.** A long press on a phone, Ctrl+click or Shift+click on a computer
+  chooses notes; Ctrl+A takes the page, and then "Select all 340 in this category". Pin,
+  Colour, Move to, Archive and Delete act on all of them, with one Undo.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
   30 days, then is gone for good on every device. Restore puts it back where it was, or in the
   nearest place above it that is still there.
