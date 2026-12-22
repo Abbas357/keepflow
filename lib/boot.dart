@@ -205,6 +205,7 @@ class _BootAppState extends State<BootApp> {
     Future<void>? country,
   ) async {
     pageMark('keepflow-ready');
+    unawaited(app.prepareSearch());
     if (!widget.cloud) return;
     unawaited(_loadItalic());
     // Sync registers the phone for pushes, so Firebase comes before it.

@@ -1,19 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/category_icons.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
 import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
+import '../../core/utils/platform.dart';
 import '../../state/category_tree.dart';
+import '../../state/search.dart';
 import '../navigation/app_menu.dart';
 import '../../state/settings_controller.dart';
-import '../notes/archive_page.dart';
 import '../notes/new_note.dart';
 import '../notes/note_actions.dart';
 import '../notes/note_card.dart';
@@ -22,6 +24,7 @@ import '../sharing/notifications_page.dart';
 import '../widgets/common.dart';
 import 'category_grid.dart';
 import 'category_sheet.dart';
+import 'search_panel.dart';
 
 /// Home, a top category or a sub-category at any depth: one screen for every place.
 class PlacePage extends StatefulWidget {
@@ -47,9 +50,24 @@ class _PlacePageState extends State<PlacePage> {
   /// On a phone the search box takes the top bar's place while open.
   bool _searchOpen = false;
   bool _everywhere = false;
+  SearchFilter _filter = SearchFilter.none;
+  final _panel = GlobalKey<SearchPanelState>();
+
+  /// The note opened from the results, and the search that found it.
+  (String, SearchQuery)? _found;
   Place? _leaving;
+  late final AppController _app = context.read<AppController>();
 
   Place get _place => context.read<AppController>().nearest(widget.place);
+
+  @override
+  void initState() {
+    super.initState();
+    _app.searchAsked.addListener(_openSearch);
+    _searchFocus.addListener(() {
+      if (_searchFocus.hasFocus && !_searchOpen) _openSearch();
+    });
+  }
 
   @override
   void didUpdateWidget(PlacePage old) {
@@ -59,6 +77,7 @@ class _PlacePageState extends State<PlacePage> {
 
   @override
   void dispose() {
+    _app.searchAsked.removeListener(_openSearch);
     _query.dispose();
     _searchFocus.dispose();
     _pageFocus.dispose();
@@ -89,19 +108,51 @@ class _PlacePageState extends State<PlacePage> {
   }
 
   void _openSearch() {
-    setState(() => _searchOpen = true);
-    _searchFocus.requestFocus();
+    if (!_searchOpen) {
+      setState(() => _searchOpen = true);
+      unawaited(_app.prepareSearch());
+    }
+    if (!_searchFocus.hasFocus) _searchFocus.requestFocus();
+  }
+
+  /// A search that led somewhere is kept for next time.
+  void _remember() => unawaited(_app.settings.addSearch(_query.text));
+
+  void _openResult(Note n, SearchQuery q) {
+    _remember();
+    setState(() => _found = (n.id, q));
+    // Over this place, so the results are still there when the note closes.
+    _openNote(n);
+  }
+
+  void _onEnter() {
+    _remember();
+    // On a phone the keyboard goes away and the results are in sight.
+    if (context.isPhone || !isDesktopLike) return;
+    _pageFocus.requestFocus();
+    unawaited(_panel.currentState?.openFirst());
+  }
+
+  void _ask(String query) {
+    setState(() {
+      _query.value = TextEditingValue(
+        text: query,
+        selection: TextSelection.collapsed(offset: query.length),
+      );
+    });
   }
 
   void _closeSearch() {
     _query.clear();
     _searchOpen = false;
     _everywhere = false;
+    _filter = SearchFilter.none;
+    _found = null;
     if (mounted) setState(() {});
     _pageFocus.requestFocus();
   }
 
-  bool get _searching => _searchOpen || _query.text.isNotEmpty;
+  bool get _searching => _searchOpen || _query.text.isNotEmpty || !_filter.isEmpty;
 
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent) return KeyEventResult.ignored;
@@ -123,15 +174,6 @@ class _PlacePageState extends State<PlacePage> {
       _up();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.keyF && (keys.isControlPressed || keys.isMetaPressed)) {
-      _openSearch();
-      return KeyEventResult.handled;
-    }
-    // Typed into the search box, a slash is a slash.
-    if (e.character == '/' && !_searchFocus.hasFocus) {
-      _openSearch();
-      return KeyEventResult.handled;
-    }
     return KeyEventResult.ignored;
   }
 
@@ -151,7 +193,7 @@ class _PlacePageState extends State<PlacePage> {
 
     final drawer = context.width < Breakpoints.desktop;
     final still = MediaQuery.disableAnimationsOf(context);
-    final query = _query.text.trim();
+    final found = _found;
     final canNew = place.isHome ? app.newNotePlace != null : app.canWriteNotes(place);
 
     final list = PopScope(
@@ -195,7 +237,11 @@ class _PlacePageState extends State<PlacePage> {
             tree: app.tree,
             menu: drawer,
             canAdd: app.canEdit(place),
-            searchOpen: _searchOpen,
+            searchOpen: _searching,
+            everywhere: _everywhere,
+            onEverywhere: (v) => setState(() => _everywhere = v),
+            onEnter: _onEnter,
+            onLeaveBox: _pageFocus.requestFocus,
             query: _query,
             searchFocus: _searchFocus,
             onQuery: () => setState(() {}),
@@ -207,7 +253,7 @@ class _PlacePageState extends State<PlacePage> {
           ),
           body: AnimatedSwitcher(
             duration: still ? Duration.zero : const Duration(milliseconds: 160),
-            child: query.isEmpty
+            child: !_searching
                 ? _Content(
                     key: ValueKey(place),
                     place: place,
@@ -220,20 +266,26 @@ class _PlacePageState extends State<PlacePage> {
                     onOpen: _openNote,
                     onPage: _toPage,
                   )
-                : _Results(
-                    key: const ValueKey('search'),
+                : SearchPanel(
+                    key: _panel,
                     place: place,
                     app: app,
-                    query: query,
+                    query: _query.text,
+                    filter: _filter,
                     everywhere: _everywhere,
+                    openId: widget.noteId,
                     onEverywhere: (v) => setState(() => _everywhere = v),
+                    onFilter: (f) => setState(() => _filter = f),
+                    onQuery: _ask,
                     onOpen: (p) {
+                      _remember();
                       _closeSearch();
                       _go(p);
                     },
-                    onOpenNote: (n) {
+                    onOpenNote: _openResult,
+                    onLeave: () {
+                      _remember();
                       _closeSearch();
-                      context.go(Routes.place(app.nearest(n.place), note: n.id));
                     },
                   ),
           ),
@@ -245,8 +297,12 @@ class _PlacePageState extends State<PlacePage> {
       list: list,
       noteId: widget.noteId,
       newIn: place.isHome ? app.newNotePlace : place,
+      find: found != null && found.$1 == widget.noteId ? found.$2 : null,
       onClose: _closeNote,
-      onGo: _go,
+      onGo: (p) {
+        _closeSearch();
+        _go(p);
+      },
     );
   }
 }
@@ -257,6 +313,12 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
   final bool menu;
   final bool canAdd;
   final bool searchOpen;
+  final bool everywhere;
+  final ValueChanged<bool> onEverywhere;
+  final VoidCallback onEnter;
+
+  /// A click beside the box: the page takes the keys, or Esc would reach nothing.
+  final VoidCallback onLeaveBox;
   final TextEditingController query;
   final FocusNode searchFocus;
   final VoidCallback onQuery;
@@ -272,6 +334,10 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
     required this.menu,
     required this.canAdd,
     required this.searchOpen,
+    required this.everywhere,
+    required this.onEverywhere,
+    required this.onEnter,
+    required this.onLeaveBox,
     required this.query,
     required this.searchFocus,
     required this.onQuery,
@@ -285,7 +351,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
-  String get _hint => place.isHome ? 'Search notes and categories' : 'Search in ${tree.name(place)}';
+  String get _hint => place.isHome || everywhere ? 'Search notes and categories' : 'Search in ${tree.name(place)}';
 
   @override
   Widget build(BuildContext context) {
@@ -318,6 +384,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
           decoration: InputDecoration.collapsed(hintText: _hint)
               .copyWith(focusedBorder: InputBorder.none, enabledBorder: InputBorder.none, filled: false),
           onChanged: (_) => onQuery(),
+          onSubmitted: (_) => onEnter(),
         ),
         actions: [
           if (query.text.isNotEmpty)
@@ -363,6 +430,12 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
       );
     }
 
+    return LayoutBuilder(
+      builder: (context, box) => _wide(context, plus, back, bell, beside: box.maxWidth >= ScopeChip.besideFrom),
+    );
+  }
+
+  Widget _wide(BuildContext context, Widget plus, Widget back, bool bell, {required bool beside}) {
     return AppBar(
       automaticallyImplyLeading: false,
       leading: menu ? const MenuButton() : null,
@@ -378,6 +451,10 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
       actions: [
         if (bell) const NotificationBell(),
         const SizedBox(width: 8),
+        if (searchOpen && beside && !place.isHome) ...[
+          ScopeChip(place: place, tree: tree, everywhere: everywhere, onEverywhere: onEverywhere),
+          const SizedBox(width: 8),
+        ],
         SizedBox(
           width: 280,
           child: TextField(
@@ -389,15 +466,17 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
               isDense: true,
               hintText: _hint,
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: query.text.isEmpty
+              suffixIcon: !searchOpen
                   ? null
                   : IconButton(
-                      tooltip: 'Clear',
+                      tooltip: 'Close search (Esc)',
                       icon: const Icon(Icons.close_rounded, size: 18),
                       onPressed: onCloseSearch,
                     ),
             ),
             onChanged: (_) => onQuery(),
+            onTapOutside: (_) => onLeaveBox(),
+            onSubmitted: (_) => onEnter(),
           ),
         ),
         const SizedBox(width: 8),
@@ -638,144 +717,6 @@ class _Notes extends StatelessWidget {
           Pager(page: page, onPage: onPage),
         ],
       ),
-    );
-  }
-}
-
-class _Results extends StatefulWidget {
-  final Place place;
-  final AppController app;
-  final String query;
-  final bool everywhere;
-  final ValueChanged<bool> onEverywhere;
-  final ValueChanged<Place> onOpen;
-  final ValueChanged<Note> onOpenNote;
-
-  const _Results({
-    super.key,
-    required this.place,
-    required this.app,
-    required this.query,
-    required this.everywhere,
-    required this.onEverywhere,
-    required this.onOpen,
-    required this.onOpenNote,
-  });
-
-  @override
-  State<_Results> createState() => _ResultsState();
-}
-
-class _ResultsState extends State<_Results> {
-  int _page = 1;
-
-  @override
-  void didUpdateWidget(_Results old) {
-    super.didUpdateWidget(old);
-    if (old.query != widget.query || old.everywhere != widget.everywhere || old.place != widget.place) _page = 1;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final app = widget.app;
-    final tree = app.tree;
-    final place = widget.place;
-    final query = widget.query;
-    final scope = widget.everywhere ? const Place.home() : place;
-    final hits = _page == 1 ? tree.search(scope, query) : const <SearchHit>[];
-    final where = scope.isHome ? 'any category' : '"${tree.name(scope)}"';
-    final asList = context.select<SettingsController, bool>((s) => s.notesAsList);
-    final pad = context.isPhone ? 12.0 : 20.0;
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8).clearOfSystemBars(context),
-      children: [
-        if (!place.isHome)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Wrap(
-              spacing: 8,
-              children: [
-                ChoiceChip(
-                  label: Text('In ${tree.name(place)}'),
-                  selected: !widget.everywhere,
-                  onSelected: (_) => widget.onEverywhere(false),
-                ),
-                ChoiceChip(
-                  label: const Text('Everywhere'),
-                  selected: widget.everywhere,
-                  onSelected: (_) => widget.onEverywhere(true),
-                ),
-              ],
-            ),
-          ),
-        for (final hit in hits)
-          ListTile(
-            leading: _SmallTile(icon: hit.icon, color: hit.color),
-            title: Text(hit.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(hit.pathText, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => widget.onOpen(hit.place),
-          ),
-        PagedNotes(
-          what: ('search', scope, query, _page),
-          read: () => app.notes.search(scope, query, page: _page),
-          builder: (context, p) {
-            if (p.total == 0 && hits.isEmpty) {
-              return Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  'Nothing in $where has "$query".',
-                  textAlign: TextAlign.center,
-                  style: t.bodyMedium?.copyWith(color: context.tone.muted),
-                ),
-              );
-            }
-            if (p.total == 0) return const SizedBox.shrink();
-            return Padding(
-              padding: EdgeInsets.fromLTRB(pad, 8, pad, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-                    child: Text(plural(p.total, 'note'), style: t.titleSmall),
-                  ),
-                  NoteCards(
-                    items: p.items,
-                    asList: asList,
-                    path: (i) => [
-                      notePath(app, i.note),
-                      if (i.note.archivedAt != null) 'Archived',
-                    ].join('  ·  '),
-                    onOpen: (i) => widget.onOpenNote(i.note),
-                    onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
-                    onTick: (i, l) => app.tickItem(i.note.id, l.id),
-                  ),
-                  Pager(page: p, onPage: (n) => setState(() => _page = n)),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
-    );
-  }
-}
-
-class _SmallTile extends StatelessWidget {
-  final String? icon;
-  final String? color;
-
-  const _SmallTile({required this.icon, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    final swatch = context.tone.swatch(color);
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(color: swatch.fill, borderRadius: BorderRadius.circular(12)),
-      child: Icon(categoryIcon(icon), color: swatch.ink, size: 22),
     );
   }
 }

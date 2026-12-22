@@ -127,6 +127,12 @@ class Tone extends ThemeExtension<Tone> {
 
   Swatch swatch(String? name) => TileColors.of(name, dark: dark);
 
+  /// A match of a search, and the one the person is at: readable on every note colour.
+  Swatch get mark =>
+      dark ? const Swatch(Color(0xFF6A5410), Color(0xFFFFF3CF)) : const Swatch(Color(0xFFFFE27A), Color(0xFF2B2100));
+  Swatch get markNow =>
+      dark ? const Swatch(Color(0xFFFFC24D), Color(0xFF1E1600)) : const Swatch(Color(0xFFF59E0B), Color(0xFF1E1600));
+
   @override
   Tone copyWith() => this;
 

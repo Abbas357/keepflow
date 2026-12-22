@@ -57,9 +57,13 @@ const helpTopics = [
     'Undo shows for a few seconds after a delete and brings all of it back.',
   ]),
   HelpTopic(Icons.search_rounded, 'Search', [
-    'The search box at the top finds categories by name, and notes that have every word you type in their title, text or items, in the one you are in and everything under it.',
-    'On Home it looks in every category. Inside one, choose Everywhere to look in all of them.',
-    'On a computer, Ctrl+F or / opens the search box, and Ctrl+K searches the menu.',
+    'The search box at the top finds categories by name, and notes that have every word you type in their title, text or items, in the one you are in and everything under it. Archived notes are found too, and marked.',
+    'On Home it looks in every category. Inside one, the button beside the box names the place: press it to look everywhere, and again to come back.',
+    'The start of a word is enough, and capitals and accents do not matter. Put "words in quotes" to find them together, and a dash before a word, as in -milk, to leave it out.',
+    'The buttons under the box narrow the notes by colour, a list, pinned, archived, in the trash, when they were edited and, in a shared category, who wrote them. They work without any words too.',
+    'Opening a result marks every match, with arrows to the next and the one before. Your last searches are kept on this device only; remove one, or all of them, from the empty search box.',
+    'To find or replace words inside an open note, press Ctrl+F or Ctrl+H, or choose Find in note or Replace from its More menu on a phone. Undo puts back what was replaced.',
+    'On a computer, Ctrl+K or / goes to the search box from anywhere. It also opens pages: type settings and press Enter.',
   ]),
   HelpTopic(Icons.group_outlined, 'Sharing', [
     'A top category is what is shared, with everything in it. Open its menu on Home and choose Share.',

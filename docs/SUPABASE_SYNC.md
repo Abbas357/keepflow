@@ -182,6 +182,11 @@ showing, so it is one value for everyone who opens the note.
 * **Before 0003 is run** a note whose ticked items move to the bottom or hide keeps that on
   its device and waits to upload it; its lines, and every other note, sync as before.
 
+## Search
+
+Nothing to run: search has no migration. Its table (`note_search`) and the recent searches are
+on the device alone, built from the notes there, and never uploaded.
+
 ## Sharing
 
 People sign in with Google, so they are found by the address Google verified. A top category

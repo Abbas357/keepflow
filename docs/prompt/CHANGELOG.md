@@ -242,7 +242,6 @@ the archive and the trash. `test/settle.dart` lets the database answer in widget
   to an older one made elsewhere, or win over a newer one.
 - No selection across blocks with the mouse; Shift+arrows and Ctrl+A do it.
 - A note that arrives by sync into a category already gone for good stays hidden.
-- Search folds capitals of ASCII letters only (Phase 6).
 - Alt shortcuts may clash with some keyboard layouts. Browsers keep Ctrl+N, so the web uses
   Alt+N.
 - In headless Chromium with the screen reader mode on, the first click on the title of a new
@@ -360,3 +359,69 @@ the `lists` scene.
 - A drag scrolls the note near its edges only while the pointer moves.
 - A card shows its first 8 lines (3 in the list view); items past them are ticked in the note.
 - Not run on an Android device.
+
+## Phase 6: Search (2026-12-22)
+
+Built before Phases 4 and 5, at the user's choice. Decision 15 was approved as written at its
+start. The filters for files and reminders, and captions and file names, wait for their phases.
+
+**Data.** `keepflow.db` is version 4: `note_search` (`note_id`, `title`, `words`) holds each
+note's words folded, the title first and then one line per block. It is the device's own: not
+synced, not in a backup, and no cloud migration goes with it. Triggers delete a note's row
+when its words change, and `NoteRepository.fillSearch()` writes the missing ones, after the
+first screen and before each search. **A change to the folding must empty `note_search` in an
+upgrade**, or old rows keep the old folding.
+
+**Plain code.**
+- `lib/core/utils/fold.dart`: `foldWords(text)` (words with a space around each, signs as
+  gaps) and `foldText(text)` (as typed, only folded). Both drop capitals, accents and Arabic
+  and Hebrew vowel marks and give the place in the source of each letter. The accents table is
+  written by `tool/make_fold_table.py`.
+- `lib/state/search.dart`: `SearchQuery.parse` (`want`, `without`, `matches`, `ranges`), at
+  most 32 words; `findIn(text, what)` for a literal find; `snippet`; `SearchFilter`.
+- `NoteDoc.replace(found, by)` gives the swaps and `undoReplace(swaps)` takes them back.
+
+**State.** `NoteRepository.search(scope, query, filter:, edited:, page:)`: a match in the
+title first, then the last edited; each result carries up to 3 matching lines.
+`AppController.search`, `searchAsked`, `findAsked`, `sharedIn`, `writersIn`.
+`SettingsController.recentSearches` (the last 10), wiped with everything else on the device.
+
+**Screens.**
+- `lib/ui/home/search_panel.dart`: the chips, category tiles, "Go to" pages, notes, recent
+  searches. **Phases 7 and 8 add their chips in `_Chips`**, where a comment marks the place.
+  A caption or a file name is found once `fillSearch` and the triggers take it in.
+- `lib/ui/navigation/search_keys.dart`: `openSearch(context)`, Ctrl+K, `/` and Ctrl+F from
+  anywhere. The menu search is gone: the search box offers the pages.
+- `lib/ui/notes/find_bar.dart` and the find part of `note_editor.dart`: Ctrl+F, Ctrl+H, the
+  More menu on a phone (Find in note, Replace, Move to).
+- `lib/ui/widgets/marked_text.dart`: `markedSpan`, and `NoteText`, the controller of every
+  line of a note, which paints the matches. **Phase 4's formatting goes in the same
+  controller.** Colours: `context.tone.mark` and `markNow`.
+- `PagedNotes(keep: true)` shows the last page until the next one is read.
+
+**Tests.** `search_test` (the parser, matching in several scripts, marked ranges, find,
+snippets, Edited, Replace all of 12 with Undo, where it looks, order, chips, a very long note,
+the table kept in step, the upgrade from version 3, 250 results, the speed). `screenshots_test`
+adds the `search` scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes.
+- 5,000 notes on this machine's SQLite: 35 to 62 ms on Home, 35 to 43 ms inside a category.
+- The `code-review` skill: 6 findings, all fixed (an ended search coming back with a note,
+  Replace all over several words, a note too long for one Android row, the path of a note not
+  leaving the results, results blinking between letters, Ctrl+H ignoring the selected match).
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 3,697,122 bytes, up
+  from 3,602,639 after Phase 3.
+- In headless Chromium on the release build, desktop and phone width, no errors in the
+  console: phrases, a word left out, "resume" for "Résumé", Urdu without its vowel marks,
+  opening a result by Enter and by click, next match, Replace and Replace all, Undo with the
+  note open and closed, Esc step by step, the scope button, the Edited and Colour menus,
+  "sett" and Enter for Settings, a search with the network off. This found Esc doing nothing
+  after a click beside a search box; fixed.
+- Pictures (`search`, `home`, `notes`, `lists` scenes; phone and desktop, light and dark).
+
+**Left open.**
+- Replaced words keep their bold: Phase 4 brings formatting and must finish this (the open
+  line in `phase-06-search.md`).
+- The speed and a very long note were not tried on an Android device.
+- Which place a search looked in is not kept with the recent searches.

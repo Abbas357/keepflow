@@ -19,6 +19,7 @@ import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/settings_controller.dart';
+import 'package:keepflow/ui/home/search_panel.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
 import 'package:keepflow/ui/parts.dart';
 import 'package:provider/provider.dart';
@@ -371,7 +372,7 @@ void main() {
     if (phone) {
       await tester.tap(find.byTooltip('Close search'));
     } else {
-      await tester.tap(find.byTooltip('Clear'));
+      await tester.tap(find.byTooltip('Close search (Esc)'));
     }
     await tester.pumpAndSettle();
 
@@ -456,7 +457,13 @@ void main() {
     await _shot(tester, 'note_colours_$tag');
     await tester.tap(find.byTooltip('Amber'));
     await _shot(tester, 'note_open_${tag}_after');
-    await tester.tap(find.byTooltip(RegExp('^Move to')));
+    if (phone) {
+      await tester.tap(find.byTooltip('More'));
+      await _shot(tester, 'note_more_$tag');
+      await tester.tap(find.text('Move to'));
+    } else {
+      await tester.tap(find.byTooltip(RegExp('^Move to')));
+    }
     await _shot(tester, 'note_move_$tag');
     await tester.tap(find.text('Cancel'));
     await _shot(tester, 'note_open_${tag}_back');
@@ -513,6 +520,48 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(RegExp('^New list')));
     await _shot(tester, 'list_new_$tag');
+  });
+
+  scene('search', (tester, tag, phone, dark) async {
+    final (s, a, places) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      await s.addSearch('milk -almond "to buy"');
+      await s.addSearch('landlord');
+      final made = await _notes(a);
+      await _lists(a);
+      return (s, a, made);
+    }))!;
+    final work = places['work']! as Place;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(work)));
+    await tester.pumpAndSettle();
+    if (phone) await tester.tap(find.byTooltip('Search'));
+    if (!phone) await tester.tap(find.byType(TextField).first);
+    await _shot(tester, 'search_recent_$tag');
+    Future<void> type(String q) async {
+      await tester.enterText(find.byType(TextField).first, q);
+      await _shot(tester, 'search_${q.split(' ').first}_$tag');
+    }
+
+    await type('nothinglikethis');
+    await type('set');
+    await type('me');
+    await type('budget sara');
+    await tester.tap(find.byType(ScopeChip));
+    await type('b');
+
+    await type('budget');
+    await tester.tap(find.textContaining('Budget review').first);
+    await _shot(tester, 'search_opened_$tag');
+    await tester.tap(find.byTooltip('Replace (Ctrl+H)'));
+    await _shot(tester, 'search_replace_$tag');
+    go(tester, Routes.place(work));
+    await _shot(tester, 'search_back_$tag');
+    await tester.ensureVisible(find.text('Has a list'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Has a list'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '');
+    await _shot(tester, 'search_chip_$tag');
   });
 
   scene('welcome', (tester, tag, phone, dark) async {

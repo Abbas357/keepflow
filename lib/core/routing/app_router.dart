@@ -51,9 +51,11 @@ class Routes {
     return query.isEmpty ? path : Uri(path: path, queryParameters: query).toString();
   }
 
-  static int pageOf(GoRouterState state) => math.max(1, int.tryParse(state.uri.queryParameters['page'] ?? '') ?? 1);
+  static int pageOf(GoRouterState state) => pageIn(state.uri);
+  static int pageIn(Uri uri) => math.max(1, int.tryParse(uri.queryParameters['page'] ?? '') ?? 1);
 
-  static String? noteOf(GoRouterState state) => state.uri.queryParameters['note'];
+  static String? noteOf(GoRouterState state) => noteIn(state.uri);
+  static String? noteIn(Uri uri) => uri.queryParameters['note'];
 
   /// Home or a category, the screens of tiles.
   static bool isPlace(String path) => path == home || path.startsWith('/c/');

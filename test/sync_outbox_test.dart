@@ -95,14 +95,23 @@ void main() {
     expect((await repo.categories()).single.name, 'Suppliers');
   });
 
-  test('a fresh database is version 3 with the shell\'s tables and the notes\'', () async {
-    expect(await repo.db.getVersion(), 3);
+  test('a fresh database is version 4 with the shell\'s tables and the notes\'', () async {
+    expect(await repo.db.getVersion(), 4);
     final tables = [
       for (final r in await repo.db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
       ))
         r['name'],
     ];
-    expect(tables, ['account_members', 'accounts', 'categories', 'note_blocks', 'notes', 'sync_meta', 'sync_outbox']);
+    expect(tables, [
+      'account_members',
+      'accounts',
+      'categories',
+      'note_blocks',
+      'note_search',
+      'notes',
+      'sync_meta',
+      'sync_outbox',
+    ]);
   });
 }

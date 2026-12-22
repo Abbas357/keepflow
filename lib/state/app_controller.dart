@@ -5,6 +5,7 @@ import '../data/repositories/app_repository.dart';
 import '../data/repositories/note_repository.dart';
 import 'category_tree.dart';
 import 'note_doc.dart';
+import 'search.dart';
 import 'settings_controller.dart';
 
 /// Why a name was refused, in words for the person.
@@ -45,6 +46,11 @@ class TrashedCategory {
   });
 }
 
+/// A shortcut or a button asking whichever screen can answer.
+class Ask extends ChangeNotifier {
+  void call() => notifyListeners();
+}
+
 class AppController extends ChangeNotifier {
   final AppRepository repo;
   final SettingsController settings;
@@ -67,6 +73,10 @@ class AppController extends ChangeNotifier {
   /// Bumped when rows are written outside the open note, by sync or by a tick on a card: it takes them in then.
   int arrivals = 0;
 
+  /// For the search box of the place on screen, and for the find bar of the open note.
+  final searchAsked = Ask();
+  final findAsked = Ask();
+
   Map<(String, String?), int> _counts = const {};
 
   /// The top categories that show, in Home's order.
@@ -80,6 +90,8 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     settings.removeListener(_onSettings);
+    searchAsked.dispose();
+    findAsked.dispose();
     super.dispose();
   }
 
@@ -357,6 +369,45 @@ class AppController extends ChangeNotifier {
   Future<void> _then(Future<void> write) async {
     await write;
     await notesChanged();
+  }
+
+  // ---------------------------------------------------------------- search
+
+  Future<NotePage> search(Place scope, String query, {SearchFilter filter = SearchFilter.none, int page = 1}) =>
+      notes.search(
+        scope,
+        query,
+        filter: filter,
+        edited: filter.bounds(DateTime.now(), settings.weekStart),
+        page: page,
+      );
+
+  /// So the first search has nothing to wait for.
+  Future<void> prepareSearch() async {
+    try {
+      await notes.fillSearch();
+    } on Object catch (e) {
+      debugPrint('KeepFlow: search was not made ready (${e.runtimeType})');
+    }
+  }
+
+  /// Whether [scope] holds a category that more than one person writes in.
+  bool sharedIn(Place scope) => tree.tops.any((a) => a.sharedLook && (scope.isHome || a.id == scope.accountId));
+
+  /// Who may have written a note in [scope]: (id, name), this person first.
+  Future<List<(String, String)>> writersIn(Place scope) async {
+    final others = <String, String>{};
+    for (final a in tree.tops) {
+      if (!a.sharedLook || !(scope.isHome || a.id == scope.accountId)) continue;
+      for (final m in await repo.members(a.id)) {
+        if (m.status == MemberStatus.active && m.userId != settings.userId && m.label.isNotEmpty) {
+          others[m.userId] = m.label;
+        }
+      }
+    }
+    final names = [for (final e in others.entries) (e.key, e.value)]
+      ..sort((a, b) => a.$2.toLowerCase().compareTo(b.$2.toLowerCase()));
+    return [(settings.userId, 'You'), ...names];
   }
 
   // ---------------------------------------------------------------- the trash

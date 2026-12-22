@@ -77,7 +77,7 @@ that the user has not approved yet.
 | 3 Checklists | `phase-03-checklists.md` | Done (2026-12-21) | |
 | 4 Formatting | `phase-04-formatting.md` | Next | Decision 7 |
 | 5 Order and many at once | `phase-05-order.md` | Not started | Decision 14 |
-| 6 Search | `phase-06-search.md` | Not started | Decision 15 |
+| 6 Search | `phase-06-search.md` | Done (2026-12-22) | Replace keeping bold, with Phase 4 |
 | 7 Reminders | `phase-07-reminders.md` | Not started | Decision 17 |
 | 8 Images, video and files | `phase-08-files.md` | Not started | |
 | 9 History and undo | `phase-09-history.md` | Not started | Decision 16 |

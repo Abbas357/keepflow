@@ -34,8 +34,12 @@ notes, and checklists. Formatting comes with Phase 4.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
   30 days, then is gone for good on every device. Restore puts it back where it was, or in the
   nearest place above it that is still there.
-- **Search** in the top bar finds categories by name and notes that have every word typed, in
-  their lines or items, where you are and everything under it, or everywhere.
+- **Search** in the top bar finds categories by name and notes that have every word typed,
+  archived ones too, where you are and everything under it, or everywhere. `"to buy"` finds
+  words together and `-milk` leaves a word out; capitals, accents and Urdu vowel marks do not
+  matter. Matches are marked, on the card and in the opened note. Chips narrow by colour, list,
+  pinned, archived, trash, when edited and who wrote it. It works offline, on the device alone.
+- **Find and replace** inside a note (Ctrl+F, Ctrl+H, or More on a phone), with Undo.
 - **Sharing:** a top category is shared, with everything in it, by Gmail address or QR code,
   as Can edit or View only.
 - **Backup and restore** to a file, notes included; **cloud sync** after Sign in with Google,

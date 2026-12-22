@@ -77,7 +77,7 @@ decisions they belong to.
   Archive, Trash) is shown in numbered pages of 100, with Next and Back and where the person
   is ("101 to 200 of 340"). Pinned notes come first, so they are on page 1. Category tiles
   are not paged.
-- [ ] **15. Search that finds it.** Every word of every note, checklist items, captions, file
+- [x] **15. Search that finds it.** Every word of every note, checklist items, captions, file
   names and category names included; archived notes too, marked as such; the match shown in
   the result. Filters: colour, has a list, has a file, has a reminder, who wrote it. Find
   inside an open note with Ctrl+F. Where it looks is decision 25.

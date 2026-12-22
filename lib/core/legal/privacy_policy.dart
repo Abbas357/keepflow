@@ -15,7 +15,7 @@ class PolicySection {
   });
 }
 
-const privacyUpdated = '21 December 2026';
+const privacyUpdated = '22 December 2026';
 const privacyEmails = ['abbaskhan357@gmail.com', 'azaz.hussain619@gmail.com'];
 const privacyUrl = 'https://abbas357.github.io/keepflow/privacy/';
 const deleteAccountUrl = 'https://abbas357.github.io/keepflow/delete-account/';
@@ -43,6 +43,7 @@ const privacySections = <PolicySection>[
       'A note you are typing that is not saved yet, kept with your settings so it is not lost if the app closes.',
       'Your name, if you enter it. If you sign in, it is shown to the people you share with, as described below.',
       'Your settings, such as the theme and the order of the tiles on your home screen.',
+      'Your last ten searches, so you can use them again. You can remove them, and they are never sent anywhere.',
     ],
     outro: 'Backup files are saved only where you choose.',
   ),

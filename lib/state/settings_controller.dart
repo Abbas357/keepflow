@@ -150,6 +150,23 @@ class SettingsController extends ChangeNotifier {
   bool get notesAsList => _prefs.getBool(_kListView) ?? false;
   Future<void> setNotesAsList(bool v) => _set(_prefs.setBool(_kListView, v));
 
+  static const _kSearches = 'recent_searches';
+  static const _maxSearches = 10;
+
+  /// What was searched for on this device, the latest first. It goes nowhere else.
+  List<String> get recentSearches => _prefs.getStringList(_kSearches) ?? const [];
+
+  Future<void> addSearch(String query) {
+    final q = query.trim();
+    if (q.isEmpty) return Future.value();
+    final others = recentSearches.where((s) => s.toLowerCase() != q.toLowerCase());
+    return _set(_prefs.setStringList(_kSearches, [q, ...others].take(_maxSearches).toList()));
+  }
+
+  Future<void> removeSearch(String query) =>
+      _set(_prefs.setStringList(_kSearches, [...recentSearches.where((s) => s != query)]));
+  Future<void> clearSearches() => _set(_prefs.remove(_kSearches));
+
   static const _kDraft = 'note_draft:';
 
   /// Edits not yet in the database, by note id: one key each, so two notes open one after the other never wipe

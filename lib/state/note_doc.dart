@@ -184,6 +184,15 @@ class DocSave {
   }
 }
 
+/// A block's text (or the title's, under [NoteDoc.titleFocus]) before and after a replace, for its Undo.
+class Swap {
+  final String id;
+  final String before;
+  final String after;
+
+  const Swap(this.id, this.before, this.after);
+}
+
 /// What a merge changed on screen.
 class Merged {
   /// Blocks whose text is new here, by id.
@@ -338,6 +347,47 @@ class NoteDoc {
     _titleEdited = DateTime.now();
     _words = true;
   }
+
+  /// Puts [by] in place of each of [found]: a block's id (or [titleFocus]) and a start and an end in its text, in
+  /// order. All of them or, when a line would grow past its limit, none.
+  List<Swap> replace(List<(String, int, int)> found, String by) {
+    final spots = <String, List<(int, int)>>{};
+    for (final (id, start, end) in found) {
+      (spots[id] ??= []).add((start, end));
+    }
+    final swaps = <Swap>[];
+    for (final MapEntry(key: id, value: at) in spots.entries) {
+      final i = indexOf(id);
+      if (id != titleFocus && i < 0) continue;
+      final before = id == titleFocus ? title : blocks[i].text;
+      final out = StringBuffer();
+      var from = 0;
+      for (final (start, end) in at) {
+        out
+          ..write(before.substring(from, start))
+          ..write(by);
+        from = end;
+      }
+      out.write(before.substring(from));
+      if (out.length > maxChars) throw id == titleFocus ? titleTooLong : tooLong;
+      swaps.add(Swap(id, before, out.toString()));
+    }
+    for (final s in swaps) {
+      _put(s.id, s.after);
+    }
+    return swaps;
+  }
+
+  /// Undo of [replace]. A line changed again since is left as it is now.
+  void undoReplace(List<Swap> swaps) {
+    for (final s in swaps) {
+      final i = indexOf(s.id);
+      final now = s.id == titleFocus ? title : (i < 0 ? null : blocks[i].text);
+      if (now == s.after) _put(s.id, s.before);
+    }
+  }
+
+  void _put(String id, String text) => id == titleFocus ? setTitle(text) : setText(indexOf(id), text);
 
   void setText(int i, String text) {
     if (text.length > maxChars) throw tooLong;

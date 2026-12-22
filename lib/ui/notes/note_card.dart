@@ -9,6 +9,8 @@ import '../../core/utils/responsive.dart';
 import '../../core/utils/text_direction.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../../state/search.dart';
+import '../widgets/marked_text.dart';
 
 /// One note in a list: its title and first lines, in its colour.
 class NoteCard extends StatefulWidget {
@@ -27,6 +29,9 @@ class NoteCard extends StatefulWidget {
   /// A tap on an item's box, without opening the note; null where a note cannot be changed, as in the trash.
   final ValueChanged<CardLine>? onTick;
 
+  /// Marked where it is found, in search results.
+  final SearchQuery query;
+
   const NoteCard({
     super.key,
     required this.item,
@@ -37,6 +42,7 @@ class NoteCard extends StatefulWidget {
     this.footer,
     this.onMenu,
     this.onTick,
+    this.query = SearchQuery.none,
   });
 
   static const gridHeight = 176.0;
@@ -75,8 +81,8 @@ class _NoteCardState extends State<NoteCard> {
         if (note.title.trim().isNotEmpty)
           Padding(
             padding: EdgeInsets.only(right: note.pinned ? 20 : 0, bottom: 6),
-            child: Text(
-              note.title,
+            child: Text.rich(
+              markedSpan(tone, note.title, widget.query.ranges(note.title)),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               textDirection: directionOf(note.title, fallback),
@@ -93,10 +99,11 @@ class _NoteCardState extends State<NoteCard> {
               oneLine: widget.asList,
               direction: directionOf(l.text, fallback),
               onTick: canTick ? () => widget.onTick!(l) : null,
+              query: widget.query,
             )
           else
-            Text(
-              l.text,
+            Text.rich(
+              markedSpan(tone, l.text, widget.query.ranges(l.text)),
               maxLines: widget.asList ? 1 : 2,
               overflow: TextOverflow.ellipsis,
               textDirection: directionOf(l.text, fallback),
@@ -226,6 +233,7 @@ class NoteCards extends StatelessWidget {
   final ValueChanged<NoteItem> onOpen;
   final void Function(NoteItem item, Offset? at)? onMenu;
   final void Function(NoteItem item, CardLine line)? onTick;
+  final SearchQuery query;
 
   const NoteCards({
     super.key,
@@ -238,6 +246,7 @@ class NoteCards extends StatelessWidget {
     this.footer,
     this.onMenu,
     this.onTick,
+    this.query = SearchQuery.none,
   });
 
   @override
@@ -280,6 +289,7 @@ class NoteCards extends StatelessWidget {
       onOpen: () => onOpen(i),
       onMenu: onMenu == null ? null : (at) => onMenu!(i, at),
       onTick: onTick == null ? null : (l) => onTick!(i, l),
+      query: query,
     );
     if (asList) {
       return Column(
@@ -377,14 +387,15 @@ class Pager extends StatelessWidget {
 }
 
 /// A page of notes read from the database, read again when anything is written. The last page read stays
-/// on screen meanwhile, so nothing flickers.
+/// on screen meanwhile, so nothing flickers; with [keep] also while another search is read.
 class PagedNotes extends StatefulWidget {
   /// Changes when what is listed changes: another place, page or search.
   final Object what;
   final Future<NotePage> Function() read;
   final Widget Function(BuildContext context, NotePage page) builder;
+  final bool keep;
 
-  const PagedNotes({super.key, required this.what, required this.read, required this.builder});
+  const PagedNotes({super.key, required this.what, required this.read, required this.builder, this.keep = false});
 
   @override
   State<PagedNotes> createState() => _PagedNotesState();
@@ -411,7 +422,7 @@ class _PagedNotesState extends State<PagedNotes> {
   void _read() {
     final key = (widget.what, context.read<AppController>().revision);
     if (key == _readFor) return;
-    if (_readFor is (Object, int) && (_readFor! as (Object, int)).$1 != widget.what) _page = null;
+    if (!widget.keep && _readFor is (Object, int) && (_readFor! as (Object, int)).$1 != widget.what) _page = null;
     _readFor = key;
     final asked = ++_asked;
     widget.read().then(
@@ -458,6 +469,7 @@ class _CardItem extends StatelessWidget {
   final bool oneLine;
   final TextDirection direction;
   final VoidCallback? onTick;
+  final SearchQuery query;
 
   const _CardItem({
     required this.line,
@@ -467,6 +479,7 @@ class _CardItem extends StatelessWidget {
     required this.oneLine,
     required this.direction,
     required this.onTick,
+    required this.query,
   });
 
   @override
@@ -497,8 +510,8 @@ class _CardItem extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(top: 1),
-              child: Text(
-                line.text,
+              child: Text.rich(
+                markedSpan(context.tone, line.text, query.ranges(line.text)),
                 maxLines: oneLine ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 textDirection: direction,

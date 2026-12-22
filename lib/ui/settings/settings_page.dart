@@ -27,6 +27,7 @@ class SettingsPage extends StatelessWidget {
     );
     if (!ok) return;
     await app.repo.wipe();
+    await app.settings.clearSearches();
     await app.reload();
     if (context.mounted) toast(context, 'Everything on this device was erased');
   }

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
+import '../../state/search.dart';
 import 'note_editor.dart';
 
 /// A list with its open note: a page of its own below [Breakpoints.pane], a pane beside the list from there.
@@ -15,6 +16,9 @@ class NoteFrame extends StatelessWidget {
 
   /// Where a note begun here goes.
   final Place? newIn;
+
+  /// The search the note was opened from: it opens at its first match.
+  final SearchQuery? find;
   final VoidCallback onClose;
   final ValueChanged<Place> onGo;
 
@@ -25,6 +29,7 @@ class NoteFrame extends StatelessWidget {
     required this.onClose,
     required this.onGo,
     this.newIn,
+    this.find,
   });
 
   @override
@@ -88,6 +93,7 @@ class NoteFrame extends StatelessWidget {
                       key: ValueKey(id),
                       noteId: id,
                       newIn: newIn,
+                      find: find,
                       pane: wide,
                       onClose: onClose,
                       onGo: onGo,

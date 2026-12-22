@@ -344,7 +344,7 @@ void main() {
 
       app = await open(path);
       final db = app.repo.db;
-      expect(await db.getVersion(), 3);
+      expect(await db.getVersion(), AppDatabase.version);
       for (final t in before.keys) {
         final now = await db.query(t);
         if (t == 'notes') {

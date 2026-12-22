@@ -9,7 +9,7 @@ import '../../services/cloud_sync.dart';
 import '../../state/settings_controller.dart';
 import 'menu_button.dart';
 import 'menu_items.dart';
-import 'menu_search.dart';
+import 'search_keys.dart';
 import 'profile_footer.dart';
 
 export 'menu_button.dart';
@@ -170,7 +170,9 @@ class HomeLink extends StatelessWidget {
             children: [
               BrandMark(size: size),
               const SizedBox(width: 10),
-              Flexible(child: Text('KeepFlow', style: style, overflow: TextOverflow.ellipsis)),
+              Flexible(
+                child: Text('KeepFlow', style: style, overflow: TextOverflow.ellipsis),
+              ),
             ],
           ),
         ),
@@ -216,7 +218,10 @@ class MenuList extends StatelessWidget {
       children: [
         for (final (i, section) in menu.indexed) ...[
           if (collapsed && i > 0)
-            Padding(padding: const EdgeInsets.symmetric(vertical: 9), child: SizedBox(width: 24, child: line)),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: SizedBox(width: 24, child: line),
+            ),
           if (!collapsed) ...[
             if (i > 0) Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 0), child: line),
             if (section.title case final title?)
@@ -266,14 +271,23 @@ class AppMenu extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 12, 8, 8),
             child: Row(
               children: [
-                Expanded(child: HomeLink(style: t.titleLarge, onOpen: close)),
+                Expanded(
+                  child: HomeLink(style: t.titleLarge, onOpen: close),
+                ),
                 IconButton(
-                  tooltip: 'Search menu',
+                  tooltip: 'Search',
                   icon: Icon(Icons.search_rounded, color: c.muted),
-                  onPressed: () => showMenuSearch(context),
+                  onPressed: () {
+                    close();
+                    openSearch(context);
+                  },
                 ),
                 if (!permanent)
-                  IconButton(tooltip: 'Close menu', icon: SidebarIcon(color: c.muted), onPressed: close),
+                  IconButton(
+                    tooltip: 'Close menu',
+                    icon: SidebarIcon(color: c.muted),
+                    onPressed: close,
+                  ),
               ],
             ),
           ),

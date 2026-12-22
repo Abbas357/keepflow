@@ -20,13 +20,16 @@ import '../../data/repositories/note_repository.dart';
 import '../../state/app_controller.dart';
 import '../../state/category_tree.dart';
 import '../../state/note_doc.dart';
+import '../../state/search.dart';
+import '../widgets/marked_text.dart';
+import 'find_bar.dart';
 import 'note_actions.dart';
 
 /// One block's field. The field with the cursor goes with the cursor when lines split or join (see _carry), so
 /// what is typed next never lands in another field: [id] is the block it shows now.
 class _Field {
   String id;
-  final TextEditingController text;
+  final NoteText text;
   final FocusNode focus;
   final GlobalKey key = GlobalKey();
 
@@ -45,6 +48,9 @@ class NoteEditor extends StatefulWidget {
   /// Where a note that is not written yet goes; null to close an id that is not in the database.
   final Place? newIn;
 
+  /// The search it was opened from: it opens at the first match, every match marked.
+  final SearchQuery? find;
+
   /// Beside a list, rather than a page of its own.
   final bool pane;
   final VoidCallback onClose;
@@ -56,6 +62,7 @@ class NoteEditor extends StatefulWidget {
     required this.onClose,
     required this.onGo,
     this.newIn,
+    this.find,
     this.pane = false,
   });
 
@@ -81,7 +88,9 @@ class _NoteEditorState extends State<NoteEditor> {
   /// Still on screen: false from the start of [dispose], where [mounted] is still true.
   bool get _alive => mounted && !_disposed;
 
-  final _title = TextEditingController();
+  final _marks = FindMarks();
+  late final _title = NoteText(_marks);
+  final _titleKey = GlobalKey();
   late final FocusNode _titleFocus = FocusNode(onKeyEvent: _onTitleKey);
   final _fields = <String, _Field>{};
   final _bodyFocus = FocusNode(debugLabel: 'note body');
@@ -117,6 +126,20 @@ class _NoteEditorState extends State<NoteEditor> {
   (String, bool)? _dropAt;
   final _sheetKey = GlobalKey();
 
+  bool _finding = false;
+  bool _replacing = false;
+
+  /// What the search box asked for, until something is typed in the find bar.
+  SearchQuery? _findQuery;
+  int _at = 0;
+  final _findText = TextEditingController();
+  final _byText = TextEditingController();
+  late final _findFocus = FocusNode(onKeyEvent: _onFindKey);
+
+  /// The note as a whole, for its keys while no box in it has the cursor.
+  final _noteFocus = FocusNode(skipTraversal: true);
+  final _byFocus = FocusNode();
+
   Timer? _timer;
   Future<void>? _saving;
   DocSave? _inflight;
@@ -129,6 +152,7 @@ class _NoteEditorState extends State<NoteEditor> {
     super.initState();
     _arrivals = _app.arrivals;
     _app.addListener(_onApp);
+    _app.findAsked.addListener(_askFind);
     _life = AppLifecycleListener(
       onStateChange: (s) {
         if (s != AppLifecycleState.resumed) unawaited(_save());
@@ -136,6 +160,13 @@ class _NoteEditorState extends State<NoteEditor> {
     );
     _titleFocus.addListener(() => _focusChanged(NoteDoc.titleFocus, _titleFocus.hasFocus));
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(NoteEditor old) {
+    super.didUpdateWidget(old);
+    // Opened again from the results, by another search.
+    if (widget.find != old.find && _doc != null) _findFromSearch();
   }
 
   @override
@@ -148,11 +179,17 @@ class _NoteEditorState extends State<NoteEditor> {
   void dispose() {
     _disposed = true;
     _app.removeListener(_onApp);
+    _app.findAsked.removeListener(_askFind);
     _app.closedForTicks(_tickFromCard);
     _life.dispose();
     // Left without closing: by the path, the browser's back, or another note opened in its place.
     if (!_left) unawaited(_leave());
     _title.dispose();
+    _findText.dispose();
+    _byText.dispose();
+    _findFocus.dispose();
+    _noteFocus.dispose();
+    _byFocus.dispose();
     _titleFocus.dispose();
     _bodyFocus.dispose();
     _scroll.dispose();
@@ -192,6 +229,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _title.text = doc.title;
     setState(() => _doc = doc);
     _syncFields();
+    _findFromSearch();
     if (!_readOnly) {
       _app.openForTicks(doc.id, _tickFromCard);
       if (note == null) {
@@ -206,7 +244,7 @@ class _NoteEditorState extends State<NoteEditor> {
     late final _Field f;
     f = _Field(
       b.id,
-      TextEditingController(text: b.text),
+      NoteText(_marks, text: b.text),
       FocusNode(debugLabel: 'block', onKeyEvent: (_, e) => _onBlockKey(f.id, e)),
     );
     f.focus.addListener(() => _focusChanged(f.id, f.focus.hasFocus));
@@ -294,7 +332,10 @@ class _NoteEditorState extends State<NoteEditor> {
     try {
       doc.setTitle(clean);
       if (clean != text) {
-        _title.value = TextEditingValue(text: clean, selection: TextSelection.collapsed(offset: clean.length));
+        _title.value = TextEditingValue(
+          text: clean,
+          selection: TextSelection.collapsed(offset: clean.length),
+        );
       }
     } on LimitProblem catch (p) {
       _title.value = TextEditingValue(
@@ -347,7 +388,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _journal();
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 400), () => unawaited(_save()));
-    if (structure && _alive) setState(() {});
+    if ((structure || _finding) && _alive) setState(() {});
   }
 
   /// What is typed and not written yet waits in the settings, which on the web are written at once: a tab
@@ -489,7 +530,7 @@ class _NoteEditorState extends State<NoteEditor> {
     return f != null && f.text.value.composing.isValid;
   }
 
-  RenderEditable? _render(_Field f) {
+  RenderEditable? _render(GlobalKey key) {
     RenderEditable? found;
     void visit(Element e) {
       if (found != null) return;
@@ -501,13 +542,13 @@ class _NoteEditorState extends State<NoteEditor> {
       e.visitChildElements(visit);
     }
 
-    (f.key.currentContext as Element?)?.visitChildElements(visit);
+    (key.currentContext as Element?)?.visitChildElements(visit);
     return found;
   }
 
   /// Whether the cursor is on the first (or last) line the field shows, wrapped lines counted.
   bool _onEdgeLine(_Field f, {required bool first}) {
-    final r = _render(f);
+    final r = _render(f.key);
     if (r == null) return true;
     final caret = r.getLocalRectForCaret(TextPosition(offset: f.text.selection.extentOffset));
     final edge = r.getLocalRectForCaret(TextPosition(offset: first ? 0 : f.text.text.length));
@@ -756,9 +797,12 @@ class _NoteEditorState extends State<NoteEditor> {
 
   // ------------------------------------------------------------------ lists
 
-  String get _mode => CheckedMode.known(_note?.checkedMode);
+  String get _noteMode => CheckedMode.known(_note?.checkedMode);
 
-  List<ViewRow> _rows() => _doc!.view(_mode, folded: _folded);
+  /// How ticked items show now: while something is looked for, none are hidden or folded away.
+  String get _mode => _finding && _noteMode == CheckedMode.hide ? CheckedMode.bottom : _noteMode;
+
+  List<ViewRow> _rows() => _doc!.view(_mode, folded: _finding ? const {} : _folded);
 
   /// The blocks that show, by index, in the order they show.
   List<int> _shown() => [
@@ -889,6 +933,7 @@ class _NoteEditorState extends State<NoteEditor> {
     if (doc == null || _readOnly) return;
     if (!_alive) return _app.changeNote(doc.id, undo);
     undo(doc);
+    if (_title.text != doc.title) _title.text = doc.title;
     _syncFields();
     _changed(structure: true);
   }
@@ -925,6 +970,172 @@ class _NoteEditorState extends State<NoteEditor> {
     final doc = _doc!;
     items ? doc.everyLineToItem() : doc.itemsToText();
     _changed(structure: true);
+  }
+
+  // ------------------------------------------------------------------ finding
+
+  /// Every match in the note, in the order it shows: a block's id (or the title's), a start and an end.
+  List<(String, int, int)> _found() {
+    final doc = _doc;
+    if (!_finding || doc == null) return const [];
+    return [
+      for (final (a, b) in _title.ranges) (NoteDoc.titleFocus, a, b),
+      for (final id in _shownIds())
+        for (final (a, b) in _fields[id]?.text.ranges ?? const <(int, int)>[]) (id, a, b),
+    ];
+  }
+
+  /// Marks what [query] finds, or, without one, what is typed in the find bar, and goes to the first match.
+  void _find([SearchQuery? query]) {
+    final what = _findText.text;
+    _findQuery = query;
+    _marks.find = query != null ? query.ranges : (text) => findIn(text, what);
+    setState(() {
+      _finding = true;
+      _at = 0;
+    });
+    _showMatch();
+  }
+
+  void _findFromSearch() {
+    final q = widget.find;
+    if (q == null || q.want.isEmpty) return;
+    _findText.text = q.raw.trim();
+    // Replacing is for one text, and this may be several words.
+    _replacing = false;
+    _find(q);
+  }
+
+  void _askFind({bool replace = false}) {
+    if (_doc == null || !_alive) return;
+    final field = _focused == NoteDoc.titleFocus ? _title : _fields[_focused]?.text;
+    final sel = field?.selection;
+    final chosen = field == null || sel == null || !sel.isValid || sel.isCollapsed ? '' : sel.textInside(field.text);
+    _clearBlocks();
+    if (chosen.trim().isNotEmpty) _findText.text = chosen;
+    if (!_finding || chosen.trim().isNotEmpty) _find();
+    if (chosen.trim().isNotEmpty) {
+      final id = _focused;
+      final start = sel!.start;
+      _at = math.max(0, _found().indexWhere((m) => m.$1 == id && m.$2 == start));
+    }
+    if (replace && !_replacing) _toggleReplace();
+    _findFocus.requestFocus();
+    _findText.selection = TextSelection(baseOffset: 0, extentOffset: _findText.text.length);
+  }
+
+  /// The cursor goes to the match the person was at, if they were typing in the bar.
+  void _closeFind() {
+    final found = _found();
+    final here = found.isEmpty ? null : found[_at.clamp(0, found.length - 1)];
+    final typing = _findFocus.hasFocus || _byFocus.hasFocus;
+    final place = _cursorPlace;
+    _marks
+      ..find = null
+      ..now = null;
+    setState(() {
+      _finding = _replacing = false;
+      _findQuery = null;
+    });
+    if (typing && here != null && !_readOnly) {
+      final (id, start, end) = here;
+      final field = id == NoteDoc.titleFocus ? _title : _fields[id]?.text;
+      if (id == NoteDoc.titleFocus) {
+        _titleFocus.requestFocus();
+      } else if (_shownIds().contains(id)) {
+        _focusAt(Caret(_doc!.indexOf(id), start));
+      } else {
+        _bodyFocus.requestFocus();
+        return;
+      }
+      field?.selection = TextSelection(baseOffset: start, extentOffset: end);
+      return;
+    }
+    // Esc closes the note next, so the keys stay with it.
+    if (typing) _bodyFocus.requestFocus();
+    _keepCursorShown(place);
+  }
+
+  void _step(int by) {
+    final n = _found().length;
+    if (n == 0) return;
+    setState(() => _at = (_at.clamp(0, n - 1) + by) % n);
+    _showMatch();
+  }
+
+  /// Scrolls to the match the person is at, wherever it is in its line.
+  void _showMatch() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_alive) return;
+      final found = _found();
+      if (found.isEmpty) return;
+      final (id, start, _) = found[_at.clamp(0, found.length - 1)];
+      final key = id == NoteDoc.titleFocus ? _titleKey : _fields[id]?.key;
+      final r = key == null ? null : _render(key);
+      if (r == null || !r.hasSize) return;
+      final still = MediaQuery.disableAnimationsOf(context);
+      r.showOnScreen(
+        rect: r.getLocalRectForCaret(TextPosition(offset: start)).inflate(64),
+        duration: still ? Duration.zero : const Duration(milliseconds: 160),
+      );
+    });
+  }
+
+  KeyEventResult _onFindKey(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    if (_findText.value.composing.isValid) return KeyEventResult.ignored;
+    if (e.logicalKey != LogicalKeyboardKey.enter && e.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    _step(HardwareKeyboard.instance.isShiftPressed ? -1 : 1);
+    return KeyEventResult.handled;
+  }
+
+  /// Replacing is for text as typed: a search of several words becomes the one the person is at.
+  void _toggleReplace() {
+    if (!_replacing && _findQuery != null) {
+      final found = _found();
+      final (id, start, end) = found.isEmpty ? ('', 0, 0) : found[_at.clamp(0, found.length - 1)];
+      final text = id == NoteDoc.titleFocus ? _title.text : _fields[id]?.text.text ?? '';
+      if (end > 0) _findText.text = text.substring(start, end);
+      _find();
+      _at = math.max(0, _found().indexWhere((m) => m.$1 == id && m.$2 == start));
+    }
+    setState(() => _replacing = !_replacing);
+  }
+
+  bool _replace(List<(String, int, int)> what, String message) {
+    final List<Swap> swaps;
+    try {
+      swaps = _doc!.replace(what, _byText.text);
+    } on LimitProblem catch (p) {
+      _tell(p.message);
+      return false;
+    }
+    if (_title.text != _doc!.title) _title.text = _doc!.title;
+    _syncFields();
+    _changed(structure: true);
+    _undoable(message, (d) => d.undoReplace(swaps));
+    return true;
+  }
+
+  void _replaceOne() {
+    final found = _found();
+    if (found.isEmpty) return;
+    final at = _at.clamp(0, found.length - 1);
+    final (id, start, _) = found[at];
+    if (!_replace([found[at]], 'Replaced')) return;
+    // On to the next one, past any match inside the words just put in.
+    final end = start + _byText.text.length;
+    final next = _found().indexed.where((m) => m.$1 >= at && !(m.$2.$1 == id && m.$2.$2 < end)).firstOrNull;
+    setState(() => _at = next?.$1 ?? 0);
+    _showMatch();
+  }
+
+  void _replaceAll() {
+    final found = _found();
+    if (found.isEmpty) return;
+    if (_replace(found, '${plural(found.length, 'match', 'matches')} replaced')) setState(() => _at = 0);
   }
 
   // ------------------------------------------------------------------ dragging
@@ -981,7 +1192,11 @@ class _NoteEditorState extends State<NoteEditor> {
     final key = e.logicalKey;
     if (key == LogicalKeyboardKey.escape) {
       if (_blocks != null) return KeyEventResult.ignored;
-      unawaited(_close());
+      _finding ? _closeFind() : unawaited(_close());
+      return KeyEventResult.handled;
+    }
+    if (_ctrl && !_readOnly && key == LogicalKeyboardKey.keyH && !HardwareKeyboard.instance.isShiftPressed) {
+      _askFind(replace: true);
       return KeyEventResult.handled;
     }
     // A note begun here has no row yet: each action writes it first (see _written).
@@ -1132,14 +1347,37 @@ class _NoteEditorState extends State<NoteEditor> {
     final note = _note;
     final swatch = note?.color == null ? null : tone.swatch(note!.color);
     final background = swatch?.fill ?? scheme.surface;
+    final found = _found();
+    final at = found.isEmpty ? 0 : _at.clamp(0, found.length - 1);
+    final here = found.isEmpty ? null : found[at];
+    final field = here == null ? null : (here.$1 == NoteDoc.titleFocus ? _title : _fields[here.$1]?.text);
+    _marks.now = field == null ? null : (field, here!.$2);
 
     final body = doc == null
         ? const Center(child: CircularProgressIndicator())
         : Focus(
+            focusNode: _noteFocus,
             onKeyEvent: _onKey,
             child: Column(
               children: [
                 _bar(context, doc),
+                if (_finding)
+                  FindBar(
+                    find: _findText,
+                    findFocus: _findFocus,
+                    by: _byText,
+                    byFocus: _byFocus,
+                    count: found.length,
+                    at: at,
+                    replacing: _replacing,
+                    onReplacing: _readOnly ? null : _toggleReplace,
+                    onText: _find,
+                    onStep: _step,
+                    onReplace: _replaceOne,
+                    onReplaceAll: _replaceAll,
+                    onClose: _closeFind,
+                    onLeave: _noteFocus.requestFocus,
+                  ),
                 Expanded(child: _sheet(context, doc, swatch)),
                 if (!_readOnly) _tools(context, doc),
                 _foot(context, doc),
@@ -1150,7 +1388,9 @@ class _NoteEditorState extends State<NoteEditor> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) unawaited(_close());
+        if (popped) return;
+        // Back from a search result goes back to the results.
+        _finding && _findQuery == null ? _closeFind() : unawaited(_close());
       },
       child: Material(
         color: background,
@@ -1188,7 +1428,15 @@ class _NoteEditorState extends State<NoteEditor> {
           );
 
     final trashed = note?.trashedAt != null;
+    final find = IconButton(
+      tooltip: 'Find in note (Ctrl+F)',
+      onPressed: _askFind,
+      icon: const Icon(Icons.find_in_page_outlined),
+    );
+    // A phone has no room for every button.
+    final narrow = context.isPhone && !_readOnly;
     final actions = <Widget>[
+      if (!narrow) find,
       if (trashed && (_app.tree.account(doc.accountId)?.canEdit ?? false)) ...[
         TextButton.icon(onPressed: _restore, icon: const Icon(Icons.restore_rounded), label: const Text('Restore')),
         IconButton(
@@ -1208,11 +1456,12 @@ class _NoteEditorState extends State<NoteEditor> {
           onPressed: _colour,
           icon: const Icon(Icons.palette_outlined),
         ),
-        IconButton(
-          tooltip: 'Move to (${NoteKeys.move})',
-          onPressed: _move,
-          icon: const Icon(Icons.drive_file_move_outline),
-        ),
+        if (!narrow)
+          IconButton(
+            tooltip: 'Move to (${NoteKeys.move})',
+            onPressed: _move,
+            icon: const Icon(Icons.drive_file_move_outline),
+          ),
         IconButton(
           tooltip: '${note?.archivedAt == null ? 'Archive' : 'Unarchive'} (${NoteKeys.archive})',
           onPressed: _archive,
@@ -1223,6 +1472,22 @@ class _NoteEditorState extends State<NoteEditor> {
           onPressed: _delete,
           icon: const Icon(Icons.delete_outline_rounded),
         ),
+        if (narrow)
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'More',
+            onSelected: (act) => act(),
+            itemBuilder: (_) => [
+              for (final (act, icon, label) in <(VoidCallback, IconData, String)>[
+                (_askFind, Icons.find_in_page_outlined, 'Find in note'),
+                (() => _askFind(replace: true), Icons.find_replace_rounded, 'Replace'),
+                (() => unawaited(_move()), Icons.drive_file_move_outline, 'Move to'),
+              ])
+                PopupMenuItem(
+                  value: act,
+                  child: ListTile(leading: Icon(icon), title: Text(label)),
+                ),
+            ],
+          ),
       ],
     ];
 
@@ -1284,6 +1549,7 @@ class _NoteEditorState extends State<NoteEditor> {
     final title = ValueListenableBuilder<TextEditingValue>(
       valueListenable: _title,
       builder: (context, v, _) => TextField(
+        key: _titleKey,
         controller: _title,
         focusNode: _titleFocus,
         readOnly: _readOnly,
@@ -1404,10 +1670,7 @@ class _NoteEditorState extends State<NoteEditor> {
       lines.add(
         Padding(
           padding: const EdgeInsets.only(top: 10),
-          child: Text(
-            '${plural(hidden, 'ticked item')} hidden',
-            style: t.labelLarge?.copyWith(color: hint),
-          ),
+          child: Text('${plural(hidden, 'ticked item')} hidden', style: t.labelLarge?.copyWith(color: hint)),
         ),
       );
     }
@@ -1474,7 +1737,7 @@ class _NoteEditorState extends State<NoteEditor> {
     final target = _target;
     final one = target.length == 1 ? target.single : null;
     final item = one != null && doc.blocks[one].isItem;
-    final mode = _mode;
+    final mode = _noteMode;
     final (ticked, items) = doc.tally;
     final phone = context.isPhone;
     IconButton button(String tip, IconData icon, VoidCallback? onPressed) => IconButton(
@@ -1483,18 +1746,21 @@ class _NoteEditorState extends State<NoteEditor> {
       visualDensity: phone ? VisualDensity.standard : VisualDensity.compact,
       onPressed: onPressed,
     );
-    PopupMenuItem<void Function()> act(void Function() run, bool on, IconData icon, String label) =>
-        PopupMenuItem(
-          value: run,
-          enabled: on,
-          child: ListTile(enabled: on, leading: Icon(icon), title: Text(label)),
-        );
+    PopupMenuItem<void Function()> act(void Function() run, bool on, IconData icon, String label) => PopupMenuItem(
+      value: run,
+      enabled: on,
+      child: ListTile(enabled: on, leading: Icon(icon), title: Text(label)),
+    );
     return TextFieldTapRegion(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(
           children: [
-            button('Checkbox (Ctrl+Shift+C)', Icons.check_box_outlined, target.isEmpty ? null : () => _toggleItems(target)),
+            button(
+              'Checkbox (Ctrl+Shift+C)',
+              Icons.check_box_outlined,
+              target.isEmpty ? null : () => _toggleItems(target),
+            ),
             button('Indent (Tab)', Icons.format_indent_increase_rounded, item ? () => _indent(one, 1) : null),
             button('Outdent (Shift+Tab)', Icons.format_indent_decrease_rounded, item ? () => _indent(one, -1) : null),
             button('Move up (Alt+Up)', Icons.arrow_upward_rounded, one == null ? null : () => _moveLine(one, up: true)),
@@ -1515,11 +1781,7 @@ class _NoteEditorState extends State<NoteEditor> {
                   (CheckedMode.bottom, 'Move to the bottom'),
                   (CheckedMode.hide, 'Hide'),
                 ])
-                  CheckedPopupMenuItem(
-                    value: () => unawaited(_setMode(m)),
-                    checked: mode == m,
-                    child: Text(label),
-                  ),
+                  CheckedPopupMenuItem(value: () => unawaited(_setMode(m)), checked: mode == m, child: Text(label)),
                 const PopupMenuDivider(),
                 act(_untickAll, ticked > 0, Icons.remove_done_rounded, 'Untick all'),
                 act(_deleteTicked, ticked > 0, Icons.delete_sweep_outlined, 'Delete ticked'),
@@ -1738,11 +2000,7 @@ class _LineState extends State<_Line> {
         cursor: SystemMouseCursors.grab,
         child: Tooltip(
           message: 'Drag to move',
-          child: SizedBox(
-            width: 22,
-            height: 31,
-            child: Icon(Icons.drag_indicator_rounded, size: 18, color: w.muted),
-          ),
+          child: SizedBox(width: 22, height: 31, child: Icon(Icons.drag_indicator_rounded, size: 18, color: w.muted)),
         ),
       ),
     );
@@ -1820,7 +2078,9 @@ class _TickedLine extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 2),
       child: DecoratedBox(
-        decoration: BoxDecoration(border: Border(top: BorderSide(color: color.withValues(alpha: 0.3)))),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: color.withValues(alpha: 0.3))),
+        ),
         child: Align(
           alignment: AlignmentDirectional.centerStart,
           child: Tooltip(

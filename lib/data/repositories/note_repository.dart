@@ -1,8 +1,10 @@
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../core/utils/days.dart';
+import '../../core/utils/fold.dart';
 import '../models/models.dart';
 import '../../state/note_doc.dart';
+import '../../state/search.dart';
 import 'app_repository.dart';
 
 /// Notes and their blocks. Every write here is local; the outbox triggers queue it for the cloud.
@@ -72,18 +74,32 @@ class NoteRepository {
     return ('n.account_id = ? AND n.category_id IN (SELECT id FROM live)', [scope.accountId]);
   }
 
-  Future<NotePage> _page(String sql, List<Object?> args, String countSql, List<Object?> countArgs, int page) async {
+  /// With a [query], a note's lines are those it finds, where it finds any.
+  Future<NotePage> _page(
+    String sql,
+    List<Object?> args,
+    String countSql,
+    List<Object?> countArgs,
+    int page, {
+    SearchQuery query = SearchQuery.none,
+  }) async {
     final total = _firstInt(await db.rawQuery(countSql, countArgs));
     final pages = total == 0 ? 1 : (total + NotePage.size - 1) ~/ NotePage.size;
     final at = page.clamp(1, pages);
     final rows = await db.rawQuery('$sql LIMIT ${NotePage.size} OFFSET ${(at - 1) * NotePage.size}', args);
     final notes = rows.map(Note.fromRow).toList();
-    final lines = await _previews(notes);
+    final matching = await _matching(notes, query);
+    final others = [
+      for (final n in notes)
+        if (!matching.containsKey(n.id)) n,
+    ];
+    final previews = await _previews(others);
+    final lines = {...matching, for (final (i, n) in others.indexed) n.id: previews[i]};
     final tallies = await _tallies(notes);
     return NotePage(
       [
-        for (final (i, n) in notes.indexed)
-          NoteItem(n, lines[i], items: tallies[n.id]?.$2 ?? 0, ticked: tallies[n.id]?.$1 ?? 0),
+        for (final n in notes)
+          NoteItem(n, lines[n.id]!, items: tallies[n.id]?.$2 ?? 0, ticked: tallies[n.id]?.$1 ?? 0),
       ],
       total,
       at,
@@ -111,16 +127,19 @@ class NoteRepository {
       for (final r in results)
         [
           for (final row in (r as List).cast<Map<String, Object?>>())
-            CardLine(
-              row['id'] as String,
-              row['text'] as String? ?? '',
-              kind: row['kind'] as String? ?? BlockKind.text,
-              checked: (row['checked'] as int? ?? 0) == 1,
-              indent: row['indent'] as int? ?? 0,
-            ),
+            _cardLine(row, row['text'] as String? ?? ''),
         ],
     ];
   }
+
+  /// [indented] false for a line shown apart from those above it.
+  static CardLine _cardLine(Map<String, Object?> row, String text, {bool indented = true}) => CardLine(
+    row['id'] as String,
+    text,
+    kind: row['kind'] as String? ?? BlockKind.text,
+    checked: (row['checked'] as int? ?? 0) == 1,
+    indent: indented ? row['indent'] as int? ?? 0 : 0,
+  );
 
   /// How many items each note holds and how many are ticked, by note id: (ticked, items).
   Future<Map<String, (int, int)>> _tallies(List<Note> notes) async {
@@ -176,42 +195,155 @@ class NoteRepository {
     );
   }
 
-  /// SQLite's lower() folds only A to Z, so a word is folded the same way: other letters must match as typed.
-  static String fold(String s) => String.fromCharCodes(s.codeUnits.map((c) => c >= 65 && c <= 90 ? c + 32 : c));
+  /// Writes the words of the notes that have none in `note_search`: all of them once, then those changed since.
+  /// A few at a time, so a note being saved never waits long.
+  Future<void> fillSearch() async {
+    const some = 100;
+    for (var got = some; got == some;) {
+      got = await db.transaction((txn) async {
+        final rows = await txn.rawQuery(
+          '''SELECT n.id, n.title FROM notes n LEFT JOIN note_search s ON s.note_id = n.id
+             WHERE s.note_id IS NULL AND n.deleted_at IS NULL LIMIT $some''',
+        );
+        if (rows.isEmpty) return 0;
+        final ids = [for (final r in rows) r['id'] as String];
+        final lines = <String, StringBuffer>{};
+        for (final b in await txn.rawQuery(
+          '''SELECT note_id, text FROM note_blocks WHERE note_id IN (${_marks(ids.length)}) AND deleted_at IS NULL
+             ORDER BY note_id, position, id''',
+          ids,
+        )) {
+          (lines[b['note_id'] as String] ??= StringBuffer())
+            ..write('\n')
+            ..write(foldWords(b['text'] as String? ?? '').text);
+        }
+        final batch = txn.batch();
+        for (final r in rows) {
+          final title = foldWords(r['title'] as String? ?? '').text;
+          batch.insert('note_search', {'note_id': r['id'], 'title': title, 'words': '$title${lines[r['id']] ?? ''}'});
+        }
+        await batch.commit(noResult: true);
+        return rows.length;
+      });
+    }
+  }
 
-  /// The words searched for, each once. A long paste is searched by its first [maxWords]: each word is two
-  /// parameters, and SQLite on older phones takes no more than 999.
-  static List<String> words(String query) => {
-    for (final w in query.trim().split(RegExp(r'\s+')))
-      if (w.isNotEmpty) fold(w),
-  }.take(maxWords).toList();
+  /// Notes in [scope] and everything under it that [query] and [filter] ask for, archived ones too: those with a
+  /// match in the title first, then the last edited. Each comes with the lines that match. [edited]: the moments
+  /// they were edited between, the second not included.
+  Future<NotePage> search(
+    Place scope,
+    String query, {
+    SearchFilter filter = SearchFilter.none,
+    (DateTime, DateTime)? edited,
+    int page = 1,
+  }) async {
+    final q = SearchQuery.parse(query);
+    if (q.isEmpty && filter.isEmpty) return NotePage.empty;
+    if (!q.isEmpty) await fillSearch();
 
-  static const maxWords = 32;
+    final where = <String>['n.deleted_at IS NULL'];
+    final args = <Object?>[];
+    var live = '';
+    if (filter.trashed && scope.isHome) {
+      // As the Trash lists them: a note deleted by itself stays there when its category is deleted too.
+      where.add('n.account_id IN (SELECT id FROM accounts WHERE trashed_at IS NULL AND deleted_at IS NULL)');
+    } else {
+      final (sql, liveArgs) = _liveCategories(scope);
+      final (within, withinArgs) = _within(scope);
+      live = sql;
+      args.addAll([...liveArgs, ...withinArgs]);
+      where.add(within);
+    }
+    void need(String sql, [List<Object?> values = const []]) {
+      where.add(sql);
+      args.addAll(values);
+    }
 
-  /// Notes in [scope] and everything under it whose title or text holds every word of [query], archived ones too.
-  Future<NotePage> search(Place scope, String query, {int page = 1}) {
-    final ws = words(query);
-    if (ws.isEmpty) return Future.value(NotePage.empty);
-    final (live, liveArgs) = _liveCategories(scope);
-    final (within, withinArgs) = _within(scope);
-    final match = [
-      for (final _ in ws)
-        '''(instr(lower(n.title), ?) > 0 OR EXISTS (SELECT 1 FROM note_blocks b
-             WHERE b.note_id = n.id AND b.deleted_at IS NULL AND instr(lower(b.text), ?) > 0))''',
-    ].join(' AND ');
-    final where = '$within AND n.deleted_at IS NULL AND n.trashed_at IS NULL AND $match';
-    final args = [
-      ...liveArgs,
-      ...withinArgs,
-      for (final w in ws) ...[w, w],
-    ];
+    need(filter.trashed ? 'n.trashed_at IS NOT NULL' : 'n.trashed_at IS NULL');
+    if (filter.archived) need('n.archived_at IS NOT NULL');
+    if (filter.pinned) need('n.pinned = 1');
+    if (filter.color case (final name,)) need('n.color IS ?', [name]);
+    if (filter.writtenBy case final who?) need('n.created_by = ?', [who]);
+    if (edited case (final from, final to)) need('n.edited_at >= ? AND n.edited_at < ?', [toIso(from), toIso(to)]);
+    if (filter.hasList) {
+      need(
+        'EXISTS (SELECT 1 FROM note_blocks b WHERE b.note_id = n.id AND b.deleted_at IS NULL AND b.kind = ?)',
+        [BlockKind.check],
+      );
+    }
+    for (final t in q.want) {
+      need('instr(s.words, ?) > 0', [t.needle]);
+    }
+    for (final t in q.without) {
+      need('instr(s.words, ?) = 0', [t.needle]);
+    }
+
+    final from = '''FROM notes n ${q.isEmpty ? '' : 'JOIN note_search s ON s.note_id = n.id'}
+      WHERE ${where.join(' AND ')}''';
+    final inTitle = q.want.isEmpty ? '' : '(${[for (final _ in q.want) 'instr(s.title, ?) > 0'].join(' OR ')}) DESC, ';
     return _page(
-      '$live SELECT n.* FROM notes n WHERE $where ORDER BY n.archived_at IS NOT NULL, n.edited_at DESC, n.id',
-      args,
-      '$live SELECT COUNT(*) FROM notes n WHERE $where',
+      '$live SELECT n.* $from ORDER BY ${inTitle}n.edited_at DESC, n.id',
+      [...args, for (final t in q.want) t.needle],
+      '$live SELECT COUNT(*) $from',
       args,
       page,
+      query: q,
     );
+  }
+
+  /// How many matching lines a card shows.
+  static const _matchLines = 3;
+
+  /// Android reads no row over about 1 MB, and a note may be longer: its words are read in pieces.
+  static const _piece = 200000;
+
+  /// The lines of each note that [q] finds, ticked ones too: the first for each word, then the next ones. A note
+  /// with none (its title matches, or nothing was asked for by word) is not in the map.
+  Future<Map<String, List<CardLine>>> _matching(List<Note> notes, SearchQuery q) async {
+    if (notes.isEmpty || q.want.isEmpty) return const {};
+    final batch = db.batch();
+    final of = <String>[];
+    for (final r in await db.rawQuery(
+      '''SELECT note_id, substr(words, 1, $_piece) AS words, length(words) AS size FROM note_search
+         WHERE note_id IN (${_marks(notes.length)})''',
+      [for (final n in notes) n.id],
+    )) {
+      final words = StringBuffer(r['words'] as String);
+      for (var from = _piece; from < (r['size'] as int); from += _piece) {
+        final more = await db.rawQuery(
+          'SELECT substr(words, ?, $_piece) AS words FROM note_search WHERE note_id = ?',
+          [from + 1, r['note_id']],
+        );
+        if (more.isNotEmpty) words.write(more.first['words']);
+      }
+      // The first line is the title; the others are the blocks, in order.
+      final lines = words.toString().split('\n');
+      final picked = <int>{};
+      for (final t in q.want) {
+        final k = lines.indexWhere((l) => l.contains(t.needle), 1);
+        if (k > 0 && picked.length < _matchLines) picked.add(k - 1);
+      }
+      for (var k = 1; k < lines.length && picked.length < _matchLines; k++) {
+        if (q.want.any((t) => lines[k].contains(t.needle))) picked.add(k - 1);
+      }
+      for (final k in picked.toList()..sort()) {
+        of.add(r['note_id'] as String);
+        batch.rawQuery(
+          '''SELECT id, kind, text, checked, indent FROM note_blocks
+             WHERE note_id = ? AND deleted_at IS NULL ORDER BY position, id LIMIT 1 OFFSET ?''',
+          [r['note_id'], k],
+        );
+      }
+    }
+    if (of.isEmpty) return const {};
+    final out = <String, List<CardLine>>{};
+    for (final (i, r) in (await batch.commit()).indexed) {
+      for (final row in (r as List).cast<Map<String, Object?>>()) {
+        (out[of[i]] ??= []).add(_cardLine(row, snippet(row['text'] as String? ?? '', q), indented: false));
+      }
+    }
+    return out;
   }
 
   /// How many notes show directly in each place, by (account, category). Sums over the tree are the caller's.

@@ -1,5 +1,6 @@
 import '../data/models/models.dart';
 import 'positions.dart';
+import 'search.dart';
 
 /// One step of a path: a top category, or a sub-category inside it.
 class Crumb {
@@ -132,18 +133,16 @@ class CategoryTree {
     return out;
   }
 
-  /// Categories whose name holds [query], in [p] and everything under it. On Home that is every category, the top ones too. Names that start with it come first.
+  /// Categories whose name has what [query] asks for, in [p] and everything under it. On Home that is every category, the top ones too. Names that start with it come first.
   List<SearchHit> search(Place p, String query) {
-    final q = fold(query);
-    if (q.isEmpty) return const [];
+    final q = SearchQuery.parse(query);
+    if (q.want.isEmpty) return const [];
     final hits = <SearchHit>[];
     final later = <SearchHit>[];
     void consider(Place place, String name, String? icon, String? color) {
-      final n = fold(name);
-      final at = n.indexOf(q);
-      if (at < 0) return;
+      if (!q.matches(name)) return;
       final hit = SearchHit(place, name, icon, color, path(place));
-      (at == 0 ? hits : later).add(hit);
+      (q.ranges(name).first.$1 == 0 ? hits : later).add(hit);
     }
 
     if (p.isHome) {

@@ -5,7 +5,7 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 3;
+  static const version = 4;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
@@ -43,6 +43,7 @@ class AppDatabase {
     if (from < 1) _shell(batch);
     if (from < 2 && to >= 2) _notes(batch);
     if (from < 3 && to >= 3) _checklists(batch);
+    if (from < 4 && to >= 4) _search(batch);
     await batch.commit(noResult: true);
   }
 
@@ -163,6 +164,31 @@ class AppDatabase {
   /// Where a note's ticked items show: in place, at the bottom of their list, or not at all.
   static void _checklists(Batch batch) {
     batch.execute("ALTER TABLE notes ADD COLUMN checked_mode TEXT NOT NULL DEFAULT 'stay'");
+  }
+
+  /// What search reads: a note's words folded, its title and then each block on a line of its own. This device's own,
+  /// never synced nor backed up. A change to a note takes its row away, and the next search writes it again
+  /// (NoteRepository.fillSearch), so a row that is there is never out of date.
+  static void _search(Batch batch) {
+    batch.execute('''
+      CREATE TABLE note_search (
+        note_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        words TEXT NOT NULL
+      )''');
+    for (final (table, event, ids) in [
+      ('notes', 'UPDATE OF title, deleted_at', 'NEW.id'),
+      ('notes', 'DELETE', 'OLD.id'),
+      ('note_blocks', 'INSERT', 'NEW.note_id'),
+      ('note_blocks', 'UPDATE OF note_id, text, position, deleted_at', 'OLD.note_id, NEW.note_id'),
+      ('note_blocks', 'DELETE', 'OLD.note_id'),
+    ]) {
+      batch.execute('''
+        CREATE TRIGGER search_${table}_${event.split(' ').first.toLowerCase()} AFTER $event ON $table
+        BEGIN
+          DELETE FROM note_search WHERE note_id IN ($ids);
+        END''');
+    }
   }
 
   static const _accountColumnsSynced =

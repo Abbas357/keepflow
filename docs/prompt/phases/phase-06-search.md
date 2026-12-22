@@ -60,23 +60,23 @@ Decision 25.
 
 ## Acceptance criteria
 
-- [ ] A word that is only inside a ticked checklist item of an archived note is found, and
+- [x] A word that is only inside a ticked checklist item of an archived note is found, and
       the result says "Archived".
-- [ ] `milk -almond "to buy"` finds notes with "milk" and the phrase "to buy" and without
+- [x] `milk -almond "to buy"` finds notes with "milk" and the phrase "to buy" and without
       "almond".
-- [ ] "resume" finds "résumé"; an Urdu word is found with and without its vowel marks.
-- [ ] "milk" typed inside "Family > Shopping" finds the note in "Shopping" and the one in
+- [x] "resume" finds "résumé"; an Urdu word is found with and without its vowel marks.
+- [x] "milk" typed inside "Family > Shopping" finds the note in "Shopping" and the one in
       "Shopping > Weekly", and not the one in "Work". Widened to everywhere it finds all
       three, each with its path.
-- [ ] "meet" finds the category "Meetings" as a tile, and opening it goes there.
-- [ ] 250 results show as three pages with the count of all 250.
-- [ ] With 5,000 notes, results for a new letter show in under 100 ms in a test on the
+- [x] "meet" finds the category "Meetings" as a tile, and opening it goes there.
+- [x] 250 results show as three pages with the count of all 250.
+- [x] With 5,000 notes, results for a new letter show in under 100 ms in a test on the
       device database, inside a category and everywhere.
-- [ ] Opening a result lands on the match, highlighted.
-- [ ] A colour chip alone, with no words, lists the notes of that colour in the place the
+- [x] Opening a result lands on the match, highlighted.
+- [x] A colour chip alone, with no words, lists the notes of that colour in the place the
       person is.
 - [ ] Replace all changes 12 matches in a note, keeps their bold, and one Undo puts all 12
-      back.
-- [ ] Turning off the network changes nothing about search.
-- [ ] Tests cover the parser, matching in several scripts, where it looks, the order of
+      back. (Done but for the bold: there is no formatting yet. Phase 4 finishes it.)
+- [x] Turning off the network changes nothing about search.
+- [x] Tests cover the parser, matching in several scripts, where it looks, the order of
       results, the highlight ranges, replace, and the speed.
