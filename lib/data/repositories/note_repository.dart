@@ -8,9 +8,12 @@ import '../../state/note_doc.dart';
 import '../../state/search.dart';
 import '../../state/note_order.dart';
 import '../../state/positions.dart';
+import '../../state/versions.dart';
+import 'activity_repository.dart';
 import 'app_repository.dart';
 import 'file_repository.dart';
 import 'reminder_repository.dart';
+import 'version_repository.dart';
 
 /// Notes and their blocks. Every write here is local; the outbox triggers queue it for the cloud.
 class NoteRepository {
@@ -18,6 +21,8 @@ class NoteRepository {
 
   final ReminderRepository reminders;
   late final FileRepository files = FileRepository(base);
+  late final VersionRepository versions = VersionRepository(base);
+  late final ActivityRepository activity = ActivityRepository(base);
 
   NoteRepository(this.base, [ReminderRepository? reminders]) : reminders = reminders ?? ReminderRepository(base);
 
@@ -397,6 +402,16 @@ class NoteRepository {
     ];
   }
 
+  /// The top category of each of [ids].
+  Future<Map<String, String>> accountOf(List<String> ids) async => {
+    for (final chunk in _chunks(ids))
+      for (final r in await db.rawQuery(
+        'SELECT id, account_id FROM notes WHERE id IN (${_marks(chunk.length)})',
+        chunk,
+      ))
+        r['id'] as String: r['account_id'] as String,
+  };
+
   /// The [columns] of each of [ids] as they are now, for an Undo that puts back only what was changed.
   Future<List<Map<String, Object?>>> snapshot(List<String> ids, List<String> columns) async => [
     for (final chunk in _chunks(ids))
@@ -645,8 +660,16 @@ class NoteRepository {
     return rows.map(Block.fromRow).toList();
   }
 
-  /// Writes one save of a note and gives the stamps its rows now carry: (blocks by id, the note's).
-  Future<(Map<String, String>, String)> save(DocSave s) async {
+  /// Writes one save of a note and gives the stamps its rows now carry: (blocks by id, the note's). Before a note
+  /// that was there is changed, what it said is kept as a version: at the first change of a [sitting] (the note
+  /// was just opened), and then at most every ten minutes for one person. A [reason] other than an edit always
+  /// keeps one. [log]: the note is in a shared category, so the Activity page hears of it.
+  Future<(Map<String, String>, String)> save(
+    DocSave s, {
+    bool sitting = false,
+    bool log = false,
+    String reason = VersionReason.edit,
+  }) async {
     final stamps = <String, String>{};
     var noteStamp = '';
     await db.transaction((txn) async {
@@ -676,7 +699,19 @@ class NoteRepository {
           'created_at': now,
           'updated_at': noteStamp,
         });
+        if (log) await activity.log(txn, s.accountId, Verb.made, noteId: s.noteId);
       } else {
+        final forced = reason != VersionReason.edit;
+        if (forced || sitting || await VersionRepository.due(txn, s.noteId, base.actor.id, DateTime.now())) {
+          await VersionRepository.keep(
+            txn,
+            accountId: s.accountId,
+            noteId: s.noteId,
+            by: base.actor.id,
+            reason: reason,
+          );
+          if (log) await activity.log(txn, s.accountId, forced ? Verb.putBack : Verb.changed, noteId: s.noteId);
+        }
         noteStamp = found.first['updated_at'] as String;
         if (s.title != null || s.words) {
           noteStamp = stampAfter(noteStamp);
@@ -774,6 +809,7 @@ class NoteRepository {
              WHERE note_id IN (SELECT id FROM notes WHERE $where) AND deleted_at IS NULL''',
           [now, now, now, ...args],
         );
+        await VersionRepository.purge(txn, where, args, now);
         await txn.rawUpdate(
           "UPDATE notes SET title = '', deleted_at = ?, updated_at = $bump WHERE ($where) AND deleted_at IS NULL",
           [now, now, now, ...args],

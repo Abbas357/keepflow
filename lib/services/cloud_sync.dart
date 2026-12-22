@@ -10,8 +10,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/config/cloud_config.dart';
 import '../data/db/app_database.dart';
 import '../data/models/models.dart';
+import '../data/repositories/version_repository.dart';
 import '../state/app_controller.dart';
 import '../state/settings_controller.dart';
+import '../state/versions.dart';
 import 'auth_popup_io.dart' if (dart.library.js_interop) 'auth_popup_web.dart';
 import 'file_cloud.dart';
 import 'files.dart';
@@ -46,7 +48,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   static const _changeStamped = {'notes', 'note_blocks', 'reminders', 'note_files'};
 
   /// Changes that tell no one: members are told by their invitation, and notices of note edits come with Phase 10.
-  static const _quiet = {'account_members', 'notes', 'note_blocks', 'reminders', 'note_files'};
+  static const _quiet = {'account_members', 'notes', 'note_blocks', 'reminders', 'note_files', 'note_versions', 'activity'};
 
   /// Columns that hold a moment without `_at` at the end of their name.
   static const _moments = {'at', 'snoozed_until'};
@@ -374,6 +376,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       await txn.rawUpdate('UPDATE notes SET created_by = ? WHERE created_by = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE reminders SET user_id = ? WHERE user_id = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE reminders SET created_by = ? WHERE created_by = ?', [u.id, old]);
+      await txn.rawUpdate('UPDATE note_versions SET made_by = ? WHERE made_by = ?', [u.id, old]);
+      await txn.rawUpdate('UPDATE activity SET made_by = ? WHERE made_by = ?', [u.id, old]);
       await _setMeta(txn, 'fresh', '1');
     });
     await settings.setCloudUser(u.id);
@@ -534,6 +538,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       do {
         _again = false;
         arrived = await _dropStarter() || arrived;
+        await _keepLosers();
         await _push();
         arrived = await _pull() || arrived;
       } while (_again);
@@ -607,7 +612,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           where: 'tbl = ? AND seq > ?',
           whereArgs: [table, after],
           orderBy: 'seq',
-          limit: 200,
+          // A version holds a whole note.
+          limit: table == 'note_versions' ? 20 : 200,
         );
         if (queued.isEmpty) break;
         after = queued.last['seq'] as int;
@@ -622,14 +628,21 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         ];
 
         var held = const <String>{};
+        var sent = const <String, String>{};
         if (upserts.isNotEmpty) {
-          final rows = await _db.query(table, where: 'id IN (${_marks(upserts.length)})', whereArgs: upserts);
+          final rows = table == 'note_versions'
+              ? await VersionRepository.rows(_db, upserts)
+              : await _db.query(table, where: 'id IN (${_marks(upserts.length)})', whereArgs: upserts);
           final owned = table == 'categories' ? const <String>{} : await _ownedAccounts();
           final payload = [for (final r in rows) ?_toCloud(table, r, owned)];
           final waits = await _upload(table, payload);
           if (waits == null) break;
           held = waits;
           _held.putIfAbsent(table, () => {}).addAll(held);
+          sent = {
+            for (final r in payload)
+              if (!held.contains(r['id'])) r['id'] as String: r['updated_at'] as String? ?? '',
+          };
           if (!_quiet.contains(table)) {
             changed.addAll([
               for (final r in payload)
@@ -649,9 +662,101 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         if (seqs.isNotEmpty) {
           await _db.delete('sync_outbox', where: 'seq IN (${_marks(seqs.length)})', whereArgs: seqs);
         }
+        // Changed again while it went up: what the cloud has of it now is what was just sent (see _keepLosers).
+        if (_keepsLosers.contains(table) && sent.isNotEmpty) {
+          for (final q in await _db.query(
+            'sync_outbox',
+            columns: ['row_id'],
+            where: 'tbl = ? AND row_id IN (${_marks(sent.length)})',
+            whereArgs: [table, ...sent.keys],
+          )) {
+            await _db.update(
+              'sync_outbox',
+              {'base': sent[q['row_id']]},
+              where: 'tbl = ? AND row_id = ?',
+              whereArgs: [table, q['row_id']],
+            );
+          }
+        }
       }
     }
     await _tellOthers(changed);
+  }
+
+  /// Tables whose rows hold words that two devices can both change.
+  static const _keepsLosers = {'notes', 'note_blocks'};
+
+  /// Before this device's changes go up. A title or a line changed here that the cloud holds with another stamp
+  /// than the one this device started from was changed elsewhere too. The later change shows (keep_later in the
+  /// cloud, _write here); the words that lose are kept as a version of the note marked as a conflict.
+  Future<void> _keepLosers() async {
+    final titles = <String, String>{};
+    final swaps = <String, Map<String, VersionLine?>>{};
+    final accounts = <String, String>{};
+    final mineOnly = <String, bool>{};
+    for (final table in _keepsLosers) {
+      if (_lacks(table)) continue;
+      final bases = {
+        for (final q in await _db.query(
+          'sync_outbox',
+          columns: ['row_id', 'base'],
+          where: "tbl = ? AND op = 'upsert' AND base IS NOT NULL",
+          whereArgs: [table],
+        ))
+          q['row_id'] as String: q['base'] as String,
+      };
+      final ids = bases.keys.toList();
+      final columns = await _columns(table);
+      for (var i = 0; i < ids.length; i += 100) {
+        final chunk = ids.sublist(i, i + 100 > ids.length ? ids.length : i + 100);
+        final List<Map<String, dynamic>> rows;
+        try {
+          rows = await _client.from(table).select().inFilter('id', chunk);
+        } on PostgrestException catch (e) {
+          if (_waitsForCloud(table, e)) break;
+          rethrow;
+        }
+        for (final r in rows) {
+          final theirs = _toLocal(table, r, columns);
+          final id = theirs['id'] as String;
+          final stamp = theirs['updated_at'] as String;
+          if (DateTime.parse(stamp).isAtSameMomentAs(DateTime.parse(bases[id]!))) continue;
+          final mine = (await _db.query(table, where: 'id = ?', whereArgs: [id])).firstOrNull;
+          if (mine == null) continue;
+          // Seen now: a sync that stops halfway does not keep the same words twice.
+          await _db.update('sync_outbox', {'base': stamp}, where: 'tbl = ? AND row_id = ?', whereArgs: [table, id]);
+          final iWin = !DateTime.parse(mine['updated_at'] as String).isBefore(DateTime.parse(stamp));
+          final loser = iWin ? theirs : mine;
+          if (loser['deleted_at'] != null) continue;
+          final note = (table == 'notes' ? id : mine['note_id']) as String;
+          if (table == 'notes') {
+            if (mine['title'] == theirs['title'] || mine['deleted_at'] != null || theirs['deleted_at'] != null) continue;
+            if (iWin) titles[note] = theirs['title'] as String? ?? '';
+          } else {
+            final same = mine['text'] == theirs['text'] && mine['marks'] == theirs['marks'] && mine['kind'] == theirs['kind'];
+            if (same && mine['deleted_at'] == null && theirs['deleted_at'] == null) continue;
+            // Words left out of a line by the winner are in the note still; only words that are gone are kept.
+            if ((loser['text'] as String? ?? '').isEmpty) continue;
+            (swaps[note] ??= {})[id] = iWin ? VersionLine.of(Block.fromRow(theirs)) : VersionLine.of(Block.fromRow(mine));
+          }
+          accounts[note] = mine['account_id'] as String;
+          mineOnly[note] = (mineOnly[note] ?? true) && !iWin;
+        }
+      }
+    }
+    for (final MapEntry(key: note, value: account) in accounts.entries) {
+      await _db.transaction(
+        (txn) => VersionRepository.keep(
+          txn,
+          accountId: account,
+          noteId: note,
+          by: mineOnly[note]! ? _uid ?? '' : '',
+          reason: VersionReason.conflict,
+          title: titles[note],
+          swap: swaps[note] ?? const {},
+        ),
+      );
+    }
   }
 
   /// Gives the ids of rows that stay queued for a column the cloud lacks, or null when it has no such table yet:
@@ -910,6 +1015,17 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Not INSERT OR REPLACE: that deletes first, and deleting a top category cascades to what is in it.
   Future<bool> _write(Transaction txn, String table, Map<String, Object?> row) async {
+    // Written once and then only blanked (0006_history.sql), so its long lines need not be read to compare.
+    if (table == 'note_versions') {
+      final old = await txn.query(table, columns: ['deleted_at'], where: 'id = ?', whereArgs: [row['id']]);
+      if (old.isEmpty) {
+        await txn.insert(table, row);
+        return true;
+      }
+      if (old.first['deleted_at'] != null || row['deleted_at'] == null) return false;
+      await txn.update(table, row, where: 'id = ?', whereArgs: [row['id']]);
+      return true;
+    }
     final existing = await txn.query(table, where: 'id = ?', whereArgs: [row['id']]);
     if (existing.isEmpty) {
       // A category new to this device goes last on Home.

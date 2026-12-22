@@ -1,15 +1,18 @@
 import 'package:flutter/widgets.dart';
 
 import '../data/models/models.dart';
+import '../data/repositories/activity_repository.dart';
 import '../data/repositories/app_repository.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/reminder_repository.dart';
+import '../data/repositories/version_repository.dart';
 import 'category_tree.dart';
 import 'note_doc.dart';
 import 'search.dart';
 import 'note_order.dart';
 import 'reminder_times.dart';
 import 'settings_controller.dart';
+import 'versions.dart';
 
 /// Why a name was refused, in words for the person.
 class NameProblem implements Exception {
@@ -176,6 +179,16 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Versions and entries thin as they age (decision 16). After the first screen: nothing waits for it.
+  Future<void> thinHistory() async {
+    try {
+      await notes.versions.thinAll(_writable);
+      await notes.activity.sweep(_writable);
+    } on Object catch (e) {
+      debugPrint('KeepFlow: history was not thinned (${e.runtimeType})');
+    }
+  }
+
   /// Edits that were typed but not yet written when the app last stopped, a note at a time.
   Future<void> _replayDraft() async {
     for (final MapEntry(key: id, value: json) in settings.noteDrafts.entries) {
@@ -271,6 +284,7 @@ class AppController extends ChangeNotifier {
       color: color,
       position: CategoryTree.between(last, null),
     );
+    await _log(c.accountId, Verb.made, category: c.id);
     await _refresh();
     return Place.sub(c.accountId, c.id);
   }
@@ -282,6 +296,7 @@ class AppController extends ChangeNotifier {
       await repo.updateAccount(p.accountId!, name: n, icon: icon, color: color);
     } else {
       await repo.updateCategory(p.categoryId!, name: n, icon: icon, color: color);
+      await _log(p.accountId!, Verb.changed, category: p.categoryId);
     }
     await _refresh();
   }
@@ -320,6 +335,7 @@ class AppController extends ChangeNotifier {
     }
     final last = tree.children(to).lastOrNull?.position;
     await repo.moveCategory(p.categoryId!, to.categoryId, CategoryTree.between(last, null));
+    await _log(p.accountId!, Verb.moved, category: p.categoryId);
     await _refresh();
   }
 
@@ -410,8 +426,16 @@ class AppController extends ChangeNotifier {
   /// Notes are written by owners and editors; Home holds none.
   bool canWriteNotes(Place p) => !p.isHome && (tree.account(p.accountId)?.canEdit ?? false);
 
-  Future<(Map<String, String>, String)> saveDoc(DocSave s) async {
-    final stamps = await notes.save(s);
+  /// Whether what is done in [accountId] goes to its Activity page: only a category more than one person sees.
+  bool _logs(String? accountId) => tree.account(accountId)?.sharedLook ?? false;
+
+  Future<void> _log(String accountId, String verb, {String? note, String? category}) async {
+    if (_logs(accountId)) await notes.activity.log(repo.db, accountId, verb, noteId: note, categoryId: category);
+  }
+
+  /// [sitting]: the first change since the note was opened, which keeps what it said before (see `notes.save`).
+  Future<(Map<String, String>, String)> saveDoc(DocSave s, {bool sitting = false}) async {
+    final stamps = await notes.save(s, sitting: sitting, log: _logs(s.accountId));
     if (s.words) {
       await settings.setLastPlace(s.categoryId == null ? Place.top(s.accountId) : Place.sub(s.accountId, s.categoryId!));
     }
@@ -449,9 +473,72 @@ class AppController extends ChangeNotifier {
     change(doc);
     final save = doc.takeSave();
     if (save == null) return;
-    await notes.save(save);
+    await notes.save(save, log: _logs(note.accountId));
     await wroteOutside();
   }
+
+  // ---------------------------------------------------------------- history
+
+  /// Who a version or an entry of [accountId] names: "You", a member's name, or nothing when it is not known.
+  Future<Map<String, String>> namesIn(String accountId) async => {
+    for (final m in await repo.members(accountId))
+      if (m.label.isNotEmpty) m.userId: m.label,
+    settings.userId: 'You',
+  };
+
+  /// A version's file that is still kept, by its id; one swept since is not in the map.
+  Future<Map<String, NoteFile>> filesOf(NoteVersion v) async {
+    final out = <String, NoteFile>{};
+    for (final l in v.lines) {
+      final f = l.file == null ? null : await notes.files.find(l.file!);
+      if (f != null) out[f.id] = f;
+    }
+    return out;
+  }
+
+  /// The note as it is now, as a version's lines: what History compares with.
+  Future<(String, List<VersionLine>)> noteNow(String noteId) => VersionRepository.read(repo.db, noteId);
+
+  /// The note becomes what version [id] says. What it says now is kept first, so this can be taken back from
+  /// History too. A picture or a file that is gone for good does not come back. False when nothing changed.
+  Future<bool> putVersionBack(String id) async {
+    final v = await notes.versions.find(id);
+    if (v == null) return false;
+    final note = await notes.note(v.noteId);
+    if (note == null || note.deletedAt != null || note.trashedAt != null) return false;
+    if (!(tree.account(note.accountId)?.canEdit ?? false)) return false;
+    final kept = await filesOf(v);
+    final doc = NoteDoc.load(note, await notes.blocks(note.id), newId: AppRepository.newId);
+    doc.putBack(v.title, [
+      for (final l in v.lines)
+        if (!l.isAttached || kept.containsKey(l.file)) l,
+    ]);
+    final save = doc.takeSave();
+    if (save == null) return false;
+    await notes.save(save, reason: VersionReason.restore, log: _logs(note.accountId));
+    await wroteOutside();
+    return true;
+  }
+
+  /// Lines of an open note whose words lost to a change from elsewhere while they were being typed: kept as a
+  /// version marked as a conflict, each with whether the words were this person's own.
+  Future<void> keepLost(String noteId, String accountId, List<(Block, bool)> lost) async {
+    if (lost.isEmpty || !(tree.account(accountId)?.canEdit ?? false)) return;
+    await repo.db.transaction(
+      (txn) => VersionRepository.keep(
+        txn,
+        accountId: accountId,
+        noteId: noteId,
+        by: lost.every((l) => l.$2) ? settings.userId : '',
+        reason: VersionReason.conflict,
+        swap: {for (final (b, _) in lost) b.id: VersionLine.of(b)},
+      ),
+    );
+  }
+
+  Future<int> activityCount(String accountId) => notes.activity.count(accountId);
+
+  Future<List<ActivityEntry>> activity(String accountId, {int page = 1}) => notes.activity.page(accountId, page: page);
 
   /// Rows of a note were written outside its open editor: it takes them in, as it does what sync brings.
   Future<void> wroteOutside() async {
@@ -463,17 +550,24 @@ class AppController extends ChangeNotifier {
 
   Future<void> pinNote(Note n, bool pinned) => _then(notes.setPinned(n.id, pinned));
   Future<void> colorNote(Note n, String? color) => _then(notes.setColor(n.id, color));
-  Future<void> moveNote(Note n, Place to) => _then(notes.moveTo(n.id, to.categoryId));
-  Future<void> archiveNote(Note n, bool archived) => _then(notes.setArchived(n.id, archived ? DateTime.now() : null));
-  Future<void> trashNote(Note n) => _then(notes.setTrashed(n.id, DateTime.now()));
+  Future<void> _did(Note n, String verb, Future<void> write, {String? to}) async {
+    await write;
+    await _log(n.accountId, verb, note: n.id, category: to);
+    await notesChanged();
+  }
+
+  Future<void> moveNote(Note n, Place to) => _did(n, Verb.moved, notes.moveTo(n.id, to.categoryId), to: to.categoryId);
+  Future<void> archiveNote(Note n, bool archived) =>
+      _did(n, archived ? Verb.archived : Verb.unarchived, notes.setArchived(n.id, archived ? DateTime.now() : null));
+  Future<void> trashNote(Note n) => _did(n, Verb.deleted, notes.setTrashed(n.id, DateTime.now()));
 
   /// Undo of a delete: back where it was, as if it had never gone.
-  Future<void> untrashNote(Note n) => _then(notes.setTrashed(n.id, null));
+  Future<void> untrashNote(Note n) => _did(n, Verb.restored, notes.setTrashed(n.id, null));
 
   /// Back to its category if that still shows, else to the nearest one above it that does.
-  Future<void> restoreNote(Note n) => _then(notes.restore(n.id, nearest(n.place).categoryId));
+  Future<void> restoreNote(Note n) => _did(n, Verb.restored, notes.restore(n.id, nearest(n.place).categoryId));
 
-  Future<void> deleteNoteForever(Note n) => _then(notes.purge(notes: [n.id]));
+  Future<void> deleteNoteForever(Note n) => _did(n, Verb.purged, notes.purge(notes: [n.id]));
 
   // ---------------------------------------------------------------- order and many at once
 
@@ -496,14 +590,45 @@ class AppController extends ChangeNotifier {
     final mine = await notes.within(ids, allowed);
     final before = await notes.snapshot(mine, values.keys.toList());
     await notes.setMany(mine, values);
+    await _logMany(mine, values);
     // An open note among them takes the change in, as it does a sync.
     await wroteOutside();
     return before;
   }
 
+  /// What a change to many notes was, for the Activity page; a pin or a colour is not told.
+  static String? _verbOf(Map<String, Object?> values) => values.containsKey('trashed_at')
+      ? (values['trashed_at'] == null ? Verb.restored : Verb.deleted)
+      : values.containsKey('archived_at')
+      ? (values['archived_at'] == null ? Verb.unarchived : Verb.archived)
+      : values.containsKey('category_id')
+      ? Verb.moved
+      : null;
+
+  Future<void> _logMany(List<String> ids, Map<String, Object?> values) async {
+    final verb = _verbOf(values);
+    if (verb == null || ids.isEmpty) return;
+    final accounts = await notes.accountOf(ids);
+    await repo.db.transaction((txn) async {
+      for (final MapEntry(key: id, value: account) in accounts.entries) {
+        if (!_logs(account)) continue;
+        await notes.activity.log(
+          txn,
+          account,
+          verb,
+          noteId: id,
+          categoryId: verb == Verb.moved ? values['category_id'] as String? : null,
+        );
+      }
+    });
+  }
+
   /// One Undo for a change to many notes.
   Future<void> undoMany(ManyUndo rows) async {
     await notes.putBack(rows);
+    for (final r in rows) {
+      await _logMany([r['id'] as String], {...r}..remove('id'));
+    }
     await wroteOutside();
   }
 
@@ -682,6 +807,7 @@ class AppController extends ChangeNotifier {
       if (c == null) return;
       final parentGone = c.parentId != null && !_categories.any((x) => x.id == c.parentId);
       await repo.untrashCategory(c.id, toTop: parentGone);
+      await _log(c.accountId, Verb.restored, category: c.id);
     }
     await _refresh();
   }
@@ -692,6 +818,7 @@ class AppController extends ChangeNotifier {
       await notes.purge(account: p.accountId);
     } else {
       await notes.purge(categories: _withBelow([p.categoryId!]));
+      await _log(p.accountId!, Verb.purged, category: p.categoryId);
     }
     await _refresh();
   }
@@ -755,6 +882,7 @@ class AppController extends ChangeNotifier {
       await repo.trashAccount(p.accountId!, now);
     } else {
       await repo.trashCategory(p.categoryId!, now);
+      await _log(p.accountId!, Verb.deleted, category: p.categoryId);
     }
     await _refresh();
   }
@@ -765,6 +893,7 @@ class AppController extends ChangeNotifier {
       await repo.trashAccount(p.accountId!, null);
     } else {
       await repo.trashCategory(p.categoryId!, null);
+      await _log(p.accountId!, Verb.restored, category: p.categoryId);
     }
     await _refresh();
   }

@@ -2,6 +2,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
+import 'version_repository.dart';
 
 /// A random id until the person signs in, when it becomes their Supabase user id.
 class Actor {
@@ -248,13 +249,23 @@ class AppRepository {
   }
 
   /// Parents first. A backup made before a table existed has no rows for it, and still restores.
-  static const backupTables = ['accounts', 'account_members', 'categories', 'notes', 'note_blocks', 'reminders', 'note_files'];
+  static const backupTables = [
+    'accounts',
+    'account_members',
+    'categories',
+    'notes',
+    'note_blocks',
+    'reminders',
+    'note_files',
+    'note_versions',
+    'activity',
+  ];
 
   /// Rows of these are judged by their stamp in the cloud (0002_notes.sql), so restored ones are stamped now and win.
   static const _stampedTables = {'notes', 'note_blocks', 'reminders', 'note_files'};
 
   Future<Map<String, List<Map<String, Object?>>>> dump() async => {
-    for (final t in backupTables) t: await db.query(t),
+    for (final t in backupTables) t: t == 'note_versions' ? await VersionRepository.rows(db) : await db.query(t),
   };
 
   Future<void> restore(Map<String, List<Map<String, Object?>>> data) async {

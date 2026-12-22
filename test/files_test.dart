@@ -462,12 +462,12 @@ void main() {
         await db.insert('note_blocks', {'id': 'b', 'account_id': a.id, 'note_id': 'n', 'text': 'Written in Phase 7', 'position': 1, 'created_at': now, 'updated_at': now});
         await db.close();
       });
-      final old = [...AppRepository.backupTables]..remove('note_files');
+      final old = [...AppRepository.backupTables]..removeWhere(const {'note_files', 'note_versions', 'activity'}.contains);
       final raw = await databaseFactoryFfi.openDatabase('${folder.path}/keepflow.db');
       final before = {for (final t in old) t: await raw.query(t)};
       await raw.close();
       await open();
-      expect(await app.repo.db.getVersion(), 7);
+      expect(await app.repo.db.getVersion(), AppDatabase.version);
       for (final t in old) {
         expect(await app.repo.db.query(t), before[t], reason: t);
       }

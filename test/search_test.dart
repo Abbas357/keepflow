@@ -323,7 +323,7 @@ void main() {
       app = await open(path, upTo: 3);
       final p = Place.top(app.accounts.single.id);
       await write(p, 'Written in Phase 3', ['Résumé', '[x] لکھا ہوا']);
-      final before = {for (final t in AppRepository.backupTables) if (t != 'reminders' && t != 'note_files') t: await app.repo.db.query(t)};
+      final before = {for (final t in AppRepository.backupTables) if (!const {'reminders', 'note_files', 'note_versions', 'activity'}.contains(t)) t: await app.repo.db.query(t)};
       await app.repo.db.close();
       app = await open(path);
       expect(await app.repo.db.getVersion(), AppDatabase.version);

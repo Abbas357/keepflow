@@ -210,6 +210,7 @@ class _BootAppState extends State<BootApp> {
   ) async {
     pageMark('keepflow-ready');
     unawaited(app.prepareSearch());
+    unawaited(app.thinHistory());
     unawaited(files.start());
     if (!widget.cloud) return;
     unawaited(_loadItalic());

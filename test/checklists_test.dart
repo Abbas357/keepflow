@@ -339,7 +339,7 @@ void main() {
         ..setTitle('Written in Phase 2');
       d.paste(0, 0, 0, 'first\n[] not an item\nلکھا ہوا');
       await app.saveDoc(d.takeSave()!);
-      final before = {for (final t in AppRepository.backupTables) if (t != 'reminders' && t != 'note_files') t: await app.repo.db.query(t)};
+      final before = {for (final t in AppRepository.backupTables) if (!const {'reminders', 'note_files', 'note_versions', 'activity'}.contains(t)) t: await app.repo.db.query(t)};
       await app.repo.db.close();
 
       app = await open(path);

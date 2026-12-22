@@ -16,6 +16,7 @@ import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/reminder_times.dart';
 import 'package:keepflow/state/settings_controller.dart';
+import 'package:keepflow/state/versions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -35,6 +36,8 @@ class _FakeCloud {
     'note_blocks': {},
     'reminders': {},
     'note_files': {},
+    'note_versions': {},
+    'activity': {},
   };
 
   /// The bucket, and uploads begun in parts: who began each, its path, its length and what has come.
@@ -78,7 +81,7 @@ class _FakeCloud {
         bool edits(Object? account) => const {'owner', 'editor'}.contains(_membership(uid, account)?['role']);
         final parent = switch (table) {
           'notes' => tables['categories']![row['category_id']],
-          'note_blocks' || 'note_files' => tables['notes']![row['note_id']],
+          'note_blocks' || 'note_files' || 'note_versions' || 'activity' => tables['notes']![row['note_id']],
           _ => tables['categories']![row['parent_id']],
         };
         return edits(row['account_id']) &&
@@ -94,6 +97,14 @@ class _FakeCloud {
     // As 0002_notes.sql: the device's changed_at decides, and updated_at is the cloud's own.
     final older =
         stamped && old != null && DateTime.parse(row['changed_at']).isBefore(DateTime.parse(old['changed_at']));
+    // As 0006_history.sql: written once, by the person signed in, and after that only blanked.
+    final once = const {'note_versions', 'activity'}.contains(table);
+    if (once && old != null) {
+      final gone = old['deleted_at'] ?? row['deleted_at'];
+      row = {...old, 'deleted_at': gone, if (gone != null && table == 'note_versions') ...{'title': '', 'content': ''}};
+    } else if (once && row['made_by'] != '') {
+      row = {...row, 'made_by': uid};
+    }
     tables[table]![row['id'] as String] = {...?old, if (!older) ...row, 'updated_at': _now()};
     if (table == 'accounts' && fresh) {
       final id = 'member-${++_ids}';
@@ -535,6 +546,90 @@ void main() {
     expect((await laptop.app.notes.note(doc.id))!.categoryId, ideas.categoryId);
     expect(laptop.app.noteCount(ideas), 1);
     expect(laptop.app.noteCount(work), 1);
+  });
+
+  test('two devices offline change the same line: the later one shows, and the other is in History as a '
+      'conflict with its words whole', () async {
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final shop = Place.top(phone.app.accounts.single.id);
+    final doc = NoteDoc.fresh(id: AppRepository.newId(), accountId: shop.accountId!, newId: AppRepository.newId)
+      ..setTitle('Shop');
+    doc.paste(0, 0, 0, 'Milk\nBread\nEggs');
+    await phone.app.saveDoc(doc.takeSave()!);
+    await sync.sync();
+    sync.dispose();
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_ali);
+    expect(await laptop.lines(doc.id), ['Milk', 'Bread', 'Eggs']);
+    sync.dispose();
+
+    Future<List<NoteVersion>> history(_Device d) async => [
+      for (final h in await d.app.notes.versions.ofNote(doc.id)) (await d.app.notes.versions.find(h.id))!,
+    ];
+
+    // Both offline. The phone first, then the laptop, on the same line and on the title; each also on a line
+    // of its own. This cloud has not run 0006_history.sql yet.
+    final versions = cloud.tables.remove('note_versions')!;
+    final activity = cloud.tables.remove('activity')!;
+    await phone.edit(
+      doc.id,
+      (d) => d
+        ..setTitle('Shop on Friday')
+        ..setText(0, 'Milk from the farm shop')
+        ..setText(1, 'Brown bread'),
+    );
+    await laptop.edit(
+      doc.id,
+      (d) => d
+        ..setTitle('Shop on Saturday')
+        ..setText(0, 'Oat milk, two cartons')
+        ..setText(2, 'Eggs, a dozen'),
+    );
+    for (final device in [phone, laptop]) {
+      sync = await device.signIn(_ali);
+      expect(sync.error, isNull);
+      expect(sync.status, SyncState.synced);
+      sync.dispose();
+    }
+    expect(await laptop.lines(doc.id), ['Oat milk, two cartons', 'Brown bread', 'Eggs, a dozen']);
+    var kept = (await history(laptop)).single;
+    expect(kept.reason, VersionReason.conflict);
+    expect(kept.title, 'Shop on Friday');
+    expect(kept.lines.map((l) => l.text), ['Milk from the farm shop', 'Bread', 'Eggs, a dozen']);
+    expect(kept.madeBy, '', reason: 'whose words they were is not known here');
+
+    // The migration is run: what waited goes up, and the phone has the same note and the same History.
+    cloud.tables['note_versions'] = versions;
+    cloud.tables['activity'] = activity;
+    for (final device in [laptop, phone]) {
+      sync = await device.signIn(_ali);
+      expect(sync.pending, 0);
+      sync.dispose();
+    }
+    expect(await phone.lines(doc.id), ['Oat milk, two cartons', 'Brown bread', 'Eggs, a dozen']);
+    expect((await phone.app.notes.note(doc.id))!.title, 'Shop on Saturday');
+    expect((await history(phone)).single.lines.first.text, 'Milk from the farm shop');
+    // Syncing again finds nothing new to keep.
+    sync = await laptop.signIn(_ali);
+    sync.dispose();
+    expect(await history(laptop), hasLength(1));
+
+    // The other way round: the laptop wrote first and syncs last, so its own words lose and are kept.
+    await laptop.edit(doc.id, (d) => d.setText(1, 'Rye bread'));
+    await phone.edit(doc.id, (d) => d.setText(1, 'White bread'));
+    for (final device in [phone, laptop, phone]) {
+      sync = await device.signIn(_ali);
+      expect(sync.error, isNull);
+      sync.dispose();
+    }
+    for (final device in [phone, laptop]) {
+      expect(await device.lines(doc.id), ['Oat milk, two cartons', 'White bread', 'Eggs, a dozen']);
+      kept = (await history(device)).first;
+      expect(kept.lines.map((l) => l.text), ['Oat milk, two cartons', 'Rye bread', 'Eggs, a dozen']);
+      expect(kept.madeBy, _ali);
+      expect(await history(device), hasLength(2));
+    }
   });
 
   test('two devices offline tick different items of one list: after sync both ticks are there', () async {

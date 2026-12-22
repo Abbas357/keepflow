@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import '../data/models/models.dart';
 import 'marked_text.dart';
 import 'positions.dart';
+import 'versions.dart';
 
 /// Why an edit was refused, in words for the person. Nothing is ever cut to fit.
 class LimitProblem implements Exception {
@@ -277,6 +278,117 @@ class ViewRow {
   @override
   String toString() =>
       isBlock ? 'ViewRow($block, $depth)' : 'ViewRow.ticked($list, $ticked${folded ? ', folded' : ''})';
+}
+
+/// A note's title and lines at one moment, to tell what one step changed.
+class DocState {
+  final String title;
+  final Map<String, DocBlock> blocks;
+
+  const DocState(this.title, this.blocks);
+}
+
+/// One thing the person did, as the lines it changed: each as it was before and after, null where there was none.
+class UndoStep {
+  /// A run of typing in one line, which the next letters join.
+  static const typing = 'typing';
+
+  /// A shortcut typed at the start of a line, which Backspace there takes back.
+  static const shortcut = 'shortcut';
+
+  static const _run = Duration(seconds: 1);
+
+  final Map<String, DocBlock?> before;
+  final Map<String, DocBlock?> after;
+
+  /// Null where the step left the title alone.
+  final String? titleBefore;
+  final String? titleAfter;
+  final String tag;
+  final DateTime at;
+
+  const UndoStep(this.before, this.after, {this.titleBefore, this.titleAfter, this.tag = '', required this.at});
+
+  /// The one line a run of typing is in, or [NoteDoc.titleFocus].
+  String? get line =>
+      titleAfter != null && after.isEmpty ? NoteDoc.titleFocus : (titleAfter == null && after.length == 1 ? after.keys.single : null);
+
+  bool get _grows {
+    final id = line;
+    if (id == NoteDoc.titleFocus) return titleAfter!.length >= titleBefore!.length;
+    return (after[id]?.text.length ?? 0) >= (before[id]?.text.length ?? 0);
+  }
+
+  /// Whether [next] goes on with this run of typing: the same line, the same way, with no pause.
+  bool joins(UndoStep next) =>
+      tag == typing &&
+      next.tag == typing &&
+      line != null &&
+      line == next.line &&
+      _grows == next._grows &&
+      next.at.difference(at) <= _run;
+
+  UndoStep joined(UndoStep next) => UndoStep(
+    before,
+    next.after,
+    titleBefore: titleBefore,
+    titleAfter: next.titleAfter,
+    tag: tag,
+    at: next.at,
+  );
+}
+
+/// Where the cursor goes after a step was taken back or made again: a line, or the title at [titleAt].
+class Undone {
+  final Caret? caret;
+  final int? titleAt;
+
+  const Undone({this.caret, this.titleAt});
+}
+
+/// One person's steps in one sitting. A step whose lines were all changed since by someone else is passed over.
+class UndoStack {
+  static const most = 300;
+
+  final _undo = <UndoStep>[];
+  final _redo = <UndoStep>[];
+
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+
+  /// The last step, if nothing was taken back since.
+  UndoStep? get last => _redo.isEmpty ? _undo.lastOrNull : null;
+
+  void add(UndoStep step) {
+    _redo.clear();
+    final last = _undo.lastOrNull;
+    if (last != null && last.joins(step)) {
+      _undo[_undo.length - 1] = last.joined(step);
+    } else {
+      _undo.add(step);
+      if (_undo.length > most) _undo.removeAt(0);
+    }
+  }
+
+  Undone? undo(NoteDoc doc) => _move(doc, _undo, _redo, true);
+
+  Undone? redo(NoteDoc doc) => _move(doc, _redo, _undo, false);
+
+  static Undone? _move(NoteDoc doc, List<UndoStep> from, List<UndoStep> to, bool undo) {
+    while (from.isNotEmpty) {
+      final step = from.removeLast();
+      final done = doc.apply(step, undo: undo);
+      if (done == null) continue;
+      to.add(step);
+      return done;
+    }
+    return null;
+  }
+
+  void clear() {
+    _undo.clear();
+    _redo.clear();
+  }
 }
 
 /// A note as it is being written: the title and the blocks in order, apart from any screen.
@@ -800,18 +912,24 @@ class NoteDoc {
   int typed(int i, String text) => typedMarked(i, blocks[i].marked.edit(text));
 
   int typedMarked(int i, MarkedText m, {bool shortcut = true}) {
-    final b = blocks[i];
-    if (shortcut && b.kind == BlockKind.text) {
-      for (final (typed, kind) in shortcuts) {
-        if (m.text.startsWith(typed) && !b.text.startsWith(typed)) {
-          setMarked(i, m.slice(typed.length));
-          setKind(i, kind);
-          return typed.length;
-        }
-      }
-    }
+    final hit = shortcut ? shortcutIn(i, m.text) : null;
+    if (hit != null) return applyShortcut(i, m, hit);
     setMarked(i, m);
     return 0;
+  }
+
+  /// The one of [shortcuts] that [text], line [i]'s new words, has just got at its start.
+  (String, String)? shortcutIn(int i, String text) {
+    final b = blocks[i];
+    if (b.kind != BlockKind.text) return null;
+    return shortcuts.where((s) => text.startsWith(s.$1) && !b.text.startsWith(s.$1)).firstOrNull;
+  }
+
+  /// Line [i] becomes the kind of [hit], and what was typed for it goes from [m]. Gives how many letters went.
+  int applyShortcut(int i, MarkedText m, (String, String) hit) {
+    setMarked(i, m.slice(hit.$1.length));
+    setKind(i, hit.$2);
+    return hit.$1.length;
   }
 
   /// Undo right after a shortcut: line [i] is text again, with what was typed back at its start.
@@ -1172,8 +1290,11 @@ class NoteDoc {
         _pending[r.id] = r;
         continue;
       }
-      if (_dirty.contains(r.id) && local.edited.isAfter(theirs)) continue;
-      _dirty.remove(r.id);
+      if (_dirty.contains(r.id) && local.edited.isAfter(theirs)) {
+        _lose(r, local, mine: false);
+        continue;
+      }
+      if (_dirty.remove(r.id)) _lose(r, local, mine: true);
       if (r.deletedAt != null) {
         blocks.remove(local);
         order = true;
@@ -1224,7 +1345,10 @@ class NoteDoc {
     if (p == null || i < 0) return const Merged({}, false, false);
     final local = blocks[i];
     // Typed over since, or saved since: what was typed here is the later change.
-    if (_dirty.contains(focus) || !_later(p.updatedAt, local.stamp)) return const Merged({}, false, false);
+    if (_dirty.contains(focus) || !_later(p.updatedAt, local.stamp)) {
+      _lose(p, local, mine: false);
+      return const Merged({}, false, false);
+    }
     if (p.deletedAt != null) {
       blocks.removeAt(i);
       if (blocks.isEmpty) blocks.add(DocBlock(id: _newId(), position: 1, createdAt: isoNow()));
@@ -1235,5 +1359,229 @@ class NoteDoc {
     local.take(p);
     if (moved) blocks.sort(_compare);
     return Merged({if (text) focus}, moved, false);
+  }
+  // ------------------------------------------------------------------ words that lost
+
+  final _lost = <(Block, bool)>[];
+
+  /// A line changed here and elsewhere at once: the words that do not show, so they can be kept (decision 12).
+  void _lose(Block theirs, DocBlock local, {required bool mine}) {
+    final same = theirs.text == local.text && theirs.marks == local.marks && theirs.kind == local.kind;
+    if (same && theirs.deletedAt == null) return;
+    final loser = mine ? local.toBlock(accountId, id) : theirs;
+    if (loser.deletedAt != null || loser.text.isEmpty) return;
+    _lost.add((loser, mine));
+  }
+
+  /// The lines whose words lost to a change from elsewhere since this was last asked, each with whether the words
+  /// were this person's own.
+  List<(Block, bool)> takeLost() {
+    final out = [..._lost];
+    _lost.clear();
+    return out;
+  }
+
+  // ------------------------------------------------------------------ history
+
+  /// The note becomes what a version says: its title and its lines, in their order. A line that is still here
+  /// keeps its row, so its reminders and its file stay with it; the lines the version does not have go.
+  void putBack(String title, List<VersionLine> lines) {
+    if (lines.length > maxBlocks) throw tooMany;
+    setTitle(title);
+    final byId = {for (final b in blocks) b.id: b};
+    final keep = <String>{};
+    var position = 0.0;
+    for (final l in lines) {
+      position += 1;
+      final id = l.id == null || keep.contains(l.id) ? _newId() : l.id!;
+      keep.add(id);
+      final indent = BlockKind.listed(l.kind) ? l.indent.clamp(0, BlockKind.maxIndent) : 0;
+      final checked = l.kind == BlockKind.check && l.checked;
+      final b = byId[id];
+      if (b == null) {
+        _removed.remove(id);
+        final made = DocBlock(
+          id: id,
+          kind: l.kind,
+          text: l.text,
+          marks: l.marks,
+          checked: checked,
+          indent: indent,
+          position: position,
+          createdAt: isoNow(),
+        );
+        blocks.add(made);
+        _touch(made);
+        continue;
+      }
+      if (b.text != l.text || b.marks != l.marks || b.kind != l.kind) {
+        b
+          ..text = l.text
+          ..marks = l.marks
+          ..kind = l.kind;
+        _touch(b);
+      }
+      if (b.checked != checked || b.indent != indent || b.position != position) {
+        b
+          ..checked = checked
+          ..indent = indent
+          ..position = position;
+        _mark(b);
+      }
+    }
+    for (var k = blocks.length - 1; k >= 0; k--) {
+      if (!keep.contains(blocks[k].id)) _drop(k);
+    }
+    if (blocks.isEmpty) {
+      final b = DocBlock(id: _newId(), position: 1, createdAt: isoNow());
+      blocks.add(b);
+      _touch(b);
+    }
+    blocks.sort(_compare);
+  }
+
+  // ------------------------------------------------------------------ undo
+
+  DocState get state => DocState(title, {for (final b in blocks) b.id: b.copy()});
+
+  static bool _sameLine(DocBlock a, DocBlock b) =>
+      a.kind == b.kind &&
+      a.text == b.text &&
+      a.marks == b.marks &&
+      a.checked == b.checked &&
+      a.indent == b.indent &&
+      a.position == b.position;
+
+  /// What changed since [was], as one step; null when nothing did.
+  UndoStep? since(DocState was, {String tag = '', DateTime? at}) {
+    final before = <String, DocBlock?>{};
+    final after = <String, DocBlock?>{};
+    final now = {for (final b in blocks) b.id: b};
+    for (final MapEntry(key: id, value: old) in was.blocks.entries) {
+      final b = now[id];
+      if (b != null && _sameLine(old, b)) continue;
+      before[id] = old;
+      after[id] = b?.copy();
+    }
+    for (final b in blocks) {
+      if (was.blocks.containsKey(b.id)) continue;
+      before[b.id] = null;
+      after[b.id] = b.copy();
+    }
+    final titled = was.title != title;
+    if (before.isEmpty && !titled) return null;
+    return UndoStep(
+      before,
+      after,
+      titleBefore: titled ? was.title : null,
+      titleAfter: titled ? title : null,
+      tag: tag,
+      at: at ?? DateTime.now(),
+    );
+  }
+
+  /// Takes [step] back ([undo]), or makes it again. Each part of a line changes only if it is still as the step
+  /// left it, so a change that came from elsewhere meanwhile is never undone. Null when nothing could change.
+  Undone? apply(UndoStep step, {required bool undo}) {
+    final from = undo ? step.after : step.before;
+    final to = undo ? step.before : step.after;
+    var did = false;
+    var shape = false;
+    String? back;
+    (String, String, String)? words;
+
+    for (final MapEntry(key: id, value: t) in to.entries) {
+      if (t == null || from[id] != null || indexOf(id) >= 0) continue;
+      if (blocks.length >= maxBlocks) continue;
+      _removed.remove(id);
+      final b = t.copy();
+      blocks.add(b);
+      _touch(b);
+      back = id;
+      did = shape = true;
+    }
+    for (final MapEntry(key: id, value: t) in to.entries) {
+      final e = from[id];
+      final i = indexOf(id);
+      if (t == null || e == null || i < 0) continue;
+      final b = blocks[i];
+      var changed = false;
+      if ((e.text != t.text || e.marks != t.marks) && b.text == e.text && b.marks == e.marks) {
+        if (e.text != t.text) words ??= (id, e.text, t.text);
+        b
+          ..text = t.text
+          ..marks = t.marks;
+        changed = true;
+      }
+      if (e.kind != t.kind && b.kind == e.kind) {
+        b.kind = t.kind;
+        changed = true;
+      }
+      if (changed) _touch(b);
+      var moved = false;
+      if (e.checked != t.checked && b.checked == e.checked) {
+        b.checked = t.checked;
+        moved = true;
+      }
+      if (e.indent != t.indent && b.indent == e.indent) {
+        b.indent = t.indent;
+        moved = true;
+      }
+      if (e.position != t.position && b.position == e.position) {
+        b.position = t.position;
+        moved = true;
+      }
+      if (moved) _mark(b);
+      did = did || changed || moved;
+    }
+    for (final MapEntry(key: id, value: t) in to.entries) {
+      final e = from[id];
+      final i = indexOf(id);
+      if (t != null || e == null || i < 0) continue;
+      // Written in by someone else since: it stays.
+      if (blocks[i].text != e.text || blocks[i].kind != e.kind) continue;
+      _drop(i);
+      did = shape = true;
+    }
+    if (blocks.isEmpty) {
+      final b = DocBlock(id: _newId(), position: 1, createdAt: isoNow());
+      blocks.add(b);
+      _touch(b);
+    }
+    blocks.sort(_compare);
+
+    int? titleAt;
+    final titleFrom = undo ? step.titleAfter : step.titleBefore;
+    final titleTo = undo ? step.titleBefore : step.titleAfter;
+    if (titleTo != null && title == titleFrom) {
+      titleAt = _cursorAfter(title, titleTo, false);
+      setTitle(titleTo);
+      did = true;
+    }
+    if (!did) return null;
+    if (back != null) return Undone(caret: Caret(indexOf(back), 0));
+    if (words case (final id, final was, final now)) {
+      return Undone(caret: Caret(indexOf(id), _cursorAfter(was, now, shape)));
+    }
+    return Undone(titleAt: titleAt);
+  }
+
+  /// Where the cursor sits in [now], which was [was]: after the words that changed, or where they begin when a
+  /// line came or went with them ([joint], the place two lines met).
+  static int _cursorAfter(String was, String now, bool joint) {
+    var start = 0;
+    while (start < was.length && start < now.length && was.codeUnitAt(start) == now.codeUnitAt(start)) {
+      start++;
+    }
+    var end = 0;
+    while (end < was.length - start &&
+        end < now.length - start &&
+        was.codeUnitAt(was.length - 1 - end) == now.codeUnitAt(now.length - 1 - end)) {
+      end++;
+    }
+    var at = joint ? start : now.length - end;
+    // Never between the two halves of one letter.
+    if (at > 0 && at < now.length && (now.codeUnitAt(at) & 0xFC00) == 0xDC00) at--;
+    return at;
   }
 }

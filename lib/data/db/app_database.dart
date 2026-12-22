@@ -5,13 +5,21 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 7;
+  static const version = 8;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
 
   /// Parents first. A table after [baseTables] comes with a migration that may not have been run yet.
-  static const syncedTables = [...baseTables, 'notes', 'note_blocks', 'reminders', 'note_files'];
+  static const syncedTables = [
+    ...baseTables,
+    'notes',
+    'note_blocks',
+    'reminders',
+    'note_files',
+    'note_versions',
+    'activity',
+  ];
 
   /// Columns added to a synced table after its first migration, with their defaults. A cloud that lacks one
   /// takes the rows that hold the default without it; the others wait in the outbox for its migration.
@@ -51,6 +59,7 @@ class AppDatabase {
     }
     if (from < 6 && to >= 6) _reminders(batch);
     if (from < 7 && to >= 7) _files(batch);
+    if (from < 8 && to >= 8) _history(batch);
     await batch.commit(noResult: true);
   }
 
@@ -303,11 +312,62 @@ class AppDatabase {
     batch.execute('CREATE TABLE files_let_go (file_id TEXT PRIMARY KEY)');
   }
 
+  /// What a note said before it was changed, and who did what in a shared category; no foreign key on note_id or
+  /// category_id, as in [_notes]. `content` is the note's lines as JSON (`VersionLine`). A version thinned out keeps
+  /// its row with its words blanked, as a note gone for good does.
+  static void _history(Batch batch) {
+    batch.execute('''
+      CREATE TABLE note_versions (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        note_id TEXT NOT NULL,
+        made_at TEXT NOT NULL,
+        made_by TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT 'edit',
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )''');
+    batch.execute('CREATE INDEX idx_versions_note ON note_versions(note_id, made_at DESC, id)');
+    batch.execute('''
+      CREATE TABLE activity (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        note_id TEXT,
+        category_id TEXT,
+        verb TEXT NOT NULL,
+        made_at TEXT NOT NULL,
+        made_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )''');
+    batch.execute('CREATE INDEX idx_activity_account ON activity(account_id, made_at DESC, id) WHERE deleted_at IS NULL');
+    _outboxTriggers(batch, 'note_versions');
+    _outboxTriggers(batch, 'activity');
+    // The stamp a note or a line had when this device first changed it since the cloud last had it: a cloud row
+    // with another stamp was changed elsewhere meanwhile, and the words that lose are kept (CloudSync._keepLosers).
+    batch.execute('ALTER TABLE sync_outbox ADD COLUMN base TEXT');
+    for (final t in ['notes', 'note_blocks']) {
+      batch.execute('DROP TRIGGER sync_${t}_update');
+      batch.execute('''
+        CREATE TRIGGER sync_${t}_update AFTER UPDATE ON $t
+        WHEN $_local
+        BEGIN
+          INSERT OR REPLACE INTO sync_outbox (tbl, row_id, op, base) VALUES ('$t', NEW.id, 'upsert', COALESCE(
+            (SELECT base FROM sync_outbox WHERE tbl = '$t' AND row_id = NEW.id AND op = 'upsert'), OLD.updated_at));
+        END''');
+    }
+  }
+
   static const _accountColumnsSynced =
       'name, owner_id, icon, color, is_shared, created_at, updated_at, trashed_at, deleted_at';
 
+  static const _local = "NOT EXISTS (SELECT 1 FROM sync_meta WHERE key = 'applying')";
+
   static void _outboxTriggers(Batch batch, String table, {String? updateOf}) {
-    const local = "NOT EXISTS (SELECT 1 FROM sync_meta WHERE key = 'applying')";
     for (final (event, row, op) in [
       ('INSERT', 'NEW', 'upsert'),
       (updateOf == null ? 'UPDATE' : 'UPDATE OF $updateOf', 'NEW', 'upsert'),
@@ -315,7 +375,7 @@ class AppDatabase {
     ]) {
       batch.execute('''
         CREATE TRIGGER sync_${table}_${event.split(' ').first.toLowerCase()} AFTER $event ON $table
-        WHEN $local
+        WHEN $_local
         BEGIN
           INSERT OR REPLACE INTO sync_outbox (tbl, row_id, op) VALUES ('$table', $row.id, '$op');
         END''');
