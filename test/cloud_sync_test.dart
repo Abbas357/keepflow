@@ -9,6 +9,7 @@ import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
+import 'package:keepflow/state/reminder_times.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -27,6 +28,7 @@ class _FakeCloud {
     'categories': {},
     'notes': {},
     'note_blocks': {},
+    'reminders': {},
   };
   final notified = <List<String>>[];
 
@@ -43,7 +45,9 @@ class _FakeCloud {
       .firstOrNull;
 
   bool _canRead(String uid, String table, Map<String, dynamic> row) =>
-      _membership(uid, table == 'accounts' ? row['id'] : row['account_id']) != null;
+      _membership(uid, table == 'accounts' ? row['id'] : row['account_id']) != null &&
+      // As 0004_reminders.sql: a person's own is theirs alone.
+      (table != 'reminders' || row['user_id'] == null || row['user_id'] == uid);
 
   bool _canWrite(String uid, String table, Map<String, dynamic> row) {
     final old = tables[table]![row['id']];
@@ -52,6 +56,11 @@ class _FakeCloud {
         return row['owner_id'] == uid && (old == null || old['owner_id'] == uid);
       case 'account_members':
         return _membership(uid, row['account_id'])?['role'] == 'owner';
+      case 'reminders':
+        bool may(Map<String, dynamic> r) => r['user_id'] == null
+            ? const {'owner', 'editor'}.contains(_membership(uid, r['account_id'])?['role'])
+            : r['user_id'] == uid && _membership(uid, r['account_id']) != null;
+        return may(row) && (old == null || may(old));
       default:
         bool edits(Object? account) => const {'owner', 'editor'}.contains(_membership(uid, account)?['role']);
         final parent = switch (table) {
@@ -68,7 +77,7 @@ class _FakeCloud {
   void _write(String uid, String table, Map<String, dynamic> row) {
     final old = tables[table]![row['id']];
     final fresh = old == null;
-    final stamped = const {'notes', 'note_blocks'}.contains(table);
+    final stamped = const {'notes', 'note_blocks', 'reminders'}.contains(table);
     // As 0002_notes.sql: the device's changed_at decides, and updated_at is the cloud's own.
     final older =
         stamped && old != null && DateTime.parse(row['changed_at']).isBefore(DateTime.parse(old['changed_at']));
@@ -184,7 +193,7 @@ class _FakeCloud {
       }
     } else {
       res.statusCode = 404;
-      reply = {'message': 'not here'};
+      reply = {'code': 'PGRST205', 'message': 'not here'};
     }
     if (reply != null) res.write(jsonEncode(reply));
     await res.close();
@@ -631,6 +640,70 @@ void main() {
     final laptop = await _Device.open();
     sync = await laptop.signIn(_ali);
     expect(await titles(laptop), ['four', 'one', 'three', 'two']);
+    sync.dispose();
+  });
+
+  test('own reminders stay with their person; one for everyone reaches all, and Done by one is done for all', () async {
+    // The cloud has no reminders yet: the rest syncs and they wait, uncounted, for the migration.
+    final held = cloud.tables.remove('reminders')!;
+    final phone = await _Device.open();
+    final before = phone.app.settings.userId;
+    final work = await phone.app.addCategory(const Place.home(), name: 'Work');
+    final d = NoteDoc.fresh(id: AppRepository.newId(), accountId: work.accountId!, newId: AppRepository.newId)
+      ..setTitle('Bins');
+    await phone.app.saveDoc(d.takeSave()!);
+    final at = DateTime.now().subtract(const Duration(minutes: 5));
+    Future<void> add(_Device on, {bool everyone = false}) => on.app.addReminder(
+      accountId: work.accountId!,
+      noteId: d.id,
+      time: ReminderTime(at),
+      everyone: everyone,
+    );
+    await add(phone);
+    // Set before signing in, and still this person's after it.
+    expect((await phone.app.reminders.active()).single.reminder.userId, before);
+    var sync = await phone.signIn(_ali);
+    expect((sync.status, sync.pending, sync.error), (SyncState.synced, 0, null));
+    expect((await phone.app.reminders.active()).single.reminder.userId, _ali);
+    sync.dispose();
+
+    cloud.tables['reminders'] = held;
+    sync = await phone.signIn(_ali);
+    await add(phone, everyone: true);
+    await phone.app.repo.inviteByEmail(accountId: work.accountId!, email: 'sara@example.com', role: AccountRole.viewer);
+    await phone.app.changed();
+    await sync.sync();
+    expect(held, hasLength(2));
+    sync.dispose();
+
+    // Sara may only view, gets the one for everyone, and sets her own.
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_sara);
+    await sync.acceptInvitation(sync.invitations.single);
+    final shared = (await laptop.app.reminders.active()).single.reminder;
+    expect((shared.forEveryone, laptop.app.canChangeReminder(shared)), (true, false));
+    expect(await laptop.app.doneReminder(shared.id), isNull);
+    expect(await laptop.app.canRemindAll(work.accountId!), isFalse);
+    await add(laptop);
+    // Her snooze is hers.
+    await laptop.app.snoozeReminder(shared.id, at.add(const Duration(hours: 1)));
+    await sync.sync();
+    expect((sync.rejected, held.length), (0, 3));
+    expect(held[shared.id]!['snoozed_until'], isNull);
+    sync.dispose();
+
+    sync = await phone.signIn(_ali);
+    expect(await phone.app.canRemindAll(work.accountId!), isTrue);
+    expect([for (final i in await phone.app.reminders.active()) i.reminder.userId]..sort((a, b) => a == null ? 1 : -1), [
+      _ali,
+      null,
+    ]);
+    await phone.app.doneReminder(shared.id);
+    await sync.sync();
+    sync.dispose();
+
+    sync = await laptop.signIn(_sara);
+    expect((await laptop.app.reminders.active()).single.reminder.userId, _sara);
     sync.dispose();
   });
 }

@@ -9,12 +9,15 @@ import '../../state/search.dart';
 import '../../state/note_order.dart';
 import '../../state/positions.dart';
 import 'app_repository.dart';
+import 'reminder_repository.dart';
 
 /// Notes and their blocks. Every write here is local; the outbox triggers queue it for the cloud.
 class NoteRepository {
   final AppRepository base;
 
-  NoteRepository(this.base);
+  final ReminderRepository reminders;
+
+  NoteRepository(this.base, [ReminderRepository? reminders]) : reminders = reminders ?? ReminderRepository(base);
 
   Database get db => base.db;
 
@@ -71,7 +74,7 @@ class NoteRepository {
   });
 
   /// A stamp after the row's own, so a later change on this device is never taken for an older one (see 0002_notes.sql).
-  static const _bump =
+  static const bump =
       "CASE WHEN updated_at < ? THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds') END";
 
   static String _marks(int n) => List.filled(n, '?').join(', ');
@@ -119,6 +122,14 @@ class NoteRepository {
     return ('n.account_id = ? AND n.category_id IN (SELECT id FROM live)', [scope.accountId]);
   }
 
+  /// Every note that shows on some screen, archived ones too: the start of a statement, a condition on `n`, and
+  /// their arguments.
+  static (String, String, List<Object?>) live() {
+    final (cte, cteArgs) = _liveCategories(const Place.home());
+    final (within, args) = _within(const Place.home());
+    return (cte, '$within AND n.deleted_at IS NULL AND n.trashed_at IS NULL', [...cteArgs, ...args]);
+  }
+
   /// With a [query], a note's lines are those it finds, where it finds any.
   Future<NotePage> _page(
     String sql,
@@ -142,10 +153,18 @@ class NoteRepository {
     final previews = await _previews(others);
     final lines = {...matching, for (final (i, n) in others.indexed) n.id: previews[i]};
     final tallies = await _tallies(notes);
+    final due = await reminders.ofNotes([for (final n in notes) n.id]);
     return NotePage(
       [
         for (final n in notes)
-          NoteItem(n, lines[n.id]!, items: tallies[n.id]?.$2 ?? 0, ticked: tallies[n.id]?.$1 ?? 0),
+          NoteItem(
+            n,
+            lines[n.id]!,
+            items: tallies[n.id]?.$2 ?? 0,
+            ticked: tallies[n.id]?.$1 ?? 0,
+            reminder: due[n.id]?.first,
+            reminders: due[n.id]?.length ?? 0,
+          ),
       ],
       total,
       at,
@@ -343,7 +362,7 @@ class NoteRepository {
   Future<void> _positions(DatabaseExecutor ex, Map<String, double> positions) async {
     final now = isoNow();
     for (final MapEntry(key: id, value: position) in positions.entries) {
-      await ex.rawUpdate('UPDATE notes SET position = ?, updated_at = $_bump WHERE id = ?', [position, now, now, id]);
+      await ex.rawUpdate('UPDATE notes SET position = ?, updated_at = $bump WHERE id = ?', [position, now, now, id]);
     }
   }
 
@@ -381,7 +400,7 @@ class NoteRepository {
     await db.transaction((txn) async {
       for (final chunk in _chunks(ids)) {
         await txn.rawUpdate(
-          'UPDATE notes SET $cols, updated_at = $_bump WHERE id IN (${_marks(chunk.length)}) AND deleted_at IS NULL',
+          'UPDATE notes SET $cols, updated_at = $bump WHERE id IN (${_marks(chunk.length)}) AND deleted_at IS NULL',
           [...values.values, now, now, ...chunk],
         );
       }
@@ -395,7 +414,7 @@ class NoteRepository {
       for (final r in rows) {
         final values = {...r}..remove('id');
         final cols = values.keys.map((k) => '$k = ?').join(', ');
-        await txn.rawUpdate('UPDATE notes SET $cols, updated_at = $_bump WHERE id = ? AND deleted_at IS NULL', [
+        await txn.rawUpdate('UPDATE notes SET $cols, updated_at = $bump WHERE id = ? AND deleted_at IS NULL', [
           ...values.values,
           now,
           now,
@@ -494,6 +513,10 @@ class NoteRepository {
         'EXISTS (SELECT 1 FROM note_blocks b WHERE b.note_id = n.id AND b.deleted_at IS NULL AND b.kind = ?)',
         [BlockKind.check],
       );
+    }
+    if (filter.hasReminder) {
+      final (sql, own) = reminders.activeOn('n.id');
+      need('EXISTS ($sql)', own);
     }
     for (final t in q.want) {
       need('instr(s.words, ?) > 0', [t.needle]);
@@ -682,7 +705,7 @@ class NoteRepository {
   Future<void> _set(String id, Map<String, Object?> values) {
     final now = isoNow();
     final cols = values.keys.map((k) => '$k = ?').join(', ');
-    return db.rawUpdate('UPDATE notes SET $cols, updated_at = $_bump WHERE id = ?', [...values.values, now, now, id]);
+    return db.rawUpdate('UPDATE notes SET $cols, updated_at = $bump WHERE id = ?', [...values.values, now, now, id]);
   }
 
   Future<void> setPinned(String id, bool pinned) => _set(id, {'pinned': pinned ? 1 : 0});
@@ -711,12 +734,18 @@ class NoteRepository {
     await db.transaction((txn) async {
       Future<void> notesWhere(String where, List<Object?> args) async {
         await txn.rawUpdate(
-          '''UPDATE note_blocks SET text = '', marks = NULL, deleted_at = COALESCE(deleted_at, ?), updated_at = $_bump
+          '''UPDATE note_blocks SET text = '', marks = NULL, deleted_at = COALESCE(deleted_at, ?), updated_at = $bump
              WHERE note_id IN (SELECT id FROM notes WHERE $where) AND (deleted_at IS NULL OR text <> '' OR marks IS NOT NULL)''',
           [now, now, now, ...args],
         );
+        // Other people's own are not on this device; with their note gone they show nowhere.
         await txn.rawUpdate(
-          "UPDATE notes SET title = '', deleted_at = ?, updated_at = $_bump WHERE ($where) AND deleted_at IS NULL",
+          '''UPDATE reminders SET deleted_at = ?, updated_at = $bump
+             WHERE note_id IN (SELECT id FROM notes WHERE $where) AND deleted_at IS NULL''',
+          [now, now, now, ...args],
+        );
+        await txn.rawUpdate(
+          "UPDATE notes SET title = '', deleted_at = ?, updated_at = $bump WHERE ($where) AND deleted_at IS NULL",
           [now, now, now, ...args],
         );
       }

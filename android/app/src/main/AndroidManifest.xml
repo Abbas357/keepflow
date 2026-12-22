@@ -59,6 +59,10 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_color"
             android:resource="@color/notification_color" />
+        <!-- The buttons on a reminder's notice, which work with the app closed. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
+            android:exported="false" />
         <!-- Reminders set for later (lib/services/reminders.dart):
              the first shows them when their time comes, the second sets
              them again after a restart or an app update. -->

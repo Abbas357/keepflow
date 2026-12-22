@@ -2,74 +2,39 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../core/utils/days.dart';
-import '../data/repositories/app_repository.dart';
+import '../data/models/models.dart';
 import '../state/app_controller.dart';
+import '../state/reminder_times.dart';
 import '../state/settings_controller.dart';
+import 'notice_port_io.dart' if (dart.library.js_interop) 'notice_port_web.dart';
 import 'notifier.dart';
 
-class DueItem {
-  /// Stays the same while the thing stays due, such as `note:<note id>`.
-  final String key;
-  final DateTime due;
-
-  final String title;
-
-  final String Function(int days) say;
-
-  /// A nudge comes once on its day and is never overdue.
-  final bool nudge;
-
-  final int before;
-
-  const DueItem({
-    required this.key,
-    required this.due,
-    required this.title,
-    required this.say,
-    this.nudge = false,
-    this.before = 1,
-  });
-}
-
-typedef DueSource = Future<List<DueItem>> Function(AppRepository repo);
-
-typedef PlannedReminder = (int, DateTime, String, String);
-
-/// The whole set is rebuilt whenever something changes, so finishing a thing takes its reminders with it.
+/// Rings the reminders. On Android the coming ones are set on the phone, which rings them with the app closed or
+/// offline; on the web they show while the app is open. The whole set is worked out again whenever something changes,
+/// so finishing, moving or deleting a thing takes its notices with it.
 class Reminders with WidgetsBindingObserver {
   final AppController app;
   final SettingsController settings;
-  final List<DueSource> sources;
 
-  Reminders(this.app, this.settings, this.sources);
+  Reminders(this.app, this.settings);
 
-  /// Clear of the ids `Notifier.show` counts up from 1.
-  static const firstId = 700000;
+  /// Android holds at most 500 alarms for an app; the soonest are what matter.
+  static const most = 200;
 
-  /// Phones cap how many can wait at once; the soonest are what matter.
-  static const most = 48;
-
-  static final late = [1, 2, 3, 4, 5, 6, 7, 10, 14, 21, 30, for (var d = 60; d <= 720; d += 30) d];
+  /// After a long time away, one notice says how many there are instead of one for each.
+  static const _manyMissed = 5;
 
   int _seen = -1;
-  String? _lastPlan;
   Timer? _soon;
-  Timer? _hourly;
+  Timer? _next;
 
   void start() {
+    Notifier.onRing = _onRing;
+    onWake(refresh);
     app.addListener(_onChange);
     WidgetsBinding.instance.addObserver(this);
-    // A page left open over midnight still says what became due.
-    _hourly = Timer.periodic(const Duration(hours: 1), (_) => refresh());
+    unawaited(Notifier.hearLaunch());
     _onChange();
-  }
-
-  void dispose() {
-    app.removeListener(_onChange);
-    WidgetsBinding.instance.removeObserver(this);
-    _soon?.cancel();
-    _hourly?.cancel();
   }
 
   @override
@@ -85,67 +50,140 @@ class Reminders with WidgetsBindingObserver {
     _soon = Timer(const Duration(seconds: 2), refresh);
   }
 
+  void _onRing(RingData ring, String? action) {
+    if (action == null) {
+      app.noticeOpened.value = (ring.noteId, ring.blockId);
+    } else {
+      unawaited(_act(ReminderPress(ring, action, DateTime.now())).then((_) => refresh()));
+    }
+  }
+
+  Future<void> _act(ReminderPress press) async {
+    if (press.until case final until?) {
+      await app.snoozeReminder(press.ring.reminderId, until, rang: press.ring.at);
+    } else if (press.action == ReminderPress.done) {
+      await app.doneReminder(press.ring.reminderId, rang: press.ring.at);
+    }
+  }
+
+  bool _running = false;
+  bool _again = false;
+
   Future<void> refresh() async {
     if (!Notifier.supported) return;
+    if (_running) {
+      _again = true;
+      return;
+    }
+    _running = true;
     try {
-      final items = <DueItem>[];
-      for (final source in sources) {
-        items.addAll(await source(app.repo));
-      }
-      final now = DateTime.now();
-      if (Notifier.canSchedule) {
-        final planned = plan(items, now);
-        final signature = planned.map((p) => '${p.$1}|${p.$2.toIso8601String()}|${p.$4}').join('\n');
-        if (signature == _lastPlan) return;
-        _lastPlan = signature;
-        await Notifier.schedule(planned, firstId: firstId);
-      } else {
-        await _sayNow(items, now);
-      }
+      do {
+        _again = false;
+        await _refresh();
+      } while (_again);
     } catch (e) {
-      debugPrint('KeepFlow: could not update reminders: $e');
+      debugPrint('KeepFlow: could not update reminders (${e.runtimeType})');
+    } finally {
+      _running = false;
     }
   }
 
-  Future<void> _sayNow(List<DueItem> items, DateTime now) async {
-    final today = '${now.year}-${now.month}-${now.day}';
-    final said = {for (final s in settings.remindersSaid) if (s.endsWith('|$today')) s};
-    final before = said.length;
-    for (final item in items) {
-      final left = daysBetween(now, item.due);
-      if ((item.nudge ? left != 0 : left > item.before) || !said.add('${item.key}|$today')) continue;
-      await Notifier.show(item.title, item.say(left), reminder: true);
+  Future<void> _refresh() async {
+    for (final json in await settings.takePresses()) {
+      if (ReminderPress.parse(json) case final press?) await _act(press);
     }
-    if (said.length != before || settings.remindersSaid.length != said.length) {
-      await settings.setRemindersSaid(said);
-    }
-  }
+    final items = await app.reminders.active();
+    final now = DateTime.now();
 
-  /// The day before unless told, three times on the day, daily for the first week overdue, then less often. A nudge comes once, at 10:00.
-  static List<(DateTime, int)> times(DateTime due, {bool nudge = false, int before = 1}) {
-    if (nudge) return [(DateTime(due.year, due.month, due.day, 10), 0)];
-    DateTime at(int offset, int hour) => DateTime(due.year, due.month, due.day + offset, hour);
-    return [
-      if (before > 0) (at(-before, 10), before),
-      (at(0, 9), 0),
-      (at(0, 13), 0),
-      (at(0, 18), 0),
-      for (final d in late) (at(d, 10), -d),
+    // On this device: shown already, or handed to the phone to show.
+    final said = settings.remindersSaid;
+    final before = {...said};
+    final rang = {
+      for (final i in items)
+        if (i.reminder.lastRing(now) case final at?) ringOf(app, i, at).key: ringOf(app, i, at),
+    };
+    // Done, moved on or removed meanwhile, here or on another device: its notice goes.
+    final over = [
+      for (final key in said)
+        if (!_timeOf(key).isAfter(now) && !rang.containsKey(key)) key,
     ];
+    said.removeAll(over);
+    await Notifier.clear([for (final key in over) _idOf(key)]);
+
+    final missed = [
+      for (final r in rang.values)
+        if (!said.contains(r.key)) r,
+    ];
+    if (missed.length >= _manyMissed) {
+      final shown = await Notifier.showRing(
+        RingData(
+          reminderId: 'many',
+          noteId: '',
+          at: now,
+          title: '${missed.length} reminders are overdue',
+          body: 'Tap to see them',
+          canDone: false,
+        ),
+      );
+      if (shown) said.addAll([for (final r in missed) r.key]);
+    } else {
+      for (final r in missed) {
+        if (await Notifier.showRing(r)) said.add(r.key);
+      }
+    }
+
+    if (Notifier.canSchedule) {
+      final coming = plan(app, items, now);
+      if (await Notifier.scheduleRings(coming)) {
+        said.removeWhere((key) => _timeOf(key).isAfter(now));
+        said.addAll([for (final r in coming) r.key]);
+      }
+    }
+    if (said.length != before.length || !said.containsAll(before)) await settings.setRemindersSaid(said);
+
+    DateTime? next;
+    for (final i in items) {
+      final at = i.reminder.comingAfter(now).firstOrNull;
+      if (at != null && (next == null || at.isBefore(next))) next = at;
+    }
+    _next?.cancel();
+    // An hour at most, so a clock set to another time or place is noticed.
+    const hour = Duration(hours: 1);
+    final wait = next?.difference(DateTime.now()) ?? hour;
+    _next = Timer(wait > hour ? hour : (wait.isNegative ? Duration.zero : wait), refresh);
   }
 
-  /// What is due comes first; nudges take the places left.
-  static List<PlannedReminder> plan(List<DueItem> items, DateTime now) {
-    int soonest((DateTime, DueItem, int) a, (DateTime, DueItem, int) b) => a.$1.compareTo(b.$1);
-    final all = <(DateTime, DueItem, int)>[
-      for (final item in items)
-        for (final (time, days) in times(item.due, nudge: item.nudge, before: item.before))
-          if (time.isAfter(now)) (time, item, days),
-    ]..sort(soonest);
-    final firm = all.where((r) => !r.$2.nudge).take(most).toList();
-    final kept = [...firm, ...all.where((r) => r.$2.nudge).take(most - firm.length)]..sort(soonest);
-    return [
-      for (final (i, (time, item, days)) in kept.indexed) (firstId + i, time, item.title, item.say(days)),
-    ];
+  static DateTime _timeOf(String key) =>
+      DateTime.tryParse(key.substring(key.indexOf('|') + 1))?.toLocal() ?? DateTime(2000);
+
+  static int _idOf(String key) =>
+      RingData(reminderId: key.substring(0, key.indexOf('|')), noteId: '', at: _timeOf(key), title: '', body: '').id;
+
+  static RingData ringOf(AppController app, ReminderItem i, DateTime at) => RingData(
+    reminderId: i.reminder.id,
+    noteId: i.reminder.noteId,
+    blockId: i.reminder.blockId,
+    at: at,
+    title: i.title,
+    body: i.under(app.tree.path(app.nearest(i.place)).map((c) => c.name).join(' > ')),
+    canDone: app.canChangeReminder(i.reminder),
+  );
+
+  /// What the phone is to ring, in order. Each reminder's next time comes first, so a daily one never crowds out
+  /// another; the times after that take the places left, for as long as the app is not opened.
+  static List<RingData> plan(AppController app, List<ReminderItem> items, DateTime now, {int most = most}) {
+    int soonest(RingData a, RingData b) => a.at.compareTo(b.at);
+    final first = <RingData>[];
+    final later = <RingData>[];
+    for (final i in items) {
+      final times = i.reminder.comingAfter(now).take(items.length > 20 ? 30 : 60).toList();
+      if (times.isEmpty) continue;
+      first.add(ringOf(app, i, times.first));
+      later.addAll([for (final t in times.skip(1)) ringOf(app, i, t)]);
+    }
+    first.sort(soonest);
+    later.sort(soonest);
+    final kept = first.take(most).toList();
+    return [...kept, ...later.take(most - kept.length)]..sort(soonest);
   }
 }

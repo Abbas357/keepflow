@@ -38,10 +38,13 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Tables where the later change wins. Here updated_at is the device's stamp of the change; the cloud keeps it
   /// as changed_at and has its own updated_at to page by (see 0002_notes.sql).
-  static const _changeStamped = {'notes', 'note_blocks'};
+  static const _changeStamped = {'notes', 'note_blocks', 'reminders'};
 
   /// Changes that tell no one: members are told by their invitation, and notices of note edits come with Phase 10.
-  static const _quiet = {'account_members', 'notes', 'note_blocks'};
+  static const _quiet = {'account_members', 'notes', 'note_blocks', 'reminders'};
+
+  /// Columns that hold a moment without `_at` at the end of their name.
+  static const _moments = {'at', 'snoozed_until'};
 
   SyncState status = SyncState.unavailable;
   DateTime? lastSynced;
@@ -346,6 +349,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       await txn.rawUpdate('UPDATE accounts SET owner_id = ? WHERE owner_id = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE account_members SET user_id = ? WHERE user_id = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE notes SET created_by = ? WHERE created_by = ?', [u.id, old]);
+      await txn.rawUpdate('UPDATE reminders SET user_id = ? WHERE user_id = ?', [u.id, old]);
+      await txn.rawUpdate('UPDATE reminders SET created_by = ? WHERE created_by = ?', [u.id, old]);
       await _setMeta(txn, 'fresh', '1');
     });
     await settings.setCloudUser(u.id);
@@ -863,7 +868,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       r[key] = switch (value) {
         bool b => b ? 1 : 0,
         Map<String, dynamic> m => jsonEncode(m),
-        String s when key.endsWith('_at') => toIso(DateTime.parse(s)),
+        String s when key.endsWith('_at') || _moments.contains(key) => toIso(DateTime.parse(s)),
         _ => value,
       };
     }

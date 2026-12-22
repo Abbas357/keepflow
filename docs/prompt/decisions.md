@@ -90,7 +90,7 @@ decisions they belong to.
 
 ## Around a note
 
-- [ ] **17. Reminders.** Several on one note, and on a single checklist item. Repeats: daily,
+- [x] **17. Reminders.** Several on one note, and on a single checklist item. Repeats: daily,
   weekdays, weekly on chosen days, monthly, yearly, every N days. Snooze from the notice. A
   reminder is the person's own unless they set it "for everyone who shares this category".
   Place reminders are not built.

@@ -248,10 +248,10 @@ class AppRepository {
   }
 
   /// Parents first. A backup made before a table existed has no rows for it, and still restores.
-  static const backupTables = ['accounts', 'account_members', 'categories', 'notes', 'note_blocks'];
+  static const backupTables = ['accounts', 'account_members', 'categories', 'notes', 'note_blocks', 'reminders'];
 
   /// Rows of these are judged by their stamp in the cloud (0002_notes.sql), so restored ones are stamped now and win.
-  static const _stampedTables = {'notes', 'note_blocks'};
+  static const _stampedTables = {'notes', 'note_blocks', 'reminders'};
 
   Future<Map<String, List<Map<String, Object?>>>> dump() async => {
     for (final t in backupTables) t: await db.query(t),
@@ -271,6 +271,8 @@ class AppRepository {
           batch.insert(t, {
             for (final e in row.entries) if (columns.contains(e.key)) e.key: e.value,
             if (_stampedTables.contains(t)) 'updated_at': now,
+            // A backup holds only its maker's own reminders and those for everyone: they are this person's now.
+            if (t == 'reminders' && row['user_id'] != null) 'user_id': actor.id,
           });
         }
         await batch.commit(noResult: true);

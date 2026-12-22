@@ -460,8 +460,9 @@ class _Chips extends StatelessWidget {
         _pickColour,
         filter.withColor(null),
       ),
-      // "Has a file" (Phase 8) and "Has a reminder" (Phase 7) go here.
+      // "Has a file" (Phase 8) goes here.
       toggle('Has a list', Icons.checklist_rounded, filter.hasList, filter.withList),
+      toggle('Has a reminder', Icons.notifications_none_rounded, filter.hasReminder, filter.withReminder),
       toggle('Pinned', Icons.push_pin_outlined, filter.pinned, filter.withPinned),
       toggle('Archived', Icons.archive_outlined, filter.archived, filter.withArchived),
       toggle('In trash', Icons.delete_outline_rounded, filter.trashed, filter.withTrashed),

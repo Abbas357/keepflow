@@ -5,13 +5,13 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 5;
+  static const version = 6;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
 
   /// Parents first. A table after [baseTables] comes with a migration that may not have been run yet.
-  static const syncedTables = [...baseTables, 'notes', 'note_blocks'];
+  static const syncedTables = [...baseTables, 'notes', 'note_blocks', 'reminders'];
 
   /// Columns added to a synced table after its first migration, with their defaults. A cloud that lacks one
   /// takes the rows that hold the default without it; the others wait in the outbox for its migration.
@@ -49,6 +49,7 @@ class AppDatabase {
       _order(batch);
       _search(batch);
     }
+    if (from < 6 && to >= 6) _reminders(batch);
     await batch.commit(noResult: true);
   }
 
@@ -223,6 +224,31 @@ class AppDatabase {
           DELETE FROM note_search WHERE note_id IN ($ids);
         END''');
     }
+  }
+
+  /// No foreign key on note_id or block_id, as in [_notes]. user_id is empty on one for everyone who shares the
+  /// category.
+  static void _reminders(Batch batch) {
+    batch.execute('''
+      CREATE TABLE reminders (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        note_id TEXT NOT NULL,
+        block_id TEXT,
+        user_id TEXT,
+        at TEXT NOT NULL,
+        repeat TEXT,
+        until TEXT,
+        done_at TEXT,
+        snoozed_until TEXT,
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )''');
+    batch.execute('CREATE INDEX idx_reminders_note ON reminders(note_id) WHERE deleted_at IS NULL');
+    batch.execute('CREATE INDEX idx_reminders_done ON reminders(done_at DESC) WHERE deleted_at IS NULL');
+    _outboxTriggers(batch, 'reminders');
   }
 
   static const _accountColumnsSynced =

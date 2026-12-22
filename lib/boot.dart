@@ -211,11 +211,11 @@ class _BootAppState extends State<BootApp> {
     // Sync registers the phone for pushes, so Firebase comes before it.
     await Push.initialize();
     unawaited(Notifier.prepare());
+    Reminders(app, settings).start();
     unawaited(cloud.start());
     // The install count waits for the country, which is never worth holding up the first screen.
     await country?.timeout(const Duration(seconds: 5), onTimeout: () {});
     if (CloudConfig.enabled) InstallReport(settings).start();
-    Reminders(app, settings, const []).start();
   }
 
   /// Italic is drawn in one place, so a deploy leaves it out of the fonts fetched before the first frame (tool/web_cache_bust.dart). Web only: a phone has it already, and there a font loaded this way would stand in for the whole family.

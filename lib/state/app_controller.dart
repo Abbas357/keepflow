@@ -3,10 +3,12 @@ import 'package:flutter/widgets.dart';
 import '../data/models/models.dart';
 import '../data/repositories/app_repository.dart';
 import '../data/repositories/note_repository.dart';
+import '../data/repositories/reminder_repository.dart';
 import 'category_tree.dart';
 import 'note_doc.dart';
 import 'search.dart';
 import 'note_order.dart';
+import 'reminder_times.dart';
 import 'settings_controller.dart';
 
 /// Why a name was refused, in words for the person.
@@ -86,7 +88,8 @@ class Ask extends ChangeNotifier {
 class AppController extends ChangeNotifier {
   final AppRepository repo;
   final SettingsController settings;
-  late final NoteRepository notes = NoteRepository(repo);
+  late final ReminderRepository reminders = ReminderRepository(repo, ownSnooze: settings.snoozeOf);
+  late final NoteRepository notes = NoteRepository(repo, reminders);
 
   AppController(this.repo, this.settings) {
     settings.addListener(_onSettings);
@@ -109,6 +112,9 @@ class AppController extends ChangeNotifier {
   final searchAsked = Ask();
   final findAsked = Ask();
 
+  /// A note to open, and the line in it, asked for by a tap on a notice; null once it is open.
+  final noticeOpened = ValueNotifier<(String, String?)?>(null);
+
   Map<(String, String?), int> _counts = const {};
 
   /// The top categories that show, in Home's order.
@@ -124,6 +130,7 @@ class AppController extends ChangeNotifier {
     settings.removeListener(_onSettings);
     searchAsked.dispose();
     findAsked.dispose();
+    noticeOpened.dispose();
     super.dispose();
   }
 
@@ -512,6 +519,55 @@ class AppController extends ChangeNotifier {
 
   Future<void> _then(Future<void> write) async {
     await write;
+    await notesChanged();
+  }
+
+  // ---------------------------------------------------------------- reminders
+
+  /// A person's own reminder is theirs, whatever their role; one for everyone is its editors' to change.
+  bool canChangeReminder(Reminder r) => !r.forEveryone || (tree.account(r.accountId)?.canEdit ?? false);
+
+  /// Whether a reminder on a note of [accountId] can be for everyone: others share it, and this person may edit.
+  Future<bool> canRemindAll(String accountId) async {
+    final a = tree.account(accountId);
+    if (a == null || !a.canEdit || !a.sharedLook) return false;
+    return (await repo.members(accountId)).where((m) => m.status == MemberStatus.active).length > 1;
+  }
+
+  Future<void> addReminder({
+    required String accountId,
+    required String noteId,
+    String? blockId,
+    required ReminderTime time,
+    bool everyone = false,
+  }) => _then(reminders.add(accountId: accountId, noteId: noteId, blockId: blockId, time: time, everyone: everyone));
+
+  Future<void> changeReminder(Reminder r, ReminderTime time, {required bool everyone}) =>
+      _then(reminders.change(r, time, everyone: everyone));
+
+  Future<void> removeReminder(Reminder r) => _then(reminders.remove(r.id));
+
+  /// A repeating one moves to its next time, a single one ends. Gives the row as it was, for an Undo; null when it
+  /// has moved on already: [rang] is the time a notice was for.
+  Future<Map<String, Object?>?> doneReminder(String id, {DateTime? rang}) async {
+    final r = await reminders.find(id);
+    if (r == null || r.doneAt != null || !canChangeReminder(r) || rang != null && r.at.isAfter(rang)) return null;
+    final before = await reminders.done(r, DateTime.now());
+    await notesChanged();
+    return before;
+  }
+
+  Future<void> undoDone(Map<String, Object?> row) => _then(reminders.putBack(row));
+
+  /// Rings once more at [until]; the repeat stays as it was. On one for everyone it is this person's own.
+  Future<void> snoozeReminder(String id, DateTime until, {DateTime? rang}) async {
+    final r = await reminders.find(id);
+    if (r == null || r.doneAt != null || rang != null && r.at.isAfter(rang)) return;
+    if (r.forEveryone) {
+      await settings.setSnooze(r.id, r.at, until);
+    } else {
+      await reminders.snooze(r.id, until);
+    }
     await notesChanged();
   }
 

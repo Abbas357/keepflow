@@ -1,0 +1,168 @@
+import '../../state/reminder_times.dart';
+import '../models/models.dart';
+import 'app_repository.dart';
+import 'note_repository.dart';
+
+/// This person's own reminders and those for everyone. Every write here is local; the outbox triggers queue it.
+class ReminderRepository {
+  final AppRepository base;
+
+  /// This person's snooze of one for everyone, by its id and time.
+  final DateTime? Function(String id, DateTime at)? ownSnooze;
+
+  ReminderRepository(this.base, {this.ownSnooze});
+
+  static const doneShown = 100;
+
+  /// Another person's own never come down, but someone who was signed in here before may have left some.
+  static const _mine = '(r.user_id IS NULL OR r.user_id = ?)';
+
+  /// One about a line goes quiet with the line, and is back if the line is.
+  static const _lineThere = '''(r.block_id IS NULL OR EXISTS (
+    SELECT 1 FROM note_blocks l WHERE l.id = r.block_id AND l.note_id = r.note_id AND l.deleted_at IS NULL))''';
+
+  Reminder _read(Map<String, Object?> r) => Reminder.fromRow(
+    r,
+    ownSnooze: r['user_id'] == null ? ownSnooze?.call(r['id'] as String, fromIso(r['at'] as String)) : null,
+  );
+
+  static int _soonest(Reminder a, Reminder b) {
+    final byDue = a.due.compareTo(b.due);
+    return byDue != 0 ? byDue : a.id.compareTo(b.id);
+  }
+
+  /// A statement for the reminders not done of the note whose id is [noteId] in the statement around it.
+  (String, List<Object?>) activeOn(String noteId) => (
+    'SELECT 1 FROM reminders r WHERE r.note_id = $noteId AND r.deleted_at IS NULL AND r.done_at IS NULL '
+        'AND $_mine AND $_lineThere',
+    [base.actor.id],
+  );
+
+  /// Those not done of each of [noteIds], the soonest first. A note with none is not in the map.
+  Future<Map<String, List<Reminder>>> ofNotes(List<String> noteIds) async {
+    if (noteIds.isEmpty) return const {};
+    final rows = await base.db.rawQuery(
+      '''SELECT r.* FROM reminders r WHERE r.note_id IN (${List.filled(noteIds.length, '?').join(', ')})
+           AND r.deleted_at IS NULL AND r.done_at IS NULL AND $_mine AND $_lineThere''',
+      [...noteIds, base.actor.id],
+    );
+    final out = <String, List<Reminder>>{};
+    for (final r in rows) {
+      (out[r['note_id'] as String] ??= []).add(_read(r));
+    }
+    for (final list in out.values) {
+      list.sort(_soonest);
+    }
+    return out;
+  }
+
+  /// Every one not done on a note that shows, the soonest first: what rings, and what the Reminders page lists.
+  Future<List<ReminderItem>> active() async {
+    final all = await _items('r.done_at IS NULL');
+    return all..sort((a, b) => _soonest(a.reminder, b.reminder));
+  }
+
+  /// The last ones marked done.
+  Future<List<ReminderItem>> lastDone() => _items('r.done_at IS NOT NULL ORDER BY r.done_at DESC, r.id LIMIT $doneShown');
+
+  Future<List<ReminderItem>> _items(String which) async {
+    final (cte, live, args) = NoteRepository.live();
+    final rows = await base.db.rawQuery(
+      '''$cte SELECT r.*, n.category_id AS category_id, substr(l.text, 1, 300) AS line,
+           CASE WHEN trim(n.title) <> '' THEN n.title ELSE (
+             SELECT substr(f.text, 1, 300) FROM note_blocks f
+             WHERE f.note_id = n.id AND f.deleted_at IS NULL AND trim(f.text) <> '' ORDER BY f.position, f.id LIMIT 1
+           ) END AS note_title
+         FROM reminders r JOIN notes n ON n.id = r.note_id LEFT JOIN note_blocks l ON l.id = r.block_id
+         WHERE $live AND r.deleted_at IS NULL AND $_mine AND $_lineThere AND $which''',
+      [...args, base.actor.id],
+    );
+    return [
+      for (final r in rows)
+        () {
+          final (account, category) = (r['account_id'] as String, r['category_id'] as String?);
+          return ReminderItem(
+            _read(r),
+            category == null ? Place.top(account) : Place.sub(account, category),
+            noteTitle: r['note_title'] as String? ?? '',
+            itemText: r['line'] as String? ?? '',
+          );
+        }(),
+    ];
+  }
+
+  Future<Reminder?> find(String id) async {
+    final rows = await base.db.query('reminders', where: 'id = ? AND deleted_at IS NULL', whereArgs: [id]);
+    return rows.isEmpty ? null : _read(rows.first);
+  }
+
+  static Map<String, Object?> _time(ReminderTime t) => {
+    'at': toIso(t.at),
+    'repeat': t.repeat?.text,
+    'until': t.repeat == null ? null : t.until,
+    'done_at': null,
+    'snoozed_until': null,
+  };
+
+  Future<void> add({
+    required String accountId,
+    required String noteId,
+    String? blockId,
+    required ReminderTime time,
+    required bool everyone,
+  }) async {
+    final now = isoNow();
+    await base.db.insert('reminders', {
+      'id': AppRepository.newId(),
+      'account_id': accountId,
+      'note_id': noteId,
+      'block_id': blockId,
+      'user_id': everyone ? null : base.actor.id,
+      ..._time(time),
+      'created_by': base.actor.id,
+      'created_at': now,
+      'updated_at': now,
+    });
+  }
+
+  /// One for everyone that becomes this person's own is a new one: the others' devices are told only that the old
+  /// one is gone, as they may not read the new.
+  Future<void> change(Reminder r, ReminderTime time, {required bool everyone}) async {
+    if (r.forEveryone && !everyone) {
+      await remove(r.id);
+      await add(accountId: r.accountId, noteId: r.noteId, blockId: r.blockId, time: time, everyone: false);
+      return;
+    }
+    await _set(r.id, {..._time(time), 'user_id': everyone ? null : r.userId});
+  }
+
+  Future<void> remove(String id) => _set(id, {'deleted_at': isoNow()});
+
+  Future<void> snooze(String id, DateTime until) => _set(id, {'snoozed_until': toIso(until)});
+
+  /// To its next time, or ended. Gives the values it had.
+  Future<Map<String, Object?>> done(Reminder r, DateTime now) async {
+    final next = r.nextAfter(now.isAfter(r.at) ? now : r.at);
+    final before = await base.db.query(
+      'reminders',
+      columns: ['id', 'at', 'done_at', 'snoozed_until'],
+      where: 'id = ?',
+      whereArgs: [r.id],
+    );
+    await _set(r.id, {if (next != null) 'at': toIso(next) else 'done_at': toIso(now), 'snoozed_until': null});
+    return before.first;
+  }
+
+  Future<void> putBack(Map<String, Object?> row) => _set(row['id'] as String, {...row}..remove('id'));
+
+  Future<void> _set(String id, Map<String, Object?> values) {
+    final now = isoNow();
+    final cols = values.keys.map((k) => '$k = ?').join(', ');
+    return base.db.rawUpdate('UPDATE reminders SET $cols, updated_at = ${NoteRepository.bump} WHERE id = ?', [
+      ...values.values,
+      now,
+      now,
+      id,
+    ]);
+  }
+}

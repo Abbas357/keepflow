@@ -140,6 +140,9 @@ class SearchFilter {
   /// `(name,)`, with a null name for notes with no colour.
   final (String?,)? color;
   final bool hasList;
+
+  /// A reminder of this person's, or for everyone, that is not done.
+  final bool hasReminder;
   final bool pinned;
   final bool archived;
 
@@ -156,6 +159,7 @@ class SearchFilter {
   const SearchFilter({
     this.color,
     this.hasList = false,
+    this.hasReminder = false,
     this.pinned = false,
     this.archived = false,
     this.trashed = false,
@@ -170,6 +174,7 @@ class SearchFilter {
 
   SearchFilter withColor((String?,)? v) => _copy(color: () => v);
   SearchFilter withList(bool v) => _copy(hasList: v);
+  SearchFilter withReminder(bool v) => _copy(hasReminder: v);
   SearchFilter withPinned(bool v) => _copy(pinned: v);
   SearchFilter withArchived(bool v) => _copy(archived: v);
   SearchFilter withTrashed(bool v) => _copy(trashed: v);
@@ -179,6 +184,7 @@ class SearchFilter {
   SearchFilter _copy({
     (String?,)? Function()? color,
     bool? hasList,
+    bool? hasReminder,
     bool? pinned,
     bool? archived,
     bool? trashed,
@@ -188,6 +194,7 @@ class SearchFilter {
   }) => SearchFilter(
     color: color == null ? this.color : color(),
     hasList: hasList ?? this.hasList,
+    hasReminder: hasReminder ?? this.hasReminder,
     pinned: pinned ?? this.pinned,
     archived: archived ?? this.archived,
     trashed: trashed ?? this.trashed,
@@ -220,6 +227,7 @@ class SearchFilter {
       other is SearchFilter &&
       other.color == color &&
       other.hasList == hasList &&
+      other.hasReminder == hasReminder &&
       other.pinned == pinned &&
       other.archived == archived &&
       other.trashed == trashed &&
@@ -228,5 +236,5 @@ class SearchFilter {
       other.writtenBy == writtenBy;
 
   @override
-  int get hashCode => Object.hash(color, hasList, pinned, archived, trashed, edited, days, writtenBy);
+  int get hashCode => Object.hash(color, hasList, hasReminder, pinned, archived, trashed, edited, days, writtenBy);
 }

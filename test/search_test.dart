@@ -323,10 +323,10 @@ void main() {
       app = await open(path, upTo: 3);
       final p = Place.top(app.accounts.single.id);
       await write(p, 'Written in Phase 3', ['Résumé', '[x] لکھا ہوا']);
-      final before = {for (final t in AppRepository.backupTables) t: await app.repo.db.query(t)};
+      final before = {for (final t in AppRepository.backupTables) if (t != 'reminders') t: await app.repo.db.query(t)};
       await app.repo.db.close();
       app = await open(path);
-      expect(await app.repo.db.getVersion(), 5);
+      expect(await app.repo.db.getVersion(), 6);
       for (final t in before.keys) {
         expect(await app.repo.db.query(t), before[t], reason: t);
       }
@@ -338,7 +338,7 @@ void main() {
 
     test('either kind of version 4, with search or with the orders, gets what it lacks', () async {
       Future<void> check() async {
-        expect(await app.repo.db.getVersion(), 5);
+        expect(await app.repo.db.getVersion(), 6);
         final p = Place.top(app.accounts.single.id);
         final page = await app.notes.inPlace(p, sort: NoteSort.title);
         expect([for (final i in page.items) i.note.title], ['Note 2', 'Note 10']);
@@ -353,7 +353,7 @@ void main() {
       for (final orders in [true, false]) {
         await app.repo.db.close();
         final path = '${folder.path}/four_$orders.db';
-        app = await open(path, upTo: orders ? 4 : AppDatabase.version);
+        app = await open(path, upTo: orders ? 4 : 5);
         final p = Place.top(app.accounts.single.id);
         await write(p, 'Note 10', ['Résumé']);
         await write(p, 'Note 2');

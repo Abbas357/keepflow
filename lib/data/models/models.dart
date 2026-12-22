@@ -415,6 +415,94 @@ class Block {
   };
 }
 
+/// When a note, or one line of it, comes back. A note may have several.
+class Reminder {
+  final String id;
+  final String accountId;
+  final String noteId;
+
+  /// The line it is about; empty for the whole note.
+  final String? blockId;
+
+  /// Whose it is; empty for one that rings for everyone who shares the category.
+  final String? userId;
+
+  /// The next time it rings. A repeat keeps this time of day.
+  final DateTime at;
+
+  /// How it repeats, as `Repeat` reads it; empty for once.
+  final String? repeat;
+
+  /// The last day it may ring, as `2026-12-31`.
+  final String? until;
+  final DateTime? doneAt;
+
+  /// Rings once more then, whatever the repeat does. On one for everyone this is this person's own, kept on this
+  /// device and never in the row.
+  final DateTime? snoozedUntil;
+  final String createdBy;
+  final DateTime createdAt;
+
+  const Reminder({
+    required this.id,
+    required this.accountId,
+    required this.noteId,
+    this.blockId,
+    this.userId,
+    required this.at,
+    this.repeat,
+    this.until,
+    this.doneAt,
+    this.snoozedUntil,
+    this.createdBy = '',
+    required this.createdAt,
+  });
+
+  bool get forEveryone => userId == null;
+
+  /// When it asks for attention: the snooze, or the time it was set for.
+  DateTime get due => snoozedUntil ?? at;
+
+  bool overdue(DateTime now) => doneAt == null && !due.isAfter(now);
+
+  factory Reminder.fromRow(Map<String, Object?> r, {DateTime? ownSnooze}) => Reminder(
+    id: r['id'] as String,
+    accountId: r['account_id'] as String,
+    noteId: r['note_id'] as String,
+    blockId: r['block_id'] as String?,
+    userId: r['user_id'] as String?,
+    at: fromIso(r['at'] as String),
+    repeat: r['repeat'] as String?,
+    until: r['until'] as String?,
+    doneAt: r['done_at'] == null ? null : fromIso(r['done_at'] as String),
+    snoozedUntil: r['snoozed_until'] == null ? ownSnooze : fromIso(r['snoozed_until'] as String),
+    createdBy: r['created_by'] as String? ?? '',
+    createdAt: fromIso(r['created_at'] as String),
+  );
+}
+
+/// A reminder with what a list or a notice says about it.
+class ReminderItem {
+  final Reminder reminder;
+  final Place place;
+
+  /// The note's title, or its first line when it has none.
+  final String noteTitle;
+
+  /// The line it is about; empty for the whole note.
+  final String itemText;
+
+  const ReminderItem(this.reminder, this.place, {this.noteTitle = '', this.itemText = ''});
+
+  String get _note => noteTitle.trim().isEmpty ? 'Untitled note' : noteTitle.trim();
+
+  /// What it is about: the line, or the note.
+  String get title => itemText.trim().isEmpty ? _note : itemText.trim();
+
+  /// Where that is: a line names its note before the categories.
+  String under(String path) => itemText.trim().isEmpty ? path : '$_note, in $path';
+}
+
 /// One line of a note as a card shows it.
 class CardLine {
   final String id;
@@ -436,7 +524,11 @@ class NoteItem {
   final int items;
   final int ticked;
 
-  const NoteItem(this.note, this.lines, {this.items = 0, this.ticked = 0});
+  /// The next of its reminders this person has, and how many are still to come or overdue.
+  final Reminder? reminder;
+  final int reminders;
+
+  const NoteItem(this.note, this.lines, {this.items = 0, this.ticked = 0, this.reminder, this.reminders = 0});
 }
 
 /// One page of a list of notes, and how many there are in all.

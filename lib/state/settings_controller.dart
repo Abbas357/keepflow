@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/models/models.dart';
 import 'note_order.dart';
+import 'reminder_times.dart';
 
 class SettingsController extends ChangeNotifier {
   final SharedPreferences _prefs;
@@ -95,6 +96,54 @@ class SettingsController extends ChangeNotifier {
   /// Not a preference, so it does not notify listeners.
   Set<String> get remindersSaid => {...?_prefs.getStringList(_kRemindersSaid)};
   Future<void> setRemindersSaid(Set<String> v) => _prefs.setStringList(_kRemindersSaid, v.toList());
+
+  static const _kMorning = 'time_morning';
+  static const _kAfternoon = 'time_afternoon';
+  static const _kEvening = 'time_evening';
+
+  /// What "this evening" and "tomorrow morning" mean, in minutes from midnight.
+  DayTimes get dayTimes => DayTimes(
+    morning: _prefs.getInt(_kMorning) ?? DayTimes.usual.morning,
+    afternoon: _prefs.getInt(_kAfternoon) ?? DayTimes.usual.afternoon,
+    evening: _prefs.getInt(_kEvening) ?? DayTimes.usual.evening,
+  );
+
+  Future<void> setDayTimes(DayTimes t) async {
+    await _prefs.setInt(_kMorning, t.morning);
+    await _prefs.setInt(_kAfternoon, t.afternoon);
+    await _set(_prefs.setInt(_kEvening, t.evening));
+  }
+
+  static const _kSnoozes = 'reminder_snoozes';
+
+  /// This person's snooze of a reminder for everyone, `id|the time it was set for|until`: it is theirs alone, so it
+  /// stays out of the row they all share. Moot once the reminder has another time.
+  DateTime? snoozeOf(String reminderId, DateTime at) {
+    final start = '$reminderId|${toIso(at)}|';
+    final found = _prefs.getStringList(_kSnoozes)?.where((s) => s.startsWith(start)).firstOrNull;
+    return found == null ? null : fromIso(found.substring(start.length));
+  }
+
+  Future<void> setSnooze(String reminderId, DateTime at, DateTime? until) {
+    final old = DateTime.now().subtract(const Duration(days: 90));
+    return _prefs.setStringList(_kSnoozes, [
+      for (final s in _prefs.getStringList(_kSnoozes) ?? const <String>[])
+        if (!s.startsWith('$reminderId|') && fromIso(s.split('|').last).isAfter(old)) s,
+      if (until != null) '$reminderId|${toIso(at)}|${toIso(until)}',
+    ]);
+  }
+
+  /// Written by a button of a notice while the app was not running (`ReminderPresses`), so read past the copy this
+  /// object keeps.
+  Future<List<String>> takePresses() async {
+    await _prefs.reload();
+    final keys = [for (final k in _prefs.getKeys()) if (k.startsWith(ReminderPress.key)) k]..sort();
+    final out = [for (final k in keys) ?_prefs.getString(k)];
+    for (final k in keys) {
+      await _prefs.remove(k);
+    }
+    return out;
+  }
 
   static const _kPendingJoin = 'pending_join';
 
