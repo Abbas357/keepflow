@@ -41,6 +41,9 @@ class Routes {
 
   static String join(String code) => '/join/$code';
 
+  /// Who did what in a shared top category.
+  static String activity(String accountId) => '/activity/$accountId';
+
   static String category(String accountId, [String? categoryId]) =>
       categoryId == null ? '/c/$accountId' : '/c/$accountId/$categoryId';
 
@@ -180,6 +183,17 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
                 path: Routes.trash.substring(1),
                 pageBuilder: (_, state) =>
                     material(state, TrashPage(page: Routes.pageOf(state), noteId: Routes.noteOf(state))),
+              ),
+              GoRoute(
+                path: 'activity/:account',
+                pageBuilder: (_, state) => material(
+                  state,
+                  PartView(
+                    activityPart,
+                    () => activityPage(state.pathParameters['account']!),
+                    frame: (body) => Scaffold(appBar: AppBar(), body: body),
+                  ),
+                ),
               ),
               GoRoute(
                 path: 'join/:code',

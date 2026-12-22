@@ -27,6 +27,7 @@ import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/note_order.dart';
 import 'package:keepflow/state/reminder_times.dart';
 import 'package:keepflow/state/settings_controller.dart';
+import 'package:keepflow/state/versions.dart';
 import 'package:keepflow/ui/home/category_grid.dart';
 import 'package:keepflow/ui/home/search_panel.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
@@ -463,6 +464,104 @@ Future<(Files, Map<String, Object>)> _filesIn(AppController app) async {
   return (files, {'travel': travel, 'trip': trip, 'walk': walk});
 }
 
+/// A note of the shared category with a history: edits by two people, a conflict and a version put back; and
+/// what was done in the category, for its Activity page.
+Future<(Place, Note)> _history(AppController app) async {
+  final family = Place.top(app.accounts.firstWhere((a) => a.name == 'Family').id);
+  final db = app.repo.db;
+  final me = app.settings.userId;
+  await db.insert('account_members', {
+    'id': 'm-sara',
+    'account_id': family.accountId,
+    'user_id': 'sara',
+    'display_name': 'Sara Ahmed',
+    'email': 'sara@example.com',
+    'role': 'editor',
+    'status': 'active',
+    'joined_at': isoNow(),
+  });
+  final note = await _note(app, family, 'Trip to the lake', [
+    'We leave on Friday at six.',
+    'Bring warm clothes and the blue tent.',
+    'Sara books the boat.',
+    'Food for two days',
+    'Call the lodge about the keys',
+  ]);
+  final school = await _note(app, family, 'School forms', ['Sign by Monday']);
+  final b = [for (final x in await app.notes.blocks(note.id)) x.id];
+  final now = DateTime.now();
+  Future<void> version(Duration ago, String by, String reason, String title, List<VersionLine> lines) => db.insert(
+    'note_versions',
+    {
+      'id': AppRepository.newId(),
+      'account_id': family.accountId,
+      'note_id': note.id,
+      'made_at': toIso(now.subtract(ago)),
+      'made_by': by,
+      'reason': reason,
+      'title': title,
+      'content': VersionLine.encode(lines),
+      'created_at': isoNow(),
+      'updated_at': isoNow(),
+    },
+  );
+  VersionLine l(int k, String text) => VersionLine(id: b[k], text: text);
+  await version(const Duration(days: 2, hours: 3), 'sara', VersionReason.edit, 'Lake trip', [
+    l(0, 'We leave on Saturday at eight.'),
+    l(1, 'Bring warm clothes.'),
+    const VersionLine(id: 'gone-1', text: 'Ask Omar about his car'),
+    const VersionLine(id: 'gone-2', kind: BlockKind.check, checked: true, text: 'Book the lodge'),
+    l(2, 'Sara books the boat.'),
+  ]);
+  await version(const Duration(days: 1, hours: 1), me, VersionReason.edit, 'Trip to the lake', [
+    l(0, 'We leave on Friday at six.'),
+    l(1, 'Bring warm clothes and the tent.'),
+    l(2, 'Sara books the boat.'),
+    l(3, 'Food for two days'),
+  ]);
+  await version(const Duration(hours: 3), 'sara', VersionReason.conflict, 'Trip to the lake', [
+    l(0, 'We leave on Friday at six.'),
+    l(1, 'Bring warm clothes and the green tent, it is bigger.'),
+    l(2, 'Sara books the boat.'),
+    l(3, 'Food for two days'),
+    l(4, 'Call the lodge about the keys'),
+  ]);
+  await version(const Duration(minutes: 40), me, VersionReason.restore, 'Trip to the lake', [
+    l(0, 'We leave on Friday at six.'),
+    l(1, 'Bring warm clothes and the blue tent.'),
+    l(2, 'Sara books the boat.'),
+    l(3, 'Food for three days'),
+    l(4, 'Call the lodge about the keys'),
+  ]);
+  final sub = app.tree.children(family).first;
+  for (final (ago, by, verb, noteId, category) in <(Duration, String, String, String?, String?)>[
+    (const Duration(days: 2, hours: 5), 'sara', 'made', note.id, null),
+    (const Duration(days: 2, hours: 3), 'sara', 'changed', note.id, null),
+    (const Duration(days: 1, hours: 6), me, 'made', null, sub.id),
+    (const Duration(days: 1, hours: 1), me, 'changed', note.id, null),
+    (const Duration(hours: 5), 'sara', 'made', school.id, null),
+    (const Duration(hours: 4), 'sara', 'moved', school.id, sub.id),
+    (const Duration(hours: 2), me, 'archived', school.id, null),
+    (const Duration(hours: 1, minutes: 50), me, 'unarchived', school.id, null),
+    (const Duration(minutes: 40), me, 'put_back', note.id, null),
+    (const Duration(minutes: 12), 'sara', 'purged', 'a-note-that-is-gone', null),
+  ]) {
+    await db.insert('activity', {
+      'id': AppRepository.newId(),
+      'account_id': family.accountId,
+      'note_id': noteId,
+      'category_id': category,
+      'verb': verb,
+      'made_at': toIso(now.subtract(ago)),
+      'made_by': by,
+      'created_at': isoNow(),
+      'updated_at': isoNow(),
+    });
+  }
+  await app.notesChanged();
+  return (family, note);
+}
+
 final _frame = GlobalKey();
 
 Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? cloud, Files? files, String at = '/'}) =>
@@ -777,6 +876,65 @@ void main() {
     go(tester, Routes.room);
     await _shot(tester, 'files_room_$tag');
     files.dispose();
+  });
+
+  scene('history', (tester, tag, phone, dark) async {
+    final (s, a, family, note) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      final (family, note) = await _history(a);
+      return (s, a, family, note);
+    }))!;
+    // The database answers outside the test's fake clock.
+    Future<void> shown() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      }
+    }
+
+    await tester.pumpWidget(_app(s, a, cloud: _SignedIn(a, s), at: Routes.place(family, note: note.id)));
+    await shown();
+    await tester.enterText(find.widgetWithText(TextField, 'Food for two days'), 'Food for two days, and tea');
+    await _shot(tester, 'history_undo_$tag');
+    await tester.tap(find.byTooltip('More'));
+    await shown();
+    await _shot(tester, 'history_menu_$tag');
+    await tester.tap(find.textContaining('History').last);
+    await _shot(tester, 'history_list_$tag');
+    if (phone) {
+      await tester.tap(find.textContaining('Before your change').last);
+      await _shot(tester, 'history_version_$tag');
+      await tester.pageBack();
+      await shown();
+    }
+    await tester.tap(find.textContaining('Before a change by Sara Ahmed'));
+    await _shot(tester, 'history_changes_$tag');
+    await tester.tap(find.byType(Switch));
+    await _shot(tester, 'history_plain_$tag');
+    await tester.tap(find.byType(Switch));
+    await shown();
+    if (phone) {
+      await tester.pageBack();
+      await shown();
+    }
+    await tester.tap(find.textContaining('which lost to a later change').first);
+    await _shot(tester, 'history_conflict_$tag');
+    await tester.tap(find.text('Put this version back'));
+    await _shot(tester, 'history_put_back_$tag');
+    await tester.tap(find.text('Cancel'));
+    await shown();
+    if (phone) {
+      await tester.pageBack();
+      await shown();
+    }
+    await tester.pageBack();
+    await shown();
+    go(tester, Routes.place(family));
+    await shown();
+    await tester.tap(find.byTooltip('Category options'));
+    await _shot(tester, 'history_category_menu_$tag');
+    await tester.tap(find.text('Activity'));
+    await _shot(tester, 'history_activity_$tag');
   });
 
   scene('search', (tester, tag, phone, dark) async {

@@ -7,7 +7,9 @@ import 'help/help_page.dart' deferred as help;
 import 'help/how_to_use_page.dart' deferred as how_to;
 import 'legal/privacy_policy_page.dart' deferred as privacy;
 import 'notes/file_viewer.dart' deferred as file_viewer;
+import 'notes/history_page.dart' deferred as history;
 import 'reminders/reminder_sheet.dart' deferred as reminder_sheet;
+import 'sharing/activity_page.dart' deferred as activity;
 import 'sharing/invite_qr.dart' deferred as invite_qr;
 import 'settings/room_page.dart' deferred as room;
 import 'sharing/invite_scan.dart' deferred as invite_scan;
@@ -42,6 +44,12 @@ Widget fileViewer(Files files, List<(NoteFile, String)> shown, int start) =>
 final roomPart = Part(room.loadLibrary);
 Widget roomPage() => room.RoomPage();
 
+final historyPart = Part(history.loadLibrary);
+Widget historyPage(String noteId) => history.HistoryPage(noteId: noteId);
+
+final activityPart = Part(activity.loadLibrary);
+Widget activityPage(String accountId) => activity.ActivityPage(accountId: accountId);
+
 /// Phones and desktops have every part inside the app, so this takes no time there and nothing ever waits on a loader.
 Future<void> warmParts() => Future.wait([
   for (final part in [
@@ -53,6 +61,8 @@ Future<void> warmParts() => Future.wait([
     remindersPart,
     viewerPart,
     roomPart,
+    historyPart,
+    activityPart,
   ])
     part.load(),
 ]);

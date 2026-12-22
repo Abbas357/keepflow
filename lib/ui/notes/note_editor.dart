@@ -75,9 +75,6 @@ _Clip? _clip;
 
 String _flat(String s) => s.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 
-/// A change to one line that Ctrl+Z takes back right after: a mark, a kind, or a shortcut typed at its start.
-typedef _LineUndo = ({String id, DocLine was, TextSelection sel, bool typed});
-
 /// An open note: the title and the body as one sheet, saved by itself a moment after typing stops.
 class NoteEditor extends StatefulWidget {
   final String noteId;
@@ -221,7 +218,14 @@ class _NoteEditorState extends State<NoteEditor> {
   DateTime? _edited;
   String? _lastProblem;
 
-  _LineUndo? _undoLine;
+  /// This person's steps since the note was opened, for Ctrl+Z and Ctrl+Y, and the note as the last step or the
+  /// last change from elsewhere left it: what differs from it is the next step.
+  final _steps = UndoStack();
+  DocState? _base;
+  (bool, bool) _canStep = (false, false);
+
+  /// Nothing was changed yet since the note was opened: the first change keeps what it said before.
+  bool _sitting = true;
 
   /// The link the mouse is over, with its block and where it shows.
   (String, LinkHit, Rect)? _hover;
@@ -335,6 +339,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _readOnly = note?.trashedAt != null || !(_app.tree.account(doc.accountId)?.canEdit ?? false);
     _title.text = doc.title;
     setState(() => _doc = doc);
+    _base = doc.state;
     _syncFields();
     unawaited(_readReminders());
     unawaited(_readFiles());
@@ -376,7 +381,68 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_focused == from) _focused = to;
     if (_last == from) _last = to;
     // The cursor left the block it was in: a change that came for it meanwhile shows now.
-    if (doc.indexOf(from) >= 0) doc.leave(from);
+    if (doc.indexOf(from) >= 0) {
+      _record();
+      doc.leave(from);
+      _merged();
+    }
+  }
+
+  /// What this person just did is one step for Ctrl+Z.
+  void _record([String tag = '']) {
+    final doc = _doc;
+    final base = _base;
+    if (doc == null || base == null) return;
+    final step = doc.since(base, tag: tag);
+    if (step == null) return;
+    _steps.add(step);
+    _base = doc.state;
+    _stepsChanged();
+  }
+
+  void _stepsChanged() {
+    final can = (_steps.canUndo, _steps.canRedo);
+    if (can == _canStep) return;
+    _canStep = can;
+    if (_alive) setState(() {});
+  }
+
+  /// A change from elsewhere was taken in: it is no step of this person's, and words of a line that lost to it
+  /// are kept in History.
+  void _merged() {
+    final doc = _doc;
+    if (doc == null) return;
+    _base = doc.state;
+    final lost = doc.takeLost();
+    if (lost.isNotEmpty) unawaited(_app.keepLost(doc.id, doc.accountId, lost));
+  }
+
+  /// Ctrl+Z and Ctrl+Y: this person's last step taken back, or made again. What came from elsewhere stays.
+  void _takeBack({required bool redo}) {
+    final doc = _doc;
+    if (doc == null || _readOnly) return;
+    _record();
+    final place = _cursorPlace;
+    final done = redo ? _steps.redo(doc) : _steps.undo(doc);
+    _base = doc.state;
+    _stepsChanged();
+    if (done == null) return;
+    _blocks = null;
+    if (_title.text != doc.title) {
+      _title.value = TextEditingValue(
+        text: doc.title,
+        selection: TextSelection.collapsed(offset: (done.titleAt ?? doc.title.length).clamp(0, doc.title.length)),
+      );
+    }
+    _syncFields();
+    _changed(structure: true);
+    if (done.caret case final caret?) {
+      _focusAt(caret);
+    } else if (done.titleAt != null) {
+      _titleFocus.requestFocus();
+    } else {
+      _keepCursorShown(place);
+    }
   }
 
   /// After the blocks changed shape: a field for each, each showing its block's text.
@@ -464,7 +530,7 @@ class _NoteEditorState extends State<NoteEditor> {
       );
       _tell(p.message);
     }
-    _changed(structure: false);
+    _changed(structure: false, tag: UndoStep.typing);
   }
 
   void _onText(String id, String text) {
@@ -472,11 +538,12 @@ class _NoteEditorState extends State<NoteEditor> {
     final i = doc.indexOf(id);
     final f = _fields[id];
     if (i < 0 || f == null) return;
-    _undoLine = null;
     final wasEmpty = doc.blocks[i].text.isEmpty;
     var m = f.text.marked;
     final edit = f.text.lastEdit;
     final clip = _pasting ? _pasted(edit) : null;
+    // Letters typed one after another are one step; a paste is a step of its own.
+    final tag = _pasting || edit == null || edit.$3.characters.length > 1 ? '' : UndoStep.typing;
     _pasting = false;
     try {
       final cursor = f.text.selection.baseOffset < 0 ? text.length : f.text.selection.baseOffset;
@@ -502,18 +569,16 @@ class _NoteEditorState extends State<NoteEditor> {
           return;
         }
       }
-      final cut = doc.typedMarked(i, m, shortcut: edit != null && edit.$1 == edit.$2 && edit.$3 == ' ');
-      if (cut > 0) {
+      final hit = edit != null && edit.$1 == edit.$2 && edit.$3 == ' ' ? doc.shortcutIn(i, m.text) : null;
+      doc.setMarked(i, m);
+      if (hit != null) {
+        // What was typed is a step, and the kind it turns into is the next: Ctrl+Z gives the letters back.
+        _record(tag);
+        final cut = doc.applyShortcut(i, m, hit);
         final at = math.max(0, f.text.selection.baseOffset - cut);
         final line = doc.blocks[i];
-        _undoLine = (
-          id: id,
-          was: DocLine(MarkedText(text.substring(0, cut)) + line.marked),
-          sel: TextSelection.collapsed(offset: at + cut),
-          typed: true,
-        );
         f.text.show(line.marked, selection: TextSelection.collapsed(offset: math.min(at, line.text.length)));
-        _changed(structure: true);
+        _changed(structure: true, tag: UndoStep.shortcut);
         return;
       }
     } on LimitProblem catch (p) {
@@ -521,7 +586,7 @@ class _NoteEditorState extends State<NoteEditor> {
       f.text.show(old.marked, selection: TextSelection.collapsed(offset: old.text.length));
       _tell(p.message);
     }
-    _changed(structure: false);
+    _changed(structure: false, tag: tag);
   }
 
   /// What was just pasted, when it is what was last copied in KeepFlow.
@@ -547,8 +612,9 @@ class _NoteEditorState extends State<NoteEditor> {
     _clip = _Clip(_flat(_textOf(lines)), [for (final k in lines) DocLine.of(doc.blocks[k])], whole: true);
   }
 
-  void _changed({required bool structure}) {
+  void _changed({required bool structure, String tag = ''}) {
     _typed = true;
+    _record(tag);
     if (_adding == 0) _putLast = null;
     _journal();
     _timer?.cancel();
@@ -586,7 +652,8 @@ class _NoteEditorState extends State<NoteEditor> {
       if (s == null) break;
       _inflight = s;
       try {
-        final (stamps, stamp) = await _app.saveDoc(s);
+        final (stamps, stamp) = await _app.saveDoc(s, sitting: _sitting);
+        _sitting = false;
         doc.saved(stamps, stamp, title: s.title != null);
         if (s.words) _edited = DateTime.now();
       } catch (e) {
@@ -688,7 +755,9 @@ class _NoteEditorState extends State<NoteEditor> {
     final rows = await _app.notes.blocks(doc.id, removed: true);
     if (!mounted) return;
     final place = _cursorPlace;
+    _record();
     final merged = doc.merge(note, rows, focused: _focused);
+    _merged();
     _note = note;
     _edited = note.editedAt;
     _apply(merged);
@@ -707,7 +776,6 @@ class _NoteEditorState extends State<NoteEditor> {
     if (has) {
       _focused = id;
       if (_adding == 0 && _putLast?.$1.$1 != id) _putLast = null;
-      if (_undoLine?.id != id) _undoLine = null;
       if (id != NoteDoc.titleFocus && _last != id) setState(() => _last = id);
       if (_blocks != null) setState(() => _blocks = null);
       return;
@@ -715,7 +783,9 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_focused == id) _focused = null;
     final doc = _doc;
     if (doc == null) return;
+    _record();
     final m = doc.leave(id);
+    _merged();
     if (m.any) {
       if (m.title) _title.text = doc.title;
       _syncFields();
@@ -830,10 +900,6 @@ class _NoteEditorState extends State<NoteEditor> {
         _kind(kind, [i]);
         return KeyEventResult.handled;
       }
-      if (key == LogicalKeyboardKey.keyZ && !shift && !alt && _undoLine?.id == id) {
-        _undoFormat();
-        return KeyEventResult.handled;
-      }
     }
 
     if (!_readOnly) {
@@ -859,8 +925,8 @@ class _NoteEditorState extends State<NoteEditor> {
     try {
       if (key == LogicalKeyboardKey.backspace && atStart && !_readOnly && !_ctrl) {
         // Right after a shortcut typed at the start, what was typed comes back as text.
-        if (_undoLine case final u? when u.id == id && u.typed) {
-          _undoFormat();
+        if (_steps.last case final s? when s.tag == UndoStep.shortcut && s.line == id) {
+          _takeBack(redo: false);
           return KeyEventResult.handled;
         }
         // A heading or a list line turns into text first; the next Backspace joins it to the line above.
@@ -1182,16 +1248,6 @@ class _NoteEditorState extends State<NoteEditor> {
     if (doc == null || _readOnly) return;
     final target = lines ?? _target;
     if (target.isEmpty) return;
-    if (target.length == 1) {
-      final b = doc.blocks[target.single];
-      final sel = _fields[b.id]?.text.selection;
-      _undoLine = (
-        id: b.id,
-        was: DocLine.of(b),
-        sel: sel != null && sel.isValid ? sel : TextSelection.collapsed(offset: b.text.length),
-        typed: false,
-      );
-    }
     doc.toggleKind(target, kind);
     _changed(structure: true);
     _refocus(target.first);
@@ -1225,11 +1281,9 @@ class _NoteEditorState extends State<NoteEditor> {
     final i = id == null ? -1 : doc.indexOf(id);
     if (f == null || i < 0) return;
     final sel = f.text.selection;
-    final was = DocLine.of(doc.blocks[i]);
     final next = f.text.toggle(kind);
     if (next != null) {
       doc.setMarked(i, next);
-      _undoLine = (id: id!, was: was, sel: sel, typed: false);
       _changed(structure: false);
     }
     setState(() {});
@@ -1247,30 +1301,6 @@ class _NoteEditorState extends State<NoteEditor> {
       ),
     );
     if (!f.focus.hasFocus) f.focus.requestFocus();
-  }
-
-  /// Ctrl+Z right after a change to a line's marks or kind, or a shortcut typed at its start: it is as it was.
-  void _undoFormat() {
-    final u = _undoLine;
-    final doc = _doc;
-    _undoLine = null;
-    if (u == null || doc == null) return;
-    final i = doc.indexOf(u.id);
-    if (i < 0) return;
-    try {
-      doc.restoreLine(i, u.was);
-    } on LimitProblem catch (p) {
-      return _tell(p.message);
-    }
-    final b = doc.blocks[i];
-    _fields[u.id]?.text.show(
-      b.marked,
-      selection: TextSelection(
-        baseOffset: u.sel.baseOffset.clamp(0, b.text.length),
-        extentOffset: u.sel.extentOffset.clamp(0, b.text.length),
-      ),
-    );
-    _changed(structure: true);
   }
 
   /// Ctrl+K: a link on the selection, on the link the cursor is in, or new words with a link at the cursor.
@@ -1319,14 +1349,12 @@ class _NoteEditorState extends State<NoteEditor> {
     } else {
       next = now.add(MarkKind.link, a, b, choice.url);
     }
-    final was = DocLine.of(doc.blocks[i]);
     try {
       doc.setMarked(i, next);
     } on LimitProblem catch (p) {
       return _tell(p.message);
     }
     f.text.show(next, selection: after);
-    _undoLine = (id: f.id, was: was, sel: sel, typed: false);
     _changed(structure: false);
     _refocusSel(f.id, after);
   }
@@ -1338,10 +1366,8 @@ class _NoteEditorState extends State<NoteEditor> {
     if (doc == null || f == null || i < 0 || _readOnly) return;
     final m = f.text.marked;
     final next = m.remove(MarkKind.link, m.letterOf(hit.start), m.letterOf(hit.end));
-    final was = DocLine.of(doc.blocks[i]);
     doc.setMarked(i, next);
     f.text.show(next);
-    _undoLine = (id: id, was: was, sel: f.text.selection, typed: false);
     _changed(structure: false);
   }
 
@@ -1745,7 +1771,6 @@ class _NoteEditorState extends State<NoteEditor> {
     final put = doc.insertAttached(i, offset, id: block, kind: kind);
     _typed = true;
     if (!_alive) return;
-    _undoLine = null;
     final next = doc.blocks[put + 1].id;
     final typing = _focused != null && _focused != NoteDoc.titleFocus;
     _syncFields();
@@ -1961,7 +1986,6 @@ class _NoteEditorState extends State<NoteEditor> {
       _tell(p.message);
       return false;
     }
-    _undoLine = null;
     if (_title.text != _doc!.title) _title.text = _doc!.title;
     _syncFields();
     _changed(structure: true);
@@ -2038,8 +2062,16 @@ class _NoteEditorState extends State<NoteEditor> {
 
   /// Esc and the shortcuts of the note's actions, wherever the cursor is in it.
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
-    if (e is! KeyDownEvent) return KeyEventResult.ignored;
     final key = e.logicalKey;
+    final keys = HardwareKeyboard.instance;
+    final undo = key == LogicalKeyboardKey.keyZ || key == LogicalKeyboardKey.keyY;
+    if (undo && _ctrl && !keys.isAltPressed && !_readOnly && (e is KeyDownEvent || e is KeyRepeatEvent)) {
+      // The find bar's own boxes undo their own letters.
+      if (_findFocus.hasFocus || _byFocus.hasFocus || _composing) return KeyEventResult.ignored;
+      _takeBack(redo: key == LogicalKeyboardKey.keyY || keys.isShiftPressed);
+      return KeyEventResult.handled;
+    }
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.escape) {
       if (_blocks != null) return KeyEventResult.ignored;
       _finding ? _closeFind() : unawaited(_close());
@@ -2053,6 +2085,10 @@ class _NoteEditorState extends State<NoteEditor> {
     if (!HardwareKeyboard.instance.isAltPressed || _ctrl) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.keyR && _canRemind) {
       unawaited(_remind());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyH) {
+      unawaited(_history());
       return KeyEventResult.handled;
     }
     if (_readOnly) return KeyEventResult.ignored;
@@ -2119,6 +2155,37 @@ class _NoteEditorState extends State<NoteEditor> {
         ),
     ],
   );
+
+  /// What the note said before, with a way back to it. A version put back there is read here from the start:
+  /// the steps of this sitting are no longer steps on the note that shows.
+  Future<void> _history() async {
+    final n = await _written();
+    if (n == null || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final changed = await showHistory(context, n);
+    if (!_alive) return;
+    if (changed) await _reload();
+    if (_alive) _noteFocus.requestFocus();
+  }
+
+  Future<void> _reload() async {
+    await _save();
+    final note = await _app.notes.note(widget.noteId);
+    if (!_alive || note == null || note.deletedAt != null) return;
+    final doc = NoteDoc.load(note, await _app.notes.blocks(note.id), newId: AppRepository.newId);
+    if (!_alive) return;
+    _note = note;
+    _edited = note.editedAt;
+    _title.text = doc.title;
+    _steps.clear();
+    _sitting = true;
+    _blocks = null;
+    setState(() => _doc = doc);
+    _base = doc.state;
+    _stepsChanged();
+    _syncFields();
+    unawaited(_readFiles());
+  }
 
   Future<void> _colour() async {
     final n = await _written();
@@ -2382,6 +2449,7 @@ class _NoteEditorState extends State<NoteEditor> {
                 note?.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
                 note?.archivedAt == null ? 'Archive' : 'Unarchive',
               ),
+            (() => unawaited(_history()), Icons.history_rounded, 'History${narrow ? '' : ' (${NoteKeys.history})'}'),
             (() => unawaited(_copyAs(markdown: true)), Icons.code_rounded, 'Copy as Markdown'),
             (() => unawaited(_copyAs(markdown: false)), Icons.short_text_rounded, 'Copy as plain text'),
           ])
@@ -2799,6 +2867,9 @@ class _NoteEditorState extends State<NoteEditor> {
           child: Builder(
             builder: (context) {
               final groups = [
+                button('Undo ($mod+Z)', const Icon(Icons.undo_rounded), _steps.canUndo ? () => _takeBack(redo: false) : null),
+                button('Redo ($mod+Y)', const Icon(Icons.redo_rounded), _steps.canRedo ? () => _takeBack(redo: true) : null),
+                gap,
                 inline,
                 gap,
                 kind('Heading 1 ($mod+Alt+1)', const _TextIcon('H1'), BlockKind.h1),

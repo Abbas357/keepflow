@@ -265,20 +265,14 @@ List<(int, int)> _common(int n, int m, bool Function(int i, int j) same) {
   ];
 }
 
-/// Words and the gaps between them, each a piece of [text]: joined they are [text] again. Letters are never cut
-/// apart, so every script stays whole (rule 6).
-List<String> _pieces(String text) {
-  final out = <String>[];
-  final gap = RegExp(r'\s+');
-  var at = 0;
-  for (final m in gap.allMatches(text)) {
-    if (m.start > at) out.add(text.substring(at, m.start));
-    out.add(m.group(0)!);
-    at = m.end;
-  }
-  if (at < text.length) out.add(text.substring(at));
-  return out;
-}
+/// Words, the gaps between them and the signs around them, each a piece of [text]: joined they are [text] again.
+/// A word is letters with their marks and figures, in any script, so a full stop after a word is not part of it.
+List<String> _pieces(String text) => [
+  for (final m in _piece.allMatches(text)) m.group(0)!,
+];
+
+final _word = RegExp(r'[\p{L}\p{N}]', unicode: true);
+final _piece = RegExp(r'\s+|[\p{L}\p{M}\p{N}]+|.', unicode: true, dotAll: true);
 
 /// The words of [was] and [now] side by side: what both hold, what only the version held, what only the note
 /// holds now. Runs next to each other of one kind are one run.
@@ -317,7 +311,7 @@ bool _related(VersionLine a, VersionLine b) {
   if (a.id != null && b.id != null || a.isAttached || b.isAttached) return false;
   final words = {
     for (final w in _pieces(a.text))
-      if (w.trim().isNotEmpty) w,
+      if (_word.hasMatch(w)) w,
   };
   return _pieces(b.text).any(words.contains);
 }

@@ -136,6 +136,12 @@ class Tone extends ThemeExtension<Tone> {
   Swatch get markNow =>
       dark ? const Swatch(Color(0xFFFFC24D), Color(0xFF1E1600)) : const Swatch(Color(0xFFF59E0B), Color(0xFF1E1600));
 
+  /// In History: words the note has got since a version, and words it has lost since.
+  Swatch get added =>
+      dark ? const Swatch(Color(0xFF1D4A34), Color(0xFFCDF5DD)) : const Swatch(Color(0xFFD8F3E2), Color(0xFF0A4A2B));
+  Swatch get removed =>
+      dark ? const Swatch(Color(0xFF5A2622), Color(0xFFFFDAD6)) : const Swatch(Color(0xFFFCE2DF), Color(0xFF8A1C13));
+
   @override
   Tone copyWith() => this;
 

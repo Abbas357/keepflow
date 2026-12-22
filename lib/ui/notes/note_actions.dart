@@ -9,8 +9,10 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/note_writers.dart';
 import '../home/category_sheet.dart';
+import '../parts.dart';
 import '../reminders/reminder_actions.dart';
 import '../widgets/common.dart';
+import '../widgets/part.dart';
 
 /// The shortcuts of a note's actions, shown in their tooltips.
 abstract final class NoteKeys {
@@ -20,6 +22,7 @@ abstract final class NoteKeys {
   static const archive = 'Alt+A';
   static const remind = 'Alt+R';
   static const file = 'Alt+I';
+  static const history = 'Alt+H';
   static const delete = 'Alt+Delete';
   static const close = 'Esc';
 }
@@ -202,6 +205,16 @@ Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) 
 
 /// Pin, colour, move, archive and delete, from a card's menu, and its reminders and copying it, which a viewer has too. [byHand]:
 /// the list is in the order by hand, so the note can go to its top or bottom, across the pages.
+/// What the note said before, with a way back to it. True when a version was put back.
+Future<bool> showHistory(BuildContext context, Note n) async {
+  if (!await loadPart(context, historyPart) || !context.mounted) return false;
+  final changed = await Navigator.of(
+    context,
+    rootNavigator: true,
+  ).push<bool>(MaterialPageRoute(builder: (_) => historyPage(n.id)));
+  return changed ?? false;
+}
+
 Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand = false}) async {
   final app = context.read<AppController>();
   final edit = app.tree.account(n.accountId)?.canEdit ?? false;
@@ -227,6 +240,7 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
       ),
       (Icons.delete_outline_rounded, 'Delete', () => trashNote(context, n)),
     ],
+    (Icons.history_rounded, 'History', () => showHistory(context, n)),
     (Icons.code_rounded, 'Copy as Markdown', () => copyNoteAs(context, n, markdown: true)),
     (Icons.short_text_rounded, 'Copy as plain text', () => copyNoteAs(context, n, markdown: false)),
   ];
