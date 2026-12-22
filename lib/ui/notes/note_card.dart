@@ -11,6 +11,7 @@ import '../../core/utils/platform.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/utils/text_direction.dart';
 import '../../data/models/models.dart';
+import '../../services/files.dart';
 import '../../state/app_controller.dart';
 import '../../state/marked_text.dart';
 import '../../state/note_selection.dart';
@@ -18,6 +19,7 @@ import '../../state/search.dart';
 import '../reminders/reminder_chip.dart';
 import '../widgets/found_text.dart';
 import 'marked_field.dart';
+import 'note_actions.dart' show plural;
 
 /// One note in a list: its title and first lines, in its colour.
 class NoteCard extends StatefulWidget {
@@ -89,6 +91,41 @@ class NoteCard extends StatefulWidget {
 class _NoteCardState extends State<NoteCard> {
   bool _hovering = false;
 
+  /// [child] under the note's cover, or beside it in a list.
+  Widget _covered({
+    required NoteFile? cover,
+    required int pictures,
+    required Color soft,
+    required Color ink,
+    required Widget child,
+  }) {
+    if (cover == null) return child;
+    final picture = _Cover(file: cover, pictures: pictures, soft: soft, ink: ink);
+    if (!widget.asList) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(height: widget.compact ? 50 : 84, child: picture),
+          Expanded(child: child),
+        ],
+      );
+    }
+    final side = widget.compact ? 44.0 : 72.0;
+    return Row(
+      children: [
+        Expanded(child: child),
+        Padding(
+          // Clear of the pin in the corner.
+          padding: EdgeInsetsDirectional.only(end: widget.item.note.pinned ? 32 : 10, top: 8, bottom: 8),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox.square(dimension: side, child: picture),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final note = widget.item.note;
@@ -111,6 +148,8 @@ class _NoteCardState extends State<NoteCard> {
         widget.onTick != null &&
         (context.select<AppController, bool>((a) => a.tree.account(note.accountId)?.canEdit ?? false));
     final item = widget.item;
+    final cover = item.cover;
+    final top = cover != null && !widget.asList;
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -118,7 +157,7 @@ class _NoteCardState extends State<NoteCard> {
       children: [
         if (note.title.trim().isNotEmpty)
           Padding(
-            padding: EdgeInsets.only(right: note.pinned ? 20 : 0, bottom: 6),
+            padding: EdgeInsets.only(right: note.pinned && !top ? 20 : 0, bottom: 6),
             child: Text.rich(
               foundSpan(tone, TextSpan(text: note.title), widget.query.ranges(note.title)),
               maxLines: compact ? 1 : 2,
@@ -151,7 +190,7 @@ class _NoteCardState extends State<NoteCard> {
               direction: directionOf(l.text, fallback),
               query: widget.query,
             ),
-        if (note.title.trim().isEmpty && lines.isEmpty)
+        if (note.title.trim().isEmpty && lines.isEmpty && item.pictures + item.attached == 0)
           Text(
             'Empty note',
             style: t.bodyMedium?.copyWith(color: soft, fontStyle: FontStyle.italic),
@@ -165,6 +204,7 @@ class _NoteCardState extends State<NoteCard> {
       if (widget.showEdited) 'Edited ${Fmt.when(note.editedAt)}',
     ];
     final done = item.items > 0 ? '${item.ticked} of ${item.items}' : null;
+    final clip = item.attached;
     final reminder = note.trashedAt == null ? item.reminder : null;
     final more = item.reminders - 1;
     final chip = reminder == null ? null : ReminderChip(reminder, more: more, ink: swatch?.ink);
@@ -205,57 +245,72 @@ class _NoteCardState extends State<NoteCard> {
         onTap: tap,
         onLongPress: longPress,
         onSecondaryTapUp: widget.onMenu == null ? null : (d) => widget.onMenu!(d.globalPosition),
-        child: Padding(
-          padding: compact ? const EdgeInsets.fromLTRB(12, 9, 12, 9) : const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.asList)
-                content
-              else
-                // Lines past the card's height are cut off by its edge.
-                Expanded(
-                  child: ClipRect(
-                    child: OverflowBox(alignment: Alignment.topLeft, maxHeight: double.infinity, child: content),
+        child: _covered(
+          cover: cover,
+          pictures: item.pictures,
+          soft: soft,
+          ink: ink,
+          child: Padding(
+            padding: compact ? const EdgeInsets.fromLTRB(12, 9, 12, 9) : const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.asList)
+                  content
+                else
+                  // Lines past the card's height are cut off by its edge.
+                  Expanded(
+                    child: ClipRect(
+                      child: OverflowBox(alignment: Alignment.topLeft, maxHeight: double.infinity, child: content),
+                    ),
                   ),
-                ),
-              // A line of its own where the foot already says something else.
-              if (chip != null && (labels.isNotEmpty || done != null)) ...[
-                SizedBox(height: compact ? 5 : 7),
-                Align(alignment: AlignmentDirectional.centerStart, child: chip),
-              ],
-              if (labels.isNotEmpty || done != null || chip != null) ...[
-                SizedBox(height: compact ? 6 : 8),
-                Row(
-                  children: [
-                    if (done != null) ...[
-                      Icon(
-                        item.ticked == item.items ? Icons.task_alt_rounded : Icons.checklist_rounded,
-                        size: 15,
-                        color: soft,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        done,
-                        style: t.labelSmall?.copyWith(color: soft, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
-                    if (chip != null && labels.isEmpty && done == null)
-                      Flexible(child: chip)
-                    else
-                      Expanded(
-                        child: Text(
-                          labels.join('  ·  '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.labelSmall?.copyWith(color: soft),
+                // A line of its own where the foot already says something else.
+                if (chip != null && (labels.isNotEmpty || done != null || clip > 0)) ...[
+                  SizedBox(height: compact ? 5 : 7),
+                  Align(alignment: AlignmentDirectional.centerStart, child: chip),
+                ],
+                if (labels.isNotEmpty || done != null || clip > 0 || chip != null) ...[
+                  SizedBox(height: compact ? 6 : 8),
+                  Row(
+                    children: [
+                      if (done != null) ...[
+                        Icon(
+                          item.ticked == item.items ? Icons.task_alt_rounded : Icons.checklist_rounded,
+                          size: 15,
+                          color: soft,
                         ),
-                      ),
-                  ],
-                ),
+                        const SizedBox(width: 4),
+                        Text(
+                          done,
+                          style: t.labelSmall?.copyWith(color: soft, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      if (clip > 0) ...[
+                        Icon(Icons.attach_file_rounded, size: 15, color: soft),
+                        const SizedBox(width: 2),
+                        Text(
+                          '$clip',
+                          style: t.labelSmall?.copyWith(color: soft, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      if (chip != null && labels.isEmpty && done == null && clip == 0)
+                        Flexible(child: chip)
+                      else
+                        Expanded(
+                          child: Text(
+                            labels.join('  ·  '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.labelSmall?.copyWith(color: soft),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -268,6 +323,8 @@ class _NoteCardState extends State<NoteCard> {
         if (note.pinned) 'Pinned',
         note.title.isEmpty ? 'Note' : note.title,
         if (done != null) '$done ticked',
+        if (item.pictures > 0) plural(item.pictures, 'picture'),
+        if (clip > 0) '${plural(clip, 'video or file', 'videos and files')} attached',
         if (reminder != null) ReminderChip.label(reminder, more: more),
         ...labels,
       ].join(', '),
@@ -281,13 +338,17 @@ class _NoteCardState extends State<NoteCard> {
           clipBehavior: Clip.none,
           children: [
             card,
-            if (note.pinned) Positioned(top: 10, right: 10, child: Icon(Icons.push_pin_rounded, size: 16, color: soft)),
-            if (selected || (widget.selecting && widget.selected != null))
-              PositionedDirectional(
-                top: -9,
-                start: -9,
-                child: _Chosen(selected: selected),
+            if (note.pinned)
+              Positioned(
+                top: top ? 6 : 10,
+                right: top ? 6 : 10,
+                // On a cover it needs a ground of its own.
+                child: top
+                    ? _OnCover(child: const Icon(Icons.push_pin_rounded, size: 14, color: Colors.white))
+                    : Icon(Icons.push_pin_rounded, size: 16, color: soft),
               ),
+            if (selected || (widget.selecting && widget.selected != null))
+              PositionedDirectional(top: -9, start: -9, child: _Chosen(selected: selected)),
             if (!touch && _hovering && widget.onMenu != null && !widget.selecting)
               Positioned(
                 bottom: 6,
@@ -306,6 +367,77 @@ class _NoteCardState extends State<NoteCard> {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A small dark ground, so what is on a picture shows on any picture.
+class _OnCover extends StatelessWidget {
+  final Widget child;
+
+  const _OnCover({required this.child});
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(11)),
+    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4), child: child),
+  );
+}
+
+/// A note's first picture on its card, cropped to the place it has.
+class _Cover extends StatelessWidget {
+  final NoteFile file;
+  final int pictures;
+  final Color soft;
+  final Color ink;
+
+  const _Cover({required this.file, required this.pictures, required this.soft, required this.ink});
+
+  @override
+  Widget build(BuildContext context) {
+    final files = context.read<Files?>();
+    final empty = Center(child: Icon(Icons.image_outlined, size: 26, color: soft));
+    return ColoredBox(
+      color: ink.withValues(alpha: 0.07),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (files == null)
+            empty
+          else
+            ListenableBuilder(
+              listenable: files,
+              builder: (_, _) => files.isHere(file.id)
+                  ? Image(
+                      image: StoredPicture(files, file.id, small: true),
+                      fit: BoxFit.cover,
+                      excludeFromSemantics: true,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) => empty,
+                    )
+                  : empty,
+            ),
+          if (pictures > 1)
+            PositionedDirectional(
+              bottom: 6,
+              end: 6,
+              child: _OnCover(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.photo_library_outlined, size: 13, color: Colors.white),
+                    const SizedBox(width: 4),
+                    Text(
+                      '$pictures',
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -434,7 +566,11 @@ class NoteCards extends StatelessWidget {
       return LayoutBuilder(
         builder: (context, box) => Column(
           children: [
-            for (final i in group) Padding(padding: EdgeInsets.only(bottom: gap), child: cell(i, box.maxWidth, null)),
+            for (final i in group)
+              Padding(
+                padding: EdgeInsets.only(bottom: gap),
+                child: cell(i, box.maxWidth, null),
+              ),
           ],
         ),
       );
@@ -447,9 +583,7 @@ class NoteCards extends StatelessWidget {
         return Wrap(
           spacing: gap,
           runSpacing: gap,
-          children: [
-            for (final i in group) SizedBox(width: width, height: height, child: cell(i, width, height)),
-          ],
+          children: [for (final i in group) SizedBox(width: width, height: height, child: cell(i, width, height))],
         );
       },
     );
@@ -512,7 +646,9 @@ class _DragCardState extends State<_DragCard> {
           height: widget.height,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.22), blurRadius: 14, offset: const Offset(0, 6))],
+            boxShadow: [
+              BoxShadow(color: Colors.black.withValues(alpha: 0.22), blurRadius: 14, offset: const Offset(0, 6)),
+            ],
           ),
           child: IgnorePointer(child: widget.child),
         ),
@@ -601,7 +737,12 @@ class _HeldDrag<T extends Object> extends LongPressDraggable<T> {
   DelayedMultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
       DelayedMultiDragGestureRecognizer(
         delay: delay,
-        supportedDevices: mouseToo ? null : {for (final k in PointerDeviceKind.values) if (k != PointerDeviceKind.mouse) k},
+        supportedDevices: mouseToo
+            ? null
+            : {
+                for (final k in PointerDeviceKind.values)
+                  if (k != PointerDeviceKind.mouse) k,
+              },
       )..onStart = onStart;
 }
 
@@ -847,7 +988,11 @@ class _CardText extends StatelessWidget {
             constraints: const BoxConstraints(minWidth: 18),
             child: Padding(
               padding: const EdgeInsetsDirectional.only(end: 6),
-              child: Text(mark, textAlign: TextAlign.end, style: style?.copyWith(color: soft)),
+              child: Text(
+                mark,
+                textAlign: TextAlign.end,
+                style: style?.copyWith(color: soft),
+              ),
             ),
           ),
           Expanded(child: words),

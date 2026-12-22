@@ -248,10 +248,10 @@ class AppRepository {
   }
 
   /// Parents first. A backup made before a table existed has no rows for it, and still restores.
-  static const backupTables = ['accounts', 'account_members', 'categories', 'notes', 'note_blocks', 'reminders'];
+  static const backupTables = ['accounts', 'account_members', 'categories', 'notes', 'note_blocks', 'reminders', 'note_files'];
 
   /// Rows of these are judged by their stamp in the cloud (0002_notes.sql), so restored ones are stamped now and win.
-  static const _stampedTables = {'notes', 'note_blocks', 'reminders'};
+  static const _stampedTables = {'notes', 'note_blocks', 'reminders', 'note_files'};
 
   Future<Map<String, List<Map<String, Object?>>>> dump() async => {
     for (final t in backupTables) t: await db.query(t),
@@ -297,6 +297,8 @@ class AppRepository {
         await txn.delete(t);
       }
       await txn.delete('sync_outbox');
+      await txn.delete('file_uploads');
+      await txn.delete('files_let_go');
     });
   }
 }

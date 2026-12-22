@@ -61,6 +61,9 @@ class DocBlock {
 
   bool get isItem => kind == BlockKind.check;
 
+  /// A picture, a video or a file, whose words are its caption.
+  bool get isAttached => BlockKind.attached(kind);
+
   /// An item, a bullet or a numbered line.
   bool get isListed => BlockKind.listed(kind);
 
@@ -226,7 +229,9 @@ class DocLine {
 
   const DocLine(this.text, {this.kind = BlockKind.text, this.indent = 0, this.checked = false});
 
-  factory DocLine.of(DocBlock b) => DocLine(b.marked, kind: b.kind, indent: b.indent, checked: b.checked);
+  /// Of a picture or a file only its caption: a copy of the line is no second file.
+  factory DocLine.of(DocBlock b) =>
+      DocLine(b.marked, kind: b.isAttached ? BlockKind.text : b.kind, indent: b.indent, checked: b.checked);
 }
 
 /// What a merge changed on screen.
@@ -441,6 +446,7 @@ class NoteDoc {
   void restoreLine(int i, DocLine was) {
     final b = blocks[i];
     setMarked(i, was.text);
+    if (b.isAttached) return;
     final checked = was.kind == BlockKind.check && was.checked;
     if (b.kind == was.kind && b.indent == was.indent && b.checked == checked) return;
     b
@@ -479,6 +485,18 @@ class NoteDoc {
     final a = blocks[ai];
     final b = blocks[bi];
     final at = a.text.length;
+    // A picture or a file is never joined to a line: an empty line beside it goes, and words stay where they are.
+    if (a.isAttached || b.isAttached) {
+      if (!b.isAttached && b.text.isEmpty) {
+        _drop(bi);
+        return Caret(ai > bi ? ai - 1 : ai, at);
+      }
+      if (!a.isAttached && a.text.isEmpty) {
+        _drop(ai);
+        return Caret(bi > ai ? bi - 1 : bi, 0);
+      }
+      return Caret(ai, at);
+    }
     if (at + b.text.length > maxChars) throw tooLong;
     if (a.text.isEmpty && b.text.isNotEmpty) {
       _drop(ai);
@@ -514,10 +532,38 @@ class NoteDoc {
     return Caret(at, text.length);
   }
 
+  static const above = -1;
+  static const below = 1 << 30;
+
+  /// A picture, a video or a file at the cursor: line [i] at [offset]. It goes between lines, so a cursor inside a
+  /// line cuts it there; an empty line stays, below it. [above] and [below] are the places around the whole line,
+  /// whatever it holds. There is always a line after it to type in. Gives the index of the new block, whose id is [id].
+  int insertAttached(int i, int offset, {required String id, required String kind}) {
+    if (blocks.length + 2 > maxBlocks) throw tooMany;
+    var at = i.clamp(0, blocks.length - 1);
+    final b = blocks[at];
+    if (offset == above) {
+      // Its own place.
+    } else if (offset == below || b.isAttached || offset >= b.text.length && b.text.isNotEmpty) {
+      at++;
+    } else if (offset > 0) {
+      split(at, offset);
+      at++;
+    }
+    final r = Positions.insert(at > 0 ? blocks[at - 1].position : null, _run(at), 1);
+    final made = DocBlock(id: id, kind: kind, position: r.fresh.single, createdAt: isoNow());
+    _place(r.moved);
+    blocks.insert(at, made);
+    _touch(made);
+    if (at == blocks.length - 1) insert(blocks.length);
+    _fitDepths(at + 1);
+    return at;
+  }
+
   /// A note always keeps one block to type in: the last one is emptied instead.
   void remove(int i) {
     if (blocks.length == 1) {
-      setText(0, '');
+      blocks.single.isAttached ? removeWhere({blocks.single.id}) : setText(0, '');
       return;
     }
     _drop(i);
@@ -581,9 +627,10 @@ class NoteDoc {
     if (lines.any((l) => l.text.length > maxChars)) throw tooLong;
     if (blocks.length + lines.length - 1 > maxBlocks) throw tooMany;
     final start = i;
-    final keep = lines.first.text.isEmpty && lines.last.text.isNotEmpty ? lines.length - 1 : 0;
     final b = blocks[i];
-    final kind = b.kind;
+    // What is typed after a caption is text under the picture, never above it.
+    final keep = !b.isAttached && lines.first.text.isEmpty && lines.last.text.isNotEmpty ? lines.length - 1 : 0;
+    final kind = b.isAttached ? BlockKind.text : b.kind;
     final depth = b.indent;
     DocLine? styleOf(int k) => styles == null || k >= styles.length ? null : styles[k];
     final m = lines[keep];
@@ -633,6 +680,7 @@ class NoteDoc {
   }
 
   void _style(DocBlock b, DocLine s) {
+    if (b.isAttached) return;
     b
       ..kind = s.kind
       ..indent = BlockKind.listed(s.kind) ? s.indent : 0
@@ -707,7 +755,7 @@ class NoteDoc {
   /// that no longer fit under the line above come out ([fit] false when more kinds change first).
   void setKind(int i, String kind, {bool fit = true}) {
     final b = blocks[i];
-    if (b.kind == kind) return;
+    if (b.kind == kind || b.isAttached) return;
     b.kind = kind;
     if (!BlockKind.listed(kind)) b.indent = 0;
     if (kind != BlockKind.check) b.checked = false;
@@ -955,7 +1003,12 @@ class NoteDoc {
   /// Undo of a removal: each comes back where it was, with what it held.
   void bringBack(List<DocBlock> gone) {
     // The empty line left when everything went goes again.
-    if (blocks.length == 1 && blocks.single.text.isEmpty && !gone.any((g) => g.id == blocks.single.id)) _drop(0);
+    if (blocks.length == 1 &&
+        !blocks.single.isAttached &&
+        blocks.single.text.isEmpty &&
+        !gone.any((g) => g.id == blocks.single.id)) {
+      _drop(0);
+    }
     for (final g in gone) {
       if (indexOf(g.id) >= 0) continue;
       _removed.remove(g.id);

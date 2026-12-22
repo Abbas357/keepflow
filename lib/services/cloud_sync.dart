@@ -13,6 +13,8 @@ import '../data/models/models.dart';
 import '../state/app_controller.dart';
 import '../state/settings_controller.dart';
 import 'auth_popup_io.dart' if (dart.library.js_interop) 'auth_popup_web.dart';
+import 'file_cloud.dart';
+import 'files.dart';
 import 'install_report.dart';
 import 'notifier.dart';
 import 'push.dart';
@@ -24,7 +26,10 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   final AppController app;
   final SettingsController settings;
 
-  CloudSync(this.app, this.settings);
+  /// The bytes of pictures, videos and files, which go their own way after the rows.
+  final Files? files;
+
+  CloudSync(this.app, this.settings, {this.files});
 
   static const _pageSize = 500;
 
@@ -38,10 +43,10 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Tables where the later change wins. Here updated_at is the device's stamp of the change; the cloud keeps it
   /// as changed_at and has its own updated_at to page by (see 0002_notes.sql).
-  static const _changeStamped = {'notes', 'note_blocks', 'reminders'};
+  static const _changeStamped = {'notes', 'note_blocks', 'reminders', 'note_files'};
 
   /// Changes that tell no one: members are told by their invitation, and notices of note edits come with Phase 10.
-  static const _quiet = {'account_members', 'notes', 'note_blocks', 'reminders'};
+  static const _quiet = {'account_members', 'notes', 'note_blocks', 'reminders', 'note_files'};
 
   /// Columns that hold a moment without `_at` at the end of their name.
   static const _moments = {'at', 'snoozed_until'};
@@ -262,7 +267,9 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       while (_running) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
+      final stored = await files?.owned() ?? const [];
       await deleteFromCloud();
+      await _removeFiles(stored);
     } catch (_) {
       _deleting = false;
       rethrow;
@@ -278,6 +285,22 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     await _leave(settings.eraseAll);
     _deleting = false;
   }
+
+  /// Storage keeps files when the rows that name them go. Only after the account is gone, for a deletion that failed
+  /// must leave every file; `files_to_clear` (0005_files.sql) lets their owner do it then.
+  Future<void> _removeFiles(List<String> paths) async {
+    if (paths.isEmpty) return;
+    for (var left = 3; left > 0; left--) {
+      try {
+        return await fileCloud.remove(paths);
+      } on Object catch (e) {
+        debugPrint('KeepFlow: files of the deleted account are still there (${e.runtimeType})');
+      }
+    }
+  }
+
+  late final _files = SupabaseFiles(_client);
+  FileCloud get fileCloud => _files;
 
   @protected
   Future<void> deleteFromCloud() => _client.rpc<void>('delete_my_account');
@@ -539,6 +562,11 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       _running = false;
       await _countPending();
       notifyListeners();
+      if (status == SyncState.synced && signedIn && !_deleting) {
+        unawaited(files?.online(fileCloud));
+      } else {
+        files?.offline();
+      }
     }
   }
 
@@ -999,6 +1027,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       await txn.delete('sync_outbox');
       await txn.delete('sync_meta');
     });
+    await files?.wipe();
   }
 
   /// Rows waiting for a table the cloud lacks are not counted: they are not late.

@@ -1,9 +1,23 @@
 import '../data/models/models.dart';
 import 'marked_text.dart';
 
+/// "[Picture: the harbour]": what stands in copied text for what words cannot carry.
+String _attached(Block b, Map<String, NoteFile> files) {
+  final what = switch (b.kind) {
+    BlockKind.image => 'Picture',
+    BlockKind.video => 'Video',
+    _ => 'File',
+  };
+  final name = files[b.id]?.name.trim() ?? '';
+  final caption = b.text.trim();
+  final says = b.kind == BlockKind.image ? caption : [name, caption].where((s) => s.isNotEmpty).join(', ');
+  return says.isEmpty ? '[$what]' : '[$what: $says]';
+}
+
 /// A note as Markdown: the title as the top heading, headings a level under it, each line of text a paragraph,
-/// lists nested by depth (items as task lists), and the marks inside lines. [blocks] are in the note's order.
-String noteToMarkdown(String title, List<Block> blocks) {
+/// lists nested by depth (items as task lists), and the marks inside lines. [blocks] are in the note's order, and
+/// [files] are its pictures, videos and files by block.
+String noteToMarkdown(String title, List<Block> blocks, [Map<String, NoteFile> files = const {}]) {
   final parts = <String>[];
   if (title.trim().isNotEmpty) parts.add('# ${_heading(_inline(MarkedText(title.trim())))}');
   final numbers = BlockKind.numbers([for (final b in blocks) (b.kind, b.indent)]);
@@ -33,6 +47,10 @@ String noteToMarkdown(String title, List<Block> blocks) {
       continue;
     }
     endList();
+    if (BlockKind.attached(b.kind)) {
+      parts.add(_escape(_attached(b, files)));
+      continue;
+    }
     if (words.isEmpty) continue;
     parts.add(switch (b.kind) {
       BlockKind.h1 => '## ${_heading(words)}',
@@ -46,7 +64,7 @@ String noteToMarkdown(String title, List<Block> blocks) {
 
 /// A note as plain text: the title, a blank line, then a line for each block. Items show `[ ]` or `[x]`, bullets
 /// `•` and numbered lines their number, two spaces in for each level; a link on words is followed by its address.
-String noteToPlainText(String title, List<Block> blocks) {
+String noteToPlainText(String title, List<Block> blocks, [Map<String, NoteFile> files = const {}]) {
   final numbers = BlockKind.numbers([for (final b in blocks) (b.kind, b.indent)]);
   final lines = <String>[];
   for (final (k, b) in blocks.indexed) {
@@ -56,6 +74,7 @@ String noteToPlainText(String title, List<Block> blocks) {
       BlockKind.check => '$pad[${b.checked ? 'x' : ' '}] $words',
       BlockKind.bullet => '$pad• $words',
       BlockKind.number => '$pad${numbers[k]}. $words',
+      final kind when BlockKind.attached(kind) => _attached(b, files),
       _ => words,
     });
   }

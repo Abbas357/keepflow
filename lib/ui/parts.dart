@@ -2,11 +2,14 @@ import 'package:flutter/material.dart' show TimeOfDay;
 import 'package:flutter/widgets.dart';
 
 import '../data/models/models.dart';
+import '../services/files.dart';
 import 'help/help_page.dart' deferred as help;
 import 'help/how_to_use_page.dart' deferred as how_to;
 import 'legal/privacy_policy_page.dart' deferred as privacy;
+import 'notes/file_viewer.dart' deferred as file_viewer;
 import 'reminders/reminder_sheet.dart' deferred as reminder_sheet;
 import 'sharing/invite_qr.dart' deferred as invite_qr;
+import 'settings/room_page.dart' deferred as room;
 import 'sharing/invite_scan.dart' deferred as invite_scan;
 import 'widgets/part.dart';
 
@@ -32,7 +35,24 @@ Future<void> openReminders(BuildContext context, Note note, {String? blockId, Re
 Future<DateTime?> chooseMoment(BuildContext context, DateTime initial) => reminder_sheet.pickMoment(context, initial);
 Future<TimeOfDay?> chooseClock(BuildContext context, TimeOfDay initial) => reminder_sheet.pickClock(context, initial);
 
+final viewerPart = Part(file_viewer.loadLibrary);
+Widget fileViewer(Files files, List<(NoteFile, String)> shown, int start) =>
+    file_viewer.FileViewer(files: files, shown: shown, start: start);
+
+final roomPart = Part(room.loadLibrary);
+Widget roomPage() => room.RoomPage();
+
 /// Phones and desktops have every part inside the app, so this takes no time there and nothing ever waits on a loader.
 Future<void> warmParts() => Future.wait([
-  for (final part in [helpPart, howToPart, privacyPart, inviteQrPart, inviteScanPart, remindersPart]) part.load(),
+  for (final part in [
+    helpPart,
+    howToPart,
+    privacyPart,
+    inviteQrPart,
+    inviteScanPart,
+    remindersPart,
+    viewerPart,
+    roomPart,
+  ])
+    part.load(),
 ]);

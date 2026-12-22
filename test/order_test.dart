@@ -421,7 +421,7 @@ void main() {
       ..setTitle('Written in Phase 4');
     d.paste(0, 0, 0, 'first\nلکھا ہوا');
     await app.saveDoc(d.takeSave()!);
-    final before = {for (final t in AppRepository.backupTables) if (t != 'reminders') t: await app.repo.db.query(t)};
+    final before = {for (final t in AppRepository.backupTables) if (t != 'reminders' && t != 'note_files') t: await app.repo.db.query(t)};
     await app.repo.db.close();
 
     app = await open();

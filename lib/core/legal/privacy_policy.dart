@@ -28,9 +28,9 @@ const privacySections = <PolicySection>[
   PolicySection(
     'The short version',
     bullets: [
-      'Until you sign in, your categories and notes stay on your device.',
+      'Until you sign in, your categories, notes and files stay on your device.',
       'To count users per country, the app sends a small usage record with no name and nothing you wrote in it. You can delete it in Settings.',
-      'If you sign in with Google, your categories and notes are also stored in the cloud, so they stay safe and reach your other devices and the people you share with.',
+      'If you sign in with Google, your categories, notes and files are also stored in the cloud, so they stay safe and reach your other devices and the people you share with.',
       'KeepFlow shows no ads, and your data is not sold.',
     ],
   ),
@@ -40,13 +40,14 @@ const privacySections = <PolicySection>[
     bullets: [
       'Your categories and sub-categories, with the names, icons and colours you give them.',
       'Your notes: their titles and text, colours, which are pinned, archived or in the trash, and when each was written or changed.',
+      'The pictures, videos and files you add to notes, as copies in the app\'s own storage, with their names, sizes and captions. A picture is made smaller first, and the place and camera details hidden inside it are left out. One your device cannot read, such as a HEIC photo in some browsers, is kept as an unchanged file, and the app tells you so. A video or any other file is kept exactly as it is, with whatever is inside it.',
       'Your reminders: which note or line each is about, when it rings, how it repeats, and when it was snoozed or done.',
       'A note you are typing that is not saved yet, kept with your settings so it is not lost if the app closes.',
       'Your name, if you enter it. If you sign in, it is shown to the people you share with, as described below.',
       'Your settings, such as the theme and the order of the tiles on your home screen.',
       'Your last ten searches, so you can use them again. You can remove them, and they are never sent anywhere.',
     ],
-    outro: 'Backup files are saved only where you choose.',
+    outro: 'Backup files, and copies of files you save, send or open in another app, go only where you choose.',
   ),
   PolicySection(
     'Usage statistics',
@@ -71,6 +72,7 @@ const privacySections = <PolicySection>[
       'From Google: your name, email address, profile photo and account ID. KeepFlow never sees your Google password.',
       'Your categories and sub-categories, with their names, icons, colours and order, and when each was made, changed or deleted.',
       'Your notes, line by line, with their titles, colours, pins, place, who began each one, and when each was made, changed, archived or deleted.',
+      'The pictures, videos and files in your notes, up to 50 MB each, with their names, types, sizes and captions, who added each and when. They are in private storage that only you and the people you share the category with can open.',
       'Your reminders: the note or line each is about, its time and repeat, who set it, and when it was done. One that repeats also keeps the name of your device\'s time zone, such as Europe/London, so it rings at the right time for everyone it is for. A snooze of a reminder that is for everyone stays on your device.',
     ],
   ),
@@ -78,7 +80,7 @@ const privacySections = <PolicySection>[
     'Sharing a category',
     intro: 'Sharing happens only when you choose it:',
     bullets: [
-      'People you share a category with can see it and everything in it.',
+      'People you share a category with can see it and everything in it, and can open and save the pictures, videos and files in its notes.',
       'A reminder you set is seen only by you, unless you set it for everyone who shares the category.',
       'When you invite someone by email, their address is stored so the invitation can reach them. An invitation can also be a QR code that you show them.',
       'Your name and email can be shown to the other members of a shared category.',
@@ -99,9 +101,9 @@ const privacySections = <PolicySection>[
       'Internet: for sign-in, sync and usage statistics.',
       'Notifications: to tell you about changes in shared categories and about reminders.',
       'Run at startup: so reminders set for later are set again after the phone restarts.',
-      'Camera: only when you choose to scan an invitation QR code. Scanning reads the code on your device; no picture is kept or sent.',
+      'Camera: only when you choose to scan an invitation QR code, or to take a picture or a video for a note. Scanning reads the code on your device and keeps no picture. What you take for a note is kept in that note.',
     ],
-    outro: 'KeepFlow does not read your contacts, messages or precise location.',
+    outro: 'KeepFlow does not read your contacts, messages or precise location. It sees only the pictures, videos and files you pick yourself, and asks for no access to the others.',
   ),
   PolicySection(
     'Who provides these services',
@@ -125,8 +127,8 @@ const privacySections = <PolicySection>[
     'How long data is kept, and deleting it',
     bullets: [
       'On your device: until you use Settings, Erase everything on this device, or remove the app. Signing out removes the copy on that device.',
-      'In the cloud: until you delete your account, so your categories and notes are there when you sign in again. A note or category you delete waits in the trash for 30 days. After that, or when you delete it forever, its words are erased and it is kept only as an empty record marked as deleted, so the deletion can reach your other devices. That record is removed when your account is deleted.',
-      'Deleting your account: use Settings, Delete account in the app, or visit $deleteAccountUrl. It happens at once and cannot be undone. Sub-categories and notes you added to categories other people own stay there. Technical logs at Supabase may mention your account until they expire shortly afterwards.',
+      'In the cloud: until you delete your account, so your categories and notes are there when you sign in again. A note or category you delete waits in the trash for 30 days. After that, or when you delete it forever, its words are erased, its pictures, videos and files are removed from the cloud and from each device the next time it syncs, and it is kept only as an empty record marked as deleted, so the deletion can reach your other devices. A file you take out of a note is removed the same way after 30 days. That record is removed when your account is deleted.',
+      'Deleting your account: use Settings, Delete account in the app, or visit $deleteAccountUrl. It happens at once and cannot be undone. The files in the categories you own are removed too. Sub-categories, notes and files you added to categories other people own stay there. Technical logs at Supabase may mention your account until they expire shortly afterwards.',
       'Usage statistics: kept until you delete them in Settings, and removed when you delete your account. Removing the app does not remove them, so delete them in Settings first if you want them gone.',
     ],
   ),

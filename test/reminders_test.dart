@@ -378,7 +378,7 @@ void main() {
         'created_at': isoNow(),
         'updated_at': isoNow(),
       });
-      final old = [...AppRepository.backupTables]..remove('reminders');
+      final old = [...AppRepository.backupTables]..removeWhere(const {'reminders', 'note_files'}.contains);
       final before = {for (final t in old) t: await db.query(t)};
       await db.close();
 

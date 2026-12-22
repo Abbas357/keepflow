@@ -5,13 +5,13 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 6;
+  static const version = 7;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
 
   /// Parents first. A table after [baseTables] comes with a migration that may not have been run yet.
-  static const syncedTables = [...baseTables, 'notes', 'note_blocks', 'reminders'];
+  static const syncedTables = [...baseTables, 'notes', 'note_blocks', 'reminders', 'note_files'];
 
   /// Columns added to a synced table after its first migration, with their defaults. A cloud that lacks one
   /// takes the rows that hold the default without it; the others wait in the outbox for its migration.
@@ -50,6 +50,7 @@ class AppDatabase {
       _search(batch);
     }
     if (from < 6 && to >= 6) _reminders(batch);
+    if (from < 7 && to >= 7) _files(batch);
     await batch.commit(noResult: true);
   }
 
@@ -251,6 +252,55 @@ class AppDatabase {
     batch.execute('CREATE INDEX idx_reminders_note ON reminders(note_id) WHERE deleted_at IS NULL');
     batch.execute('CREATE INDEX idx_reminders_done ON reminders(done_at DESC) WHERE deleted_at IS NULL');
     _outboxTriggers(batch, 'reminders');
+  }
+
+  /// The facts about the pictures, videos and files in notes; no foreign key on note_id or block_id, as in [_notes].
+  /// Their bytes are never in a table (`FileStore`). file_uploads and files_let_go are this device's own: never
+  /// synced, never backed up.
+  static void _files(Batch batch) {
+    batch.execute('''
+      CREATE TABLE note_files (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        note_id TEXT NOT NULL,
+        block_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        path TEXT NOT NULL DEFAULT '',
+        mime TEXT NOT NULL DEFAULT '',
+        bytes INTEGER NOT NULL DEFAULT 0,
+        width INTEGER,
+        height INTEGER,
+        duration_ms INTEGER,
+        uploaded_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )''');
+    batch.execute('CREATE INDEX idx_files_note ON note_files(note_id)');
+    batch.execute('CREATE INDEX idx_files_block ON note_files(block_id)');
+    _outboxTriggers(batch, 'note_files');
+    // Search reads a file's name with its block's line (see [_search]).
+    for (final (event, ids) in [
+      ('INSERT', 'NEW.note_id'),
+      ('UPDATE OF note_id, block_id, name, deleted_at', 'OLD.note_id, NEW.note_id'),
+      ('DELETE', 'OLD.note_id'),
+    ]) {
+      batch.execute('''
+        CREATE TRIGGER search_note_files_${event.split(' ').first.toLowerCase()} AFTER $event ON note_files
+        BEGIN
+          DELETE FROM note_search WHERE note_id IN ($ids);
+        END''');
+    }
+    batch.execute('''
+      CREATE TABLE file_uploads (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_id TEXT NOT NULL UNIQUE,
+        tries INTEGER NOT NULL DEFAULT 0,
+        not_before TEXT,
+        session TEXT
+      )''');
+    batch.execute('CREATE TABLE files_let_go (file_id TEXT PRIMARY KEY)');
   }
 
   static const _accountColumnsSynced =

@@ -1,13 +1,23 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Google sign-in and cloud sync. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Telling you when someone you share a category with changes it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- Scanning an invitation QR code. -->
+    <!-- Scanning an invitation QR code, and taking a picture or a video for a note. -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- Reminders set for later are set again after the phone restarts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- open_filex asks for these to open files anywhere on the phone. KeepFlow opens only its own copies, and
+         pictures come through the phone's own picker, so it asks for none of them. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" tools:node="remove"/>
     <application
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:targetApi="31"
         android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

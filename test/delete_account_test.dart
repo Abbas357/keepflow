@@ -1,10 +1,14 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:keepflow/core/routing/app_router.dart';
 import 'package:keepflow/data/db/app_database.dart';
 import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
+import 'package:keepflow/data/files/file_store_io.dart';
 import 'package:keepflow/services/cloud_sync.dart';
+import 'package:keepflow/services/file_cloud.dart';
+import 'package:keepflow/services/files.dart';
 import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:flutter/material.dart';
@@ -13,9 +17,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+class _Storage implements FileCloud {
+  final List<String> removed;
+  _Storage(this.removed);
+
+  @override
+  Future<void> remove(List<String> paths) async => removed.addAll(paths);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 /// Signed in, with the server's part replaced.
 class _Cloud extends CloudSync {
-  _Cloud(super.app, super.settings);
+  _Cloud(super.app, super.settings, {super.files});
+
+  final removed = <String>[];
+  @override
+  FileCloud get fileCloud => _Storage(removed);
 
   bool signed = true;
   Object? refuseWith;
@@ -92,6 +110,29 @@ void main() {
     expect(app.accounts.map((a) => a.name), ['My notes']);
     expect(app.accounts.single.ownerId, settings.userId);
     expect((await app.repo.db.query('account_members')).single['user_id'], settings.userId);
+  });
+
+  test('the files in the cloud go only once the account is gone, one not marked as sent too', () async {
+    await addCategories();
+    final folder = Directory.systemTemp.createTempSync('keepflow_delete');
+    addTearDown(() => folder.delete(recursive: true));
+    final files = Files(app, store: () async => FolderFileStore(Directory('${folder.path}/files')));
+    addTearDown(files.dispose);
+    final own = app.accounts.firstWhere((a) => a.name == 'Flat').id;
+    final f = await files.keep(
+      await Files.prepareBytes(Uint8List(9), name: 'a.pdf'),
+      accountId: own,
+      noteId: 'n',
+      blockId: 'b',
+    );
+    cloud = _Cloud(app, settings, files: files)..refuseWith = const SocketException('offline');
+    await expectLater(cloud.deleteAccount(), throwsA(isA<SocketException>()));
+    expect((cloud.removed.length, files.isHere(f.id)), (0, true));
+
+    cloud.refuseWith = null;
+    await cloud.deleteAccount();
+    expect(cloud.removed, [f.path]);
+    expect(files.isHere(f.id), isFalse);
   });
 
   test('when the cloud refuses, nothing on the device changes', () async {

@@ -1,5 +1,6 @@
 // Renders key screens to PNG: flutter test test/screenshots_test.dart --dart-define=SHOTS=<dir>. Skipped unless SHOTS is set.
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -9,13 +10,17 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image/image.dart' as img;
 import 'package:keepflow/app.dart';
 import 'package:keepflow/core/routing/app_router.dart';
 import 'package:keepflow/core/theme/app_theme.dart';
 import 'package:keepflow/data/db/app_database.dart';
+import 'package:keepflow/data/files/file_store_io.dart';
 import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
+import 'package:keepflow/services/file_cloud.dart';
+import 'package:keepflow/services/files.dart';
 import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
@@ -25,6 +30,7 @@ import 'package:keepflow/state/settings_controller.dart';
 import 'package:keepflow/ui/home/category_grid.dart';
 import 'package:keepflow/ui/home/search_panel.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
+import 'package:keepflow/ui/notes/note_editor.dart';
 import 'package:keepflow/ui/parts.dart';
 import 'package:keepflow/ui/reminders/reminder_sheet.dart';
 import 'package:provider/provider.dart';
@@ -378,9 +384,88 @@ Future<Map<String, Object>> _notes(AppController app) async {
   return {'work': work, 'meetings': meetings, 'reading': reading, 'open': open};
 }
 
+/// A picture of hills under a sky, [tone] degrees round the wheel from the first.
+Uint8List _hills(int width, int height, double tone) {
+  final p = img.Image(width: width, height: height);
+  img.Color at(double hue, double s, double l) {
+    final c = HSLColor.fromAHSL(1, (hue + tone) % 360, s, l).toColor();
+    return img.ColorRgb8((c.r * 255).round(), (c.g * 255).round(), (c.b * 255).round());
+  }
+
+  img.fill(p, color: at(205, 0.55, 0.78));
+  img.fillCircle(p, x: width * 3 ~/ 4, y: height ~/ 4, radius: height ~/ 9, color: at(48, 0.9, 0.8));
+  for (final (k, l) in [(0, 0.55), (1, 0.42), (2, 0.3)]) {
+    final colour = at(150.0 - k * 8, 0.35, l);
+    for (var x = 0; x < width; x++) {
+      final wave = math.sin(x / width * (5 + k * 2) + k * 1.7) * height * 0.09;
+      final top = (height * (0.48 + k * 0.15) + wave).round();
+      img.drawLine(p, x1: x, y1: top, x2: x, y2: height - 1, color: colour);
+    }
+  }
+  return img.encodeJpg(p);
+}
+
+/// Nothing gets through: what waits to upload goes on waiting.
+class _NoCloud implements FileCloud {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => Future<Uint8List>.error(const SocketException('offline'));
+}
+
+/// Travel holds a note with pictures, a video and files between its lines; one file still waits to upload.
+Future<(Files, Map<String, Object>)> _filesIn(AppController app) async {
+  await app.settings.setCloudUser(app.settings.userId);
+  final files = Files(
+    app,
+    store: () async => FolderFileStore(Directory.systemTemp.createTempSync('shots_files')),
+  );
+  await files.start();
+  final travel = Place.top(app.accounts.firstWhere((a) => a.name == 'Travel').id);
+  Future<void> add(Note n, String after, String name, Uint8List bytes, {String caption = '', bool up = true, int? ms}) async {
+    final block = AppRepository.newId();
+    final f = await files.keep(
+      await Files.prepareBytes(bytes, name: name),
+      accountId: n.accountId,
+      noteId: n.id,
+      blockId: block,
+    );
+    await app.changeNote(n.id, (d) {
+      final i = d.blocks.indexWhere((b) => b.text == after);
+      d.setText(d.insertAttached(i, after.length, id: block, kind: f.kind), caption);
+    });
+    if (ms != null) await app.notes.files.setFacts(f.id, width: 1920, height: 1080, durationMs: ms);
+    if (up) await app.notes.files.setUploaded([f.id], DateTime.now());
+  }
+
+  final trip = await _note(app, travel, 'Four days in the hills', [
+    'We leave on Friday at six. This is the view from the first stop:',
+    'The road up, filmed last year:',
+    'What it costs is in here, with the tickets:',
+    'Bring warm clothes.',
+  ]);
+  await add(trip, 'What it costs is in here, with the tickets:', 'Tickets.pdf', Uint8List(840 * 1024), up: false);
+  await add(trip, 'What it costs is in here, with the tickets:', 'Costs.xlsx', Uint8List(96 * 1024));
+  await add(trip, 'The road up, filmed last year:', 'The road up.mp4', Uint8List(31 * 1024 * 1024), ms: 74000);
+  await add(
+    trip,
+    'We leave on Friday at six. This is the view from the first stop:',
+    'View.jpg',
+    _hills(1600, 1000, 0),
+    caption: 'The valley from the first stop',
+  );
+  final walk = await _note(app, travel, 'Walks nearby', ['The lake', 'The old fort']);
+  await add(walk, 'The lake', 'Lake.jpg', _hills(1200, 800, 40));
+  await add(walk, 'The old fort', 'Fort.jpg', _hills(1000, 1000, 200));
+  await _note(app, travel, 'Packing', ['Boots', 'Rain coat', 'A torch'], color: 'amber');
+  final papers = await _note(app, travel, 'Papers', ['Passport and insurance'], color: 'harbor', pinned: true);
+  await add(papers, 'Passport and insurance', 'Insurance.pdf', Uint8List(2300 * 1024));
+  await files.online(_NoCloud());
+  await Future<void>.delayed(const Duration(milliseconds: 200));
+  return (files, {'travel': travel, 'trip': trip, 'walk': walk});
+}
+
 final _frame = GlobalKey();
 
-Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? cloud, String at = '/'}) =>
+Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? cloud, Files? files, String at = '/'}) =>
     RepaintBoundary(
       key: _frame,
       child: MultiProvider(
@@ -388,6 +473,7 @@ Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? clo
           ChangeNotifierProvider.value(value: s),
           ChangeNotifierProvider.value(value: a),
           if (cloud != null) ChangeNotifierProvider<CloudSync>.value(value: cloud),
+          if (files != null) ChangeNotifierProvider<Files>.value(value: files),
         ],
         child: home == null
             ? KeepFlowApp(initialLocation: at)
@@ -651,6 +737,46 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Every week, on chosen days').last);
     await _shot(tester, 'reminders_form_$tag');
+  });
+
+  scene('files', (tester, tag, phone, dark) async {
+    final (s, a, files, made) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      final (files, made) = await _filesIn(a);
+      return (s, a, files, made);
+    }))!;
+    final travel = made['travel']! as Place;
+    // Pictures are read and decoded outside the test's fake clock.
+    Future<void> shown() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      }
+    }
+
+    await tester.pumpWidget(_app(s, a, files: files, cloud: _SignedIn(a, s), at: Routes.place(travel)));
+    await shown();
+    await _shot(tester, 'files_cards_$tag');
+    go(tester, Routes.place(travel, note: (made['trip']! as Note).id));
+    await shown();
+    await _shot(tester, 'files_note_$tag');
+    await tester.tap(find.byTooltip('Add a picture, a video or a file'));
+    await _shot(tester, 'files_add_$tag');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Tickets.pdf'), 200, scrollable: find.descendant(of: find.byType(NoteEditor), matching: find.byType(Scrollable)).first);
+    await _shot(tester, 'files_note_end_$tag');
+    go(tester, Routes.place(travel, note: (made['walk']! as Note).id));
+    await shown();
+    await _shot(tester, 'files_two_$tag');
+    await tester.tap(find.bySemanticsLabel('Picture, open').first);
+    await shown();
+    await _shot(tester, 'files_viewer_$tag');
+    await tester.tap(find.byTooltip('Close (Esc)').last);
+    await tester.pumpAndSettle();
+    go(tester, Routes.room);
+    await _shot(tester, 'files_room_$tag');
+    files.dispose();
   });
 
   scene('search', (tester, tag, phone, dark) async {

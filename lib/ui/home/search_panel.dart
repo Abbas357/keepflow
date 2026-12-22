@@ -425,6 +425,16 @@ class _Chips extends StatelessWidget {
     if (range != null) onFilter(filter.withEdited(EditedWhen.range, (range.start, range.end)));
   }
 
+  Future<void> _pickFile(BuildContext context) async {
+    final chosen = await _menu(context, const [
+      (FileFilter.any, 'Any file'),
+      (FileFilter.pictures, 'Pictures'),
+      (FileFilter.video, 'Video'),
+      (FileFilter.files, 'Files'),
+    ], filter.file);
+    if (chosen != null) onFilter(filter.withFile(chosen));
+  }
+
   Future<void> _pickWriter(BuildContext context) async {
     final people = await app.writersIn(scope);
     if (!context.mounted) return;
@@ -460,8 +470,19 @@ class _Chips extends StatelessWidget {
         _pickColour,
         filter.withColor(null),
       ),
-      // "Has a file" (Phase 8) goes here.
       toggle('Has a list', Icons.checklist_rounded, filter.hasList, filter.withList),
+      asking(
+        switch (filter.file) {
+          null || FileFilter.any => 'Has a file',
+          FileFilter.pictures => 'Has pictures',
+          FileFilter.video => 'Has video',
+          FileFilter.files => 'Has files',
+        },
+        const Icon(Icons.attach_file_rounded, size: 18),
+        filter.file != null,
+        _pickFile,
+        filter.withFile(null),
+      ),
       toggle('Has a reminder', Icons.notifications_none_rounded, filter.hasReminder, filter.withReminder),
       toggle('Pinned', Icons.push_pin_outlined, filter.pinned, filter.withPinned),
       toggle('Archived', Icons.archive_outlined, filter.archived, filter.withArchived),

@@ -107,6 +107,12 @@ class _BackupPageState extends State<BackupPage> {
                   'Keep it on a USB drive, email it to yourself, or move it to a new phone.',
                   style: t.bodySmall,
                 ),
+                const SizedBox(height: 10),
+                Text(
+                  'Pictures, videos and files are not in it. They stay on this device and, once you are signed in, in '
+                  'the cloud. A way to export them with your notes is coming.',
+                  style: t.bodySmall,
+                ),
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: _busy ? null : _export,

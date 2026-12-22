@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- As backup_rules.xml, for Android 12 and newer. Moving to a new phone by cable takes the files along. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="note_files/"/>
+    </cloud-backup>
+</data-extraction-rules>

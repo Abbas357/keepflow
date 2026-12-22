@@ -6,6 +6,7 @@ import '../../core/config/cloud_config.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cloud_sync.dart';
+import '../../services/files.dart';
 import '../../state/settings_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/google_button.dart';
@@ -177,17 +178,22 @@ class ProfileFooter extends StatelessWidget {
         context.go(Routes.deleteAccount);
       case 'out':
         final waiting = cloud.pending;
-        final lost = waiting == 0
-            ? ''
-            : ' ${_changes(waiting)} ${waiting == 1 ? 'has' : 'have'} not reached the cloud yet '
-                'and will be lost if this device is offline.';
+        final unsent = context.read<Files?>()?.waiting ?? 0;
+        final lost = [
+          if (waiting > 0)
+            ' ${_changes(waiting)} ${waiting == 1 ? 'has' : 'have'} not reached the cloud yet '
+                'and will be lost if this device is offline.',
+          if (unsent > 0)
+            ' ${unsent == 1 ? '1 picture or file has' : '$unsent pictures or files have'} not been uploaded yet '
+                'and will be lost.',
+        ].join();
         final ok = await confirm(
           context,
           title: 'Sign out?',
           message: 'Your categories stay in the cloud and come back when you sign in again. '
               'The copy on this device is removed.$lost',
           confirmLabel: 'Sign out',
-          destructive: waiting > 0,
+          destructive: waiting > 0 || unsent > 0,
         );
         if (ok) await cloud.signOut();
     }

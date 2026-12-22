@@ -3,9 +3,9 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 to 7 of 14 are done: the shell, its home screen of categories,
-notes, checklists, formatting, order with many notes at once, search, and reminders. Pictures
-and files come with Phase 8.
+**Where it stands:** Phases 1 to 8 of 14 are done: the shell, its home screen of categories,
+notes, checklists, formatting, order with many notes at once, search, reminders, and
+pictures, videos and files.
 
 ## What it does now
 
@@ -62,6 +62,12 @@ and files come with Phase 8.
   everyone who shares the category. Done, Snooze and a tap to the line from the notice; a
   Reminders page with overdue, today, coming up and done. On Android they ring with the app
   closed and offline; on the web while it is open.
+- **Pictures, videos and files**, up to 50 MB each, sit between the lines of a note where they
+  were put, with a caption. From the paperclip (camera, gallery, any file; Alt+I on a computer),
+  and in a browser by paste or drop. Pictures are made smaller and lose their place data; videos
+  and files stay exactly as they are. They work offline and upload by themselves later. A viewer
+  with zoom and swipe, video in the app, other files in the device's own app. Cards show the
+  first picture; Settings shows the room they take and frees it.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
   30 days, then is gone for good on every device. Restore puts it back where it was, or in the
   nearest place above it that is still there.

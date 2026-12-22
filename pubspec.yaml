@@ -35,6 +35,12 @@ dependencies:
   url_launcher: ^6.3.3
   vector_graphics: ^1.3.2
   timezone: ^0.11.2
+  image_picker: ^1.2.4
+  video_player: ^2.14.1
+  open_filex: ^5.0.0
+  share_plus: ^13.3.1
+  # Encodes pictures on phones and desktops; the web build leaves it out (lib/data/files/picture_io.dart).
+  image: ^4.12.0
 
 dev_dependencies:
   flutter_test:
@@ -42,7 +48,6 @@ dev_dependencies:
 
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
-  image: ^4.12.0
   vector_graphics_compiler: ^1.3.4
 
 flutter:

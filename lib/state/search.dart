@@ -1,4 +1,5 @@
 import '../core/utils/fold.dart';
+import '../data/models/models.dart';
 import 'marked_text.dart';
 
 /// One thing asked for: a word by its start, or the words of a phrase together, whole.
@@ -135,6 +136,17 @@ int _whole(String text, int i) =>
 
 enum EditedWhen { today, week, month, range }
 
+/// Which notes with a file: any, or those with one kind.
+enum FileFilter {
+  any(''),
+  pictures(BlockKind.image),
+  video(BlockKind.video),
+  files(BlockKind.file);
+
+  final String kind;
+  const FileFilter(this.kind);
+}
+
 /// What the chips under the search box ask for. Each narrows the others, and the words.
 class SearchFilter {
   /// `(name,)`, with a null name for notes with no colour.
@@ -143,6 +155,9 @@ class SearchFilter {
 
   /// A reminder of this person's, or for everyone, that is not done.
   final bool hasReminder;
+
+  /// A picture, a video or a file in it; null for any note.
+  final FileFilter? file;
   final bool pinned;
   final bool archived;
 
@@ -160,6 +175,7 @@ class SearchFilter {
     this.color,
     this.hasList = false,
     this.hasReminder = false,
+    this.file,
     this.pinned = false,
     this.archived = false,
     this.trashed = false,
@@ -175,6 +191,7 @@ class SearchFilter {
   SearchFilter withColor((String?,)? v) => _copy(color: () => v);
   SearchFilter withList(bool v) => _copy(hasList: v);
   SearchFilter withReminder(bool v) => _copy(hasReminder: v);
+  SearchFilter withFile(FileFilter? v) => _copy(file: () => v);
   SearchFilter withPinned(bool v) => _copy(pinned: v);
   SearchFilter withArchived(bool v) => _copy(archived: v);
   SearchFilter withTrashed(bool v) => _copy(trashed: v);
@@ -185,6 +202,7 @@ class SearchFilter {
     (String?,)? Function()? color,
     bool? hasList,
     bool? hasReminder,
+    FileFilter? Function()? file,
     bool? pinned,
     bool? archived,
     bool? trashed,
@@ -195,6 +213,7 @@ class SearchFilter {
     color: color == null ? this.color : color(),
     hasList: hasList ?? this.hasList,
     hasReminder: hasReminder ?? this.hasReminder,
+    file: file == null ? this.file : file(),
     pinned: pinned ?? this.pinned,
     archived: archived ?? this.archived,
     trashed: trashed ?? this.trashed,
@@ -228,6 +247,7 @@ class SearchFilter {
       other.color == color &&
       other.hasList == hasList &&
       other.hasReminder == hasReminder &&
+      other.file == file &&
       other.pinned == pinned &&
       other.archived == archived &&
       other.trashed == trashed &&
@@ -236,5 +256,5 @@ class SearchFilter {
       other.writtenBy == writtenBy;
 
   @override
-  int get hashCode => Object.hash(color, hasList, hasReminder, pinned, archived, trashed, edited, days, writtenBy);
+  int get hashCode => Object.hash(color, hasList, hasReminder, file, pinned, archived, trashed, edited, days, writtenBy);
 }

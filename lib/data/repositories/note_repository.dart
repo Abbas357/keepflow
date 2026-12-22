@@ -9,6 +9,7 @@ import '../../state/search.dart';
 import '../../state/note_order.dart';
 import '../../state/positions.dart';
 import 'app_repository.dart';
+import 'file_repository.dart';
 import 'reminder_repository.dart';
 
 /// Notes and their blocks. Every write here is local; the outbox triggers queue it for the cloud.
@@ -16,6 +17,7 @@ class NoteRepository {
   final AppRepository base;
 
   final ReminderRepository reminders;
+  late final FileRepository files = FileRepository(base);
 
   NoteRepository(this.base, [ReminderRepository? reminders]) : reminders = reminders ?? ReminderRepository(base);
 
@@ -29,6 +31,11 @@ class NoteRepository {
 
   static const _shown = 'n.deleted_at IS NULL AND n.archived_at IS NULL AND n.trashed_at IS NULL';
   static const _previewLines = 8;
+  static const _fileKinds = "'${BlockKind.image}', '${BlockKind.video}', '${BlockKind.file}'";
+
+  /// The name of the file in block `b`; null for a line of words.
+  static const _fileName = '''(SELECT f.name FROM note_files f
+    WHERE f.block_id = b.id AND f.note_id = b.note_id AND f.deleted_at IS NULL LIMIT 1)''';
 
   /// Pinned notes first in a category, whatever the order. In title order the key is `k`, from [_from].
   static String _orderBy(NoteSort sort) => switch (sort) {
@@ -153,7 +160,8 @@ class NoteRepository {
     final previews = await _previews(others);
     final lines = {...matching, for (final (i, n) in others.indexed) n.id: previews[i]};
     final tallies = await _tallies(notes);
-    final due = await reminders.ofNotes([for (final n in notes) n.id]);
+    final ids = [for (final n in notes) n.id];
+    final (due, attached) = await (reminders.ofNotes(ids), files.ofNotes(ids)).wait;
     return NotePage(
       [
         for (final n in notes)
@@ -164,6 +172,9 @@ class NoteRepository {
             ticked: tallies[n.id]?.$1 ?? 0,
             reminder: due[n.id]?.first,
             reminders: due[n.id]?.length ?? 0,
+            cover: attached[n.id]?.cover,
+            pictures: attached[n.id]?.pictures ?? 0,
+            attached: attached[n.id]?.attached ?? 0,
           ),
       ],
       total,
@@ -176,7 +187,7 @@ class NoteRepository {
       rows.isEmpty ? 0 : (rows.first.values.first as num? ?? 0).toInt();
 
   /// The first lines of each, in one round trip. Ticked items are left out of a note that moves them to the
-  /// bottom or hides them: its card shows what is still to do.
+  /// bottom or hides them: its card shows what is still to do. Pictures and files show on the card in their own way.
   Future<List<List<CardLine>>> _previews(List<Note> notes) async {
     if (notes.isEmpty) return const [];
     final batch = db.batch();
@@ -184,7 +195,8 @@ class NoteRepository {
       final open = n.checkedMode == CheckedMode.stay ? '' : "AND NOT (kind = '${BlockKind.check}' AND checked = 1)";
       batch.rawQuery(
         '''SELECT id, kind, substr(text, 1, 300) AS text, marks, checked, indent FROM note_blocks
-           WHERE note_id = ? AND deleted_at IS NULL $open ORDER BY position, id LIMIT $_previewLines''',
+           WHERE note_id = ? AND deleted_at IS NULL AND kind NOT IN ($_fileKinds) $open
+           ORDER BY position, id LIMIT $_previewLines''',
         [n.id],
       );
     }
@@ -211,7 +223,10 @@ class NoteRepository {
   /// numbered line shows a bullet: its number would be wrong.
   static CardLine _foundLine(Map<String, Object?> row, SearchQuery q) {
     final kind = row['kind'] as String? ?? BlockKind.text;
-    final m = snippet(MarkedText.parse(row['text'] as String? ?? '', row['marks'] as String?), q);
+    final name = row['file_name'] as String? ?? '';
+    final words = MarkedText.parse(row['text'] as String? ?? '', row['marks'] as String?);
+    // Found by its file's name, not by its caption.
+    final m = snippet(name.isNotEmpty && q.ranges(words.text).isEmpty ? MarkedText(name) : words, q);
     return CardLine(
       row['id'] as String,
       m.text,
@@ -451,13 +466,15 @@ class NoteRepository {
         final ids = [for (final r in rows) r['id'] as String];
         final lines = <String, StringBuffer>{};
         for (final b in await txn.rawQuery(
-          '''SELECT note_id, text FROM note_blocks WHERE note_id IN (${_marks(ids.length)}) AND deleted_at IS NULL
-             ORDER BY note_id, position, id''',
+          '''SELECT b.note_id, b.text, $_fileName AS file_name FROM note_blocks b
+             WHERE b.note_id IN (${_marks(ids.length)}) AND b.deleted_at IS NULL ORDER BY b.note_id, b.position, b.id''',
           ids,
         )) {
           (lines[b['note_id'] as String] ??= StringBuffer())
             ..write('\n')
-            ..write(foldWords(b['text'] as String? ?? '').text);
+            ..write(foldWords(b['text'] as String? ?? '').text)
+            // On the line of its block (see _matching).
+            ..write(foldWords((b['file_name'] as String? ?? '').replaceAll('\n', ' ')).text);
         }
         final batch = txn.batch();
         for (final r in rows) {
@@ -512,6 +529,13 @@ class NoteRepository {
       need(
         'EXISTS (SELECT 1 FROM note_blocks b WHERE b.note_id = n.id AND b.deleted_at IS NULL AND b.kind = ?)',
         [BlockKind.check],
+      );
+    }
+    if (filter.file case final file?) {
+      need(
+        'EXISTS (SELECT 1 FROM note_blocks b WHERE b.note_id = n.id AND b.deleted_at IS NULL AND '
+        '${file == FileFilter.any ? 'b.kind IN ($_fileKinds)' : 'b.kind = ?'})',
+        [if (file != FileFilter.any) file.kind],
       );
     }
     if (filter.hasReminder) {
@@ -576,8 +600,8 @@ class NoteRepository {
       for (final k in picked.toList()..sort()) {
         of.add(r['note_id'] as String);
         batch.rawQuery(
-          '''SELECT id, kind, text, marks, checked FROM note_blocks
-             WHERE note_id = ? AND deleted_at IS NULL ORDER BY position, id LIMIT 1 OFFSET ?''',
+          '''SELECT b.id, b.kind, b.text, b.marks, b.checked, $_fileName AS file_name FROM note_blocks b
+             WHERE b.note_id = ? AND b.deleted_at IS NULL ORDER BY b.position, b.id LIMIT 1 OFFSET ?''',
           [r['note_id'], k],
         );
       }
@@ -736,6 +760,12 @@ class NoteRepository {
         await txn.rawUpdate(
           '''UPDATE note_blocks SET text = '', marks = NULL, deleted_at = COALESCE(deleted_at, ?), updated_at = $bump
              WHERE note_id IN (SELECT id FROM notes WHERE $where) AND (deleted_at IS NULL OR text <> '' OR marks IS NOT NULL)''',
+          [now, now, now, ...args],
+        );
+        // Its path stays until the sweep has taken it out of the cloud.
+        await txn.rawUpdate(
+          '''UPDATE note_files SET name = '', deleted_at = ?, updated_at = $bump
+             WHERE note_id IN (SELECT id FROM notes WHERE $where) AND deleted_at IS NULL''',
           [now, now, now, ...args],
         );
         // Other people's own are not on this device; with their note gone they show nowhere.

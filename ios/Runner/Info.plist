@@ -17,7 +17,11 @@
 	<key>CFBundleName</key>
 	<string>KeepFlow</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the QR code of an invitation to a shared category.</string>
+	<string>Scan the QR code of an invitation, or take a picture or a video for a note.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record the sound of a video you take for a note.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Add pictures and videos you choose to a note.</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/category_icons.dart';
@@ -17,15 +19,21 @@ import '../../core/utils/text_direction.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/app_repository.dart';
 import '../../data/repositories/note_repository.dart';
+import '../../services/files.dart';
+import '../../services/web_files_io.dart' if (dart.library.js_interop) '../../services/web_files_web.dart';
 import '../../state/app_controller.dart';
 import '../../state/category_tree.dart';
 import '../../state/marked_text.dart';
+import '../../state/file_rules.dart';
 import '../../state/note_doc.dart';
 import '../../state/note_writers.dart';
 import '../../state/search.dart';
 import '../reminders/reminder_actions.dart';
+import '../parts.dart';
 import '../reminders/reminder_chip.dart';
 import '../widgets/found_text.dart';
+import '../widgets/part.dart';
+import 'file_block.dart';
 import 'find_bar.dart';
 import 'marked_field.dart';
 import 'note_actions.dart';
@@ -37,6 +45,11 @@ class _Field {
   final MarkedController text;
   final FocusNode focus;
   final GlobalKey key = GlobalKey();
+
+  /// The whole of a picture's or a file's block, of which the field is the caption.
+  final GlobalKey box = GlobalKey();
+
+  BuildContext? get place => box.currentContext ?? key.currentContext;
 
   _Field(this.id, this.text, this.focus);
 
@@ -168,6 +181,21 @@ class _NoteEditorState extends State<NoteEditor> {
   Map<String?, List<Reminder>> _reminders = const {};
   int _remindedAt = -1;
 
+  late final Files? _files = context.read<Files?>();
+
+  /// Pictures, videos and files, by block.
+  Map<String, NoteFile> _attached = const {};
+  int _attachedAt = -1;
+
+  /// How many are being read and made ready, and all of that work: leaving waits for it.
+  int _adding = 0;
+  Future<void> _addingAll = Future.value();
+
+  /// The place the last files were meant for, and where the next one meant for it goes: a menu that was open while
+  /// they went in gives the focus back to the line they were added at. Forgotten once the person types or moves.
+  ((String, int), (String, int))? _putLast;
+  WebFiles? _web;
+
   /// The line it was opened at, marked for a moment.
   String? _shownLine;
   Timer? _shownLineTimer;
@@ -220,6 +248,19 @@ class _NoteEditorState extends State<NoteEditor> {
       },
     );
     _titleFocus.addListener(() => _focusChanged(NoteDoc.titleFocus, _titleFocus.hasFocus));
+    if (_files != null) {
+      _web = WebFiles(
+        onPaste: (chosen) {
+          if (_mayAdd && (_focused != null || _bodyFocus.hasFocus || _noteFocus.hasFocus)) _add(chosen);
+        },
+        onDrop: (chosen, at) {
+          final to = _dropAt;
+          if (_alive) setState(() => _dropAt = null);
+          if (_mayAdd && _over(at)) _add(chosen, at: to);
+        },
+        onOver: _overFile,
+      );
+    }
     unawaited(_load());
   }
 
@@ -243,6 +284,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _app.removeListener(_onApp);
     _app.findAsked.removeListener(_askFind);
     _app.closedForTicks(_tickFromCard);
+    _web?.close();
     _life.dispose();
     _hoverTimer?.cancel();
     _shownLineTimer?.cancel();
@@ -295,6 +337,8 @@ class _NoteEditorState extends State<NoteEditor> {
     setState(() => _doc = doc);
     _syncFields();
     unawaited(_readReminders());
+    unawaited(_readFiles());
+    unawaited(_takeLost());
     _findFromSearch();
     _showLine();
     if (!_readOnly) {
@@ -505,6 +549,7 @@ class _NoteEditorState extends State<NoteEditor> {
 
   void _changed({required bool structure}) {
     _typed = true;
+    if (_adding == 0) _putLast = null;
     _journal();
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 400), () => unawaited(_save()));
@@ -563,6 +608,7 @@ class _NoteEditorState extends State<NoteEditor> {
   Future<void> _leave() async {
     _left = true;
     _timer?.cancel();
+    await _addingAll;
     final doc = _doc;
     if (doc == null || _readOnly) return;
     await _save();
@@ -592,6 +638,7 @@ class _NoteEditorState extends State<NoteEditor> {
 
   void _onApp() {
     if (_app.revision != _remindedAt) unawaited(_readReminders());
+    if (_app.revision != _attachedAt) unawaited(_readFiles());
     if (_app.arrivals == _arrivals) return;
     _arrivals = _app.arrivals;
     unawaited(_takeArrivals());
@@ -659,6 +706,7 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_disposed) return;
     if (has) {
       _focused = id;
+      if (_adding == 0 && _putLast?.$1.$1 != id) _putLast = null;
       if (_undoLine?.id != id) _undoLine = null;
       if (id != NoteDoc.titleFocus && _last != id) setState(() => _last = id);
       if (_blocks != null) setState(() => _blocks = null);
@@ -822,7 +870,10 @@ class _NoteEditorState extends State<NoteEditor> {
           _changed(structure: true);
           return KeyEventResult.handled;
         }
-        if (before == null) return text.isEmpty && after != null ? _removeEmpty(id, i, after) : KeyEventResult.handled;
+        if (before == null) {
+          final goes = text.isEmpty && after != null && !doc.blocks[i].isAttached;
+          return goes ? _removeEmpty(id, i, after) : KeyEventResult.handled;
+        }
         final caret = doc.joinTo(before, i);
         _carry(id, caret);
         _syncFields();
@@ -939,12 +990,15 @@ class _NoteEditorState extends State<NoteEditor> {
     return all.toList()..sort();
   }
 
-  void _deleteBlocks() {
+  void _deleteBlocks({bool files = true}) {
     final doc = _doc!;
     final shownBefore = _shown();
     final (lo, _) = _range;
     final keep = lo > 0 ? doc.blocks[shownBefore[lo - 1]].id : null;
-    final gone = doc.removeWhere({for (final k in _selectedWithChildren) doc.blocks[k].id});
+    final gone = doc.removeWhere({
+      for (final k in _selectedWithChildren)
+        if (files || !doc.blocks[k].isAttached) doc.blocks[k].id,
+    });
     _blocks = null;
     _syncFields();
     final shown = _shown();
@@ -991,10 +1045,20 @@ class _NoteEditorState extends State<NoteEditor> {
       _copyLines(_selected);
       unawaited(Clipboard.setData(ClipboardData(text: _textOf(_selected))));
     } else if (_ctrl && key == LogicalKeyboardKey.keyX && !keys.isShiftPressed) {
-      final lines = _readOnly ? _selected : _selectedWithChildren;
-      _copyLines(lines);
-      unawaited(Clipboard.setData(ClipboardData(text: _textOf(lines))));
-      if (!_readOnly) _deleteBlocks();
+      final all = _readOnly ? _selected : _selectedWithChildren;
+      // A copied line is words only, so cutting a picture would lose it.
+      final lines = [
+        for (final k in all)
+          if (!doc.blocks[k].isAttached) k,
+      ];
+      if (lines.isNotEmpty) {
+        _copyLines(lines);
+        unawaited(Clipboard.setData(ClipboardData(text: _textOf(lines))));
+        if (!_readOnly) _deleteBlocks(files: false);
+      }
+      if (lines.length < all.length) {
+        _tell('Pictures and files stay in place. Move them by their handle or their menu.');
+      }
     } else if ((key == LogicalKeyboardKey.backspace || key == LogicalKeyboardKey.delete) && !_readOnly) {
       _deleteBlocks();
     } else if (key == LogicalKeyboardKey.escape ||
@@ -1438,7 +1502,9 @@ class _NoteEditorState extends State<NoteEditor> {
     if (doc == null) return;
     final blocks = [for (final b in doc.blocks) b.toBlock(doc.accountId, doc.id)];
     await Clipboard.setData(
-      ClipboardData(text: markdown ? noteToMarkdown(doc.title, blocks) : noteToPlainText(doc.title, blocks)),
+      ClipboardData(
+        text: markdown ? noteToMarkdown(doc.title, blocks, _attached) : noteToPlainText(doc.title, blocks, _attached),
+      ),
     );
     if (_alive) _tell(markdown ? 'Copied as Markdown' : 'Copied as plain text');
   }
@@ -1541,6 +1607,218 @@ class _NoteEditorState extends State<NoteEditor> {
     final doc = _doc!;
     items ? doc.everyLineToItem() : doc.itemsToText();
     _changed(structure: true);
+  }
+
+  // ------------------------------------------------------------------ pictures, videos and files
+
+  bool get _mayAdd => !_readOnly && _files != null && _doc != null && !_left && _alive;
+
+  /// A phone or a tablet, in the app or in its browser: a computer's camera is not what a note is made with.
+  bool get _hasCamera =>
+      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) &&
+      ImagePicker().supportsImageSource(ImageSource.camera);
+
+  Future<void> _readFiles() async {
+    final asked = _attachedAt = _app.revision;
+    final all = await _app.notes.files.ofNote(widget.noteId);
+    if (!_alive || asked != _attachedAt || all.isEmpty && _attached.isEmpty) return;
+    setState(() => _attached = all);
+  }
+
+  /// [pick] asks the person, outside KeepFlow; what they chose goes in at the cursor.
+  Future<void> _choose(Future<List<XFile>> Function() pick) async {
+    final doc = _doc;
+    if (doc == null || !_mayAdd) return;
+    final settings = _app.settings;
+    try {
+      // Android may stop the app while the camera is open: then what was taken is here at the next start.
+      await settings.setPickingFor(doc.id);
+      final chosen = await pick();
+      if (chosen.isEmpty) return;
+      _mayAdd ? _add(chosen) : _tell('The note was closed or can no longer be changed, so nothing was added.');
+    } on PlatformException catch (e) {
+      _tell(e.code.contains('denied') ? 'Allow it for KeepFlow in the settings of your device.' : 'That did not open.');
+    } finally {
+      await settings.setPickingFor(null);
+    }
+  }
+
+  void _pickPicture({bool camera = false}) => unawaited(
+    _choose(
+      () async => camera
+          ? [?await ImagePicker().pickImage(source: ImageSource.camera, requestFullMetadata: false)]
+          : await ImagePicker().pickMultiImage(requestFullMetadata: false),
+    ),
+  );
+
+  void _pickVideo({bool camera = false}) => unawaited(
+    _choose(
+      () async =>
+          camera ? [?await ImagePicker().pickVideo(source: ImageSource.camera)] : await ImagePicker().pickMultiVideo(),
+    ),
+  );
+
+  void _pickFiles() => unawaited(_choose(() async => [for (final f in await FilePicker.pickFiles()) f.xFile]));
+
+  /// What the camera or the picker gave when Android had stopped the app meanwhile.
+  Future<void> _takeLost() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final settings = _app.settings;
+    if (_doc == null || settings.pickingFor != _doc!.id) return;
+    await settings.setPickingFor(null);
+    try {
+      final lost = await ImagePicker().retrieveLostData();
+      if (lost.files case final files? when files.isNotEmpty && _mayAdd) _add(files);
+    } on Object catch (e) {
+      debugPrint('KeepFlow: nothing came back from the picker (${e.runtimeType})');
+    }
+  }
+
+  /// A picture or a sticker from the phone's keyboard.
+  void _fromKeyboard(KeyboardInsertedContent c) {
+    final bytes = c.data;
+    if (bytes == null || bytes.isEmpty || !_mayAdd) return;
+    final type = c.mimeType.split('/').last;
+    _addAll(1, (_) => Files.prepareBytes(bytes, name: 'picture.$type', mime: c.mimeType));
+  }
+
+  void _add(List<XFile> chosen, {(String, bool)? at}) =>
+      _addAll(chosen.length, (k) => Files.prepare(chosen[k]), at: at);
+
+  /// The cursor, as a block and a place in it; the end of the note when there is none.
+  (String, int) get _cursorSpot {
+    final doc = _doc!;
+    var i = _last == null ? -1 : doc.indexOf(_last!);
+    final sel = i < 0 ? null : _fields[_last]?.text.selection;
+    if (i < 0) i = doc.blocks.length - 1;
+    final b = doc.blocks[i];
+    final at = sel != null && sel.isValid ? sel.extentOffset : b.text.length;
+    return (b.id, at > 0 && at >= b.text.length ? NoteDoc.below : at);
+  }
+
+  /// Reads each and puts it in the note, one after another, at the cursor or where it was dropped. One that is
+  /// refused leaves nothing behind, and the others still go in.
+  void _addAll(int count, Future<ReadyFile> Function(int k) read, {(String, bool)? at}) {
+    final doc = _doc!;
+    final files = _files!;
+    // As it is now: what is typed while they are read does not move the place.
+    final spot = at == null ? _cursorSpot : (at.$1, at.$2 ? NoteDoc.below : NoteDoc.above);
+    setState(() => _adding += count);
+    _addingAll = _addingAll.then((_) async {
+      // Two pastes at one place keep their order.
+      var after = _putLast?.$1 == spot ? _putLast!.$2 : spot;
+      for (var k = 0; k < count; k++) {
+        String? kept;
+        try {
+          final ready = await read(k);
+          final block = AppRepository.newId();
+          final file = await files.keep(ready, accountId: doc.accountId, noteId: doc.id, blockId: block);
+          kept = file.id;
+          if (_readOnly) throw const FileProblem('This note cannot be changed any more, so nothing was added.');
+          _attached = {..._attached, block: file};
+          _place(doc, block, file.kind, after);
+          kept = null;
+          after = (block, NoteDoc.below);
+          _putLast = (spot, after);
+          if (file.kind == BlockKind.file && FileRules.kindOf(file.mime) == BlockKind.image) {
+            _tell('This picture went in unchanged, as a file. It may hold the place where it was taken.');
+          }
+        } on FileProblem catch (p) {
+          _tell(p.message);
+        } on LimitProblem catch (p) {
+          _tell(p.message);
+        } on Object catch (e) {
+          debugPrint('KeepFlow: a file was not added (${e.runtimeType})');
+          _tell('It could not be added. Try again.');
+        }
+        if (kept != null) await _app.notes.files.remove(kept);
+        _adding--;
+        if (_alive) setState(() {});
+      }
+    });
+  }
+
+  void _place(NoteDoc doc, String block, String kind, (String, int) at) {
+    var i = doc.indexOf(at.$1);
+    var offset = at.$2;
+    if (i < 0) (i, offset) = (doc.blocks.length - 1, NoteDoc.below);
+    final put = doc.insertAttached(i, offset, id: block, kind: kind);
+    _typed = true;
+    if (!_alive) return;
+    _undoLine = null;
+    final next = doc.blocks[put + 1].id;
+    final typing = _focused != null && _focused != NoteDoc.titleFocus;
+    _syncFields();
+    _changed(structure: true);
+    if (typing) {
+      // Someone who went on typing in another line stays there.
+      if (_focused == at.$1 || _focused == next) _focusAt(Caret(put + 1, 0));
+    } else {
+      _last = next;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _alive ? _fields[block]?.place : null;
+        if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.3));
+      });
+    }
+  }
+
+  void _removeFile(String block) {
+    final doc = _doc!;
+    final i = doc.indexOf(block);
+    if (i < 0) return;
+    final what = switch (doc.blocks[i].kind) {
+      BlockKind.image => 'Picture',
+      BlockKind.video => 'Video',
+      _ => 'File',
+    };
+    final gone = doc.removeWhere({block});
+    _syncFields();
+    _changed(structure: true);
+    _undoable('$what removed', (d) => d.bringBack(gone));
+  }
+
+  /// The viewer at the picture or video of [block], with the note's others beside it.
+  Future<void> _view(String block) async {
+    final files = _files;
+    final doc = _doc;
+    if (files == null || doc == null) return;
+    final shown = [
+      for (final b in doc.blocks)
+        if (b.kind != BlockKind.file)
+          if (_attached[b.id] case final f?) (f, b.text),
+    ];
+    final start = shown.indexWhere((s) => s.$1.blockId == block);
+    if (start < 0 || !await loadPart(context, viewerPart) || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => fileViewer(files, shown, start)));
+    // Esc closes the note next.
+    if (_alive) _noteFocus.requestFocus();
+  }
+
+  /// Whether [at] on the page is over this note.
+  bool _over(Offset at) {
+    final box = _alive ? context.findRenderObject() as RenderBox? : null;
+    return box != null && box.attached && (Offset.zero & box.size).contains(box.globalToLocal(at));
+  }
+
+  /// A file dragged over the page from outside it: the line shows where it would go.
+  void _overFile(Offset? at) {
+    if (!_alive) return;
+    if (at == null || !_mayAdd || !_over(at)) {
+      if (_dropAt != null) setState(() => _dropAt = null);
+      return;
+    }
+    _dragScroll(at);
+    for (final id in _shownIds()) {
+      final box = _fields[id]?.place?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      if (box.globalToLocal(at).dy <= box.size.height) return _overDrop(id, at);
+    }
+    final last = _shownIds().lastOrNull;
+    if (last != null && _dropAt != (last, true)) setState(() => _dropAt = (last, true));
   }
 
   // ------------------------------------------------------------------ finding
@@ -1719,7 +1997,7 @@ class _NoteEditorState extends State<NoteEditor> {
   }
 
   void _overDrop(String onto, Offset at) {
-    final box = _fields[onto]?.key.currentContext?.findRenderObject() as RenderBox?;
+    final box = _fields[onto]?.place?.findRenderObject() as RenderBox?;
     if (box == null || !box.attached) return;
     final below = box.globalToLocal(at).dy > box.size.height / 2;
     if (_dropAt != (onto, below)) setState(() => _dropAt = (onto, below));
@@ -1783,6 +2061,7 @@ class _NoteEditorState extends State<NoteEditor> {
       LogicalKeyboardKey.keyC => _colour,
       LogicalKeyboardKey.keyM => _move,
       LogicalKeyboardKey.keyA => _archive,
+      LogicalKeyboardKey.keyI when _mayAdd => () async => _pickFiles(),
       LogicalKeyboardKey.delete => _delete,
       _ => null,
     };
@@ -1835,10 +2114,8 @@ class _NoteEditorState extends State<NoteEditor> {
           r,
           ink: ink,
           // One that rang opens the list, with Done and Snooze.
-          onTap: () => _remind(
-            blockId: r.blockId,
-            edit: _app.canChangeReminder(r) && !r.overdue(DateTime.now()) ? r : null,
-          ),
+          onTap: () =>
+              _remind(blockId: r.blockId, edit: _app.canChangeReminder(r) && !r.overdue(DateTime.now()) ? r : null),
         ),
     ],
   );
@@ -2265,8 +2542,15 @@ class _NoteEditorState extends State<NoteEditor> {
                 textCapitalization: TextCapitalization.sentences,
                 textDirection: directionOf(v.text, inherited),
                 style: style,
+                contentInsertionConfiguration: _files == null || _readOnly
+                    ? null
+                    : ContentInsertionConfiguration(onContentInserted: _fromKeyboard),
                 decoration: plain(
-                  shownCount == 1 && doc.blocks.length == 1 && !_readOnly ? (b.isItem ? 'List item' : 'Note') : null,
+                  b.isAttached && !_readOnly
+                      ? 'Caption'
+                      : shownCount == 1 && doc.blocks.length == 1 && !_readOnly
+                      ? (b.isItem ? 'List item' : 'Note')
+                      : null,
                 ),
                 contextMenuBuilder: (context, state) => _menu(f, state),
                 onChanged: (text) => _onText(f.id, text),
@@ -2276,26 +2560,49 @@ class _NoteEditorState extends State<NoteEditor> {
           ),
         ),
       );
-      final line = _Line(
-        key: ValueKey(b.id),
-        id: b.id,
-        item: b.isItem,
-        lead: lead,
-        checked: b.checked,
-        depth: r.depth,
-        readOnly: _readOnly,
-        touch: touch,
-        focus: f.focus,
-        ink: swatch?.ink ?? scheme.primary,
-        muted: hint,
-        field: field,
-        reminders: _canRemind && (_reminders[b.id]?.isNotEmpty ?? false) ? _chips(_reminders[b.id]!, swatch?.ink) : null,
-        onRemind: _canRemind ? () => _remind(blockId: b.id) : null,
-        onTick: () => _tick(doc.indexOf(b.id)),
-        onRemove: () => _removeItem(doc.indexOf(b.id)),
-        onDragUpdate: _dragScroll,
-        onDragEnd: () => setState(() => _dropAt = null),
-      );
+      final line = b.isAttached
+          ? KeyedSubtree(
+              key: f.box,
+              child: FileBlock(
+                key: ValueKey(b.id),
+                file: _attached[b.id],
+                kind: b.kind,
+                files: _files,
+                caption: field,
+                id: b.id,
+                readOnly: _readOnly,
+                touch: touch,
+                focus: f.focus,
+                ink: swatch?.ink ?? scheme.primary,
+                muted: hint,
+                onView: () => unawaited(_view(b.id)),
+                onRemove: () => _removeFile(b.id),
+                onDragUpdate: _dragScroll,
+                onDragEnd: () => setState(() => _dropAt = null),
+              ),
+            )
+          : _Line(
+              key: ValueKey(b.id),
+              id: b.id,
+              item: b.isItem,
+              lead: lead,
+              checked: b.checked,
+              depth: r.depth,
+              readOnly: _readOnly,
+              touch: touch,
+              focus: f.focus,
+              ink: swatch?.ink ?? scheme.primary,
+              muted: hint,
+              field: field,
+              reminders: _canRemind && (_reminders[b.id]?.isNotEmpty ?? false)
+                  ? _chips(_reminders[b.id]!, swatch?.ink)
+                  : null,
+              onRemind: _canRemind ? () => _remind(blockId: b.id) : null,
+              onTick: () => _tick(doc.indexOf(b.id)),
+              onRemove: () => _removeItem(doc.indexOf(b.id)),
+              onDragUpdate: _dragScroll,
+              onDragEnd: () => setState(() => _dropAt = null),
+            );
       final drop = _dropAt;
       lines.add(
         DragTarget<String>(
@@ -2346,6 +2653,8 @@ class _NoteEditorState extends State<NoteEditor> {
           final box = _fields[last.id]?.key.currentContext?.findRenderObject() as RenderBox?;
           if (box == null || !box.attached) return;
           if (d.globalPosition.dy > box.localToGlobal(Offset(0, box.size.height)).dy) {
+            // Under a picture the next line is a line of text, not its caption.
+            if (last.isAttached) return _newLastLine();
             _focusAt(Caret(shown.last, last.text.length));
           }
         },
@@ -2370,6 +2679,23 @@ class _NoteEditorState extends State<NoteEditor> {
                       ),
                     const SizedBox(height: 8),
                     ...lines,
+                    if (_adding > 0)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Row(
+                          children: [
+                            SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: swatch?.ink),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              _adding == 1 ? 'Adding' : 'Adding $_adding',
+                              style: t.labelLarge?.copyWith(color: hint),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -2407,6 +2733,7 @@ class _NoteEditorState extends State<NoteEditor> {
     final mode = _noteMode;
     final (ticked, items) = doc.tally;
     final phone = context.isPhone;
+    final touch = phone || !isDesktopLike;
     final scheme = Theme.of(context).colorScheme;
     final kinds = {for (final k in target) doc.blocks[k].kind};
     final f = _last == null ? null : _fields[_last];
@@ -2501,6 +2828,21 @@ class _NoteEditorState extends State<NoteEditor> {
                   one == null ? null : () => _moveLine(one, up: false),
                 ),
               ];
+              final add = PopupMenuButton<void Function()>(
+                tooltip: 'Add a picture, a video or a file',
+                enabled: _mayAdd,
+                icon: const Icon(Icons.attach_file_rounded),
+                onSelected: (act) => act(),
+                itemBuilder: (context) => [
+                  if (_hasCamera) ...[
+                    act(() => _pickPicture(camera: true), true, Icons.photo_camera_outlined, 'Take a picture'),
+                    act(() => _pickVideo(camera: true), true, Icons.videocam_outlined, 'Record a video'),
+                  ],
+                  act(_pickPicture, true, Icons.image_outlined, 'Pictures'),
+                  act(_pickVideo, true, Icons.movie_outlined, 'Videos'),
+                  act(_pickFiles, true, Icons.insert_drive_file_outlined, 'Files${touch ? '' : ' (${NoteKeys.file})'}'),
+                ],
+              );
               final menu = PopupMenuButton<void Function()>(
                 tooltip: 'List options',
                 icon: const Icon(Icons.checklist_rounded),
@@ -2532,7 +2874,7 @@ class _NoteEditorState extends State<NoteEditor> {
               );
               // At the top it wraps onto a second row when the note is narrow; above a phone's keyboard it scrolls.
               if (top) {
-                return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [...groups, gap, menu]);
+                return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [...groups, gap, add, menu]);
               }
               return Row(
                 children: [
@@ -2542,6 +2884,7 @@ class _NoteEditorState extends State<NoteEditor> {
                       child: Row(children: groups),
                     ),
                   ),
+                  add,
                   menu,
                 ],
               );
@@ -2580,7 +2923,6 @@ class _NoteEditorState extends State<NoteEditor> {
       ),
     );
   }
-
 }
 
 class _Banner extends StatelessWidget {

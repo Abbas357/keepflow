@@ -1,11 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keepflow/data/db/app_database.dart';
+import 'package:keepflow/data/files/file_store_io.dart';
 import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
+import 'package:keepflow/services/files.dart';
 import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
@@ -29,7 +34,15 @@ class _FakeCloud {
     'notes': {},
     'note_blocks': {},
     'reminders': {},
+    'note_files': {},
   };
+
+  /// The bucket, and uploads begun in parts: who began each, its path, its length and what has come.
+  final stored = <String, Uint8List>{};
+  final parts = <String, (String, int, BytesBuilder)>{};
+
+  /// Parts of a big upload taken before the connection is cut; null for no cut.
+  int? cutAfter;
   final notified = <List<String>>[];
 
   /// Columns a later migration adds, not run on this cloud yet.
@@ -65,7 +78,7 @@ class _FakeCloud {
         bool edits(Object? account) => const {'owner', 'editor'}.contains(_membership(uid, account)?['role']);
         final parent = switch (table) {
           'notes' => tables['categories']![row['category_id']],
-          'note_blocks' => tables['notes']![row['note_id']],
+          'note_blocks' || 'note_files' => tables['notes']![row['note_id']],
           _ => tables['categories']![row['parent_id']],
         };
         return edits(row['account_id']) &&
@@ -77,7 +90,7 @@ class _FakeCloud {
   void _write(String uid, String table, Map<String, dynamic> row) {
     final old = tables[table]![row['id']];
     final fresh = old == null;
-    final stamped = const {'notes', 'note_blocks', 'reminders'}.contains(table);
+    final stamped = const {'notes', 'note_blocks', 'reminders', 'note_files'}.contains(table);
     // As 0002_notes.sql: the device's changed_at decides, and updated_at is the cloud's own.
     final older =
         stamped && old != null && DateTime.parse(row['changed_at']).isBefore(DateTime.parse(old['changed_at']));
@@ -117,7 +130,70 @@ class _FakeCloud {
     }
   }
 
+  /// As the storage rules of 0005_files.sql: the top category is the first part of the path.
+  Future<void> _storage(HttpRequest req) async {
+    final got = BytesBuilder(copy: false);
+    await req.forEach(got.add);
+    final body = got.takeBytes();
+    final uid = (req.headers.value('authorization') ?? '').replaceFirst('Bearer ', '');
+    final res = req.response;
+    final at = req.uri.pathSegments.skip(2).toList();
+    bool reads(String path) => _membership(uid, path.split('/').first) != null;
+    bool writes(String path) => const {'owner', 'editor'}.contains(_membership(uid, path.split('/').first)?['role']);
+    Future<void> say(int code, [List<int> what = const [], Map<String, String> headers = const {}]) {
+      res.statusCode = code;
+      headers.forEach(res.headers.set);
+      return (res..add(what)).close();
+    }
+
+    if (at.first == 'upload') {
+      if (req.method == 'POST') {
+        final meta = {
+          for (final m in req.headers.value('upload-metadata')!.split(','))
+            m.split(' ').first: utf8.decode(base64Decode(m.split(' ').last)),
+        };
+        final path = meta['objectName']!;
+        if (!writes(path)) return say(403);
+        if (stored.containsKey(path)) return say(409);
+        final id = 'upload-${++_ids}';
+        parts[id] = (path, int.parse(req.headers.value('upload-length')!), BytesBuilder());
+        return say(201, const [], {'location': 'http://elsewhere.example/storage/v1/upload/resumable/$id'});
+      }
+      final part = parts[at.last];
+      if (part == null) return say(404);
+      final (path, length, have) = part;
+      if (req.method == 'PATCH') {
+        if (cutAfter == 0) return say(503);
+        if (cutAfter != null) cutAfter = cutAfter! - 1;
+        if (int.parse(req.headers.value('upload-offset')!) != have.length) return say(409);
+        have.add(body);
+        if (have.length == length) stored[path] = have.toBytes();
+      }
+      return say(req.method == 'HEAD' ? 200 : 204, const [], {'upload-offset': '${have.length}'});
+    }
+    if (req.method == 'DELETE') {
+      final gone = [for (final p in jsonDecode(utf8.decode(body))['prefixes'] as List) if (writes('$p')) '$p'];
+      gone.forEach(stored.remove);
+      res.headers.contentType = ContentType.json;
+      return say(200, utf8.encode('[]'));
+    }
+    if (req.method == 'GET') {
+      final path = at.skip(3).join('/');
+      return reads(path) && stored.containsKey(path) ? say(200, stored[path]!) : say(400, utf8.encode('{}'));
+    }
+    final path = at.skip(2).join('/');
+    if (!writes(path)) return say(403, utf8.encode('{"message": "row-level security"}'));
+    // The file is the last part of the form.
+    final text = latin1.decode(body);
+    final end = text.lastIndexOf('\r\n--', text.length - 5);
+    final start = text.lastIndexOf('content-disposition', end);
+    stored[path] = body.sublist(text.indexOf('\r\n\r\n', start) + 4, end);
+    res.headers.contentType = ContentType.json;
+    return say(200, utf8.encode('{"Key": "notes/$path"}'));
+  }
+
   Future<void> answer(HttpRequest req) async {
+    if (req.uri.pathSegments.first == 'storage') return _storage(req);
     final body = await utf8.decoder.bind(req).join();
     final uid = (req.headers.value('authorization') ?? '').replaceFirst('Bearer ', '');
     final segments = req.uri.pathSegments;
@@ -249,7 +325,8 @@ class _Prefs implements SharedPreferences {
 
 class _Device {
   final AppController app;
-  _Device(this.app);
+  final Files files;
+  _Device(this.app, this.files);
 
   static Future<_Device> open() async {
     final settings = SettingsController(_Prefs());
@@ -261,7 +338,10 @@ class _Device {
     addTearDown(db.close);
     final app = AppController(AppRepository(db, Actor(settings.userId, 'Someone')), settings);
     await app.load();
-    return _Device(app);
+    final files = Files(app, store: () async => FolderFileStore(Directory('${folder.path}/files')));
+    addTearDown(files.dispose);
+    await files.start();
+    return _Device(app, files);
   }
 
   /// Signs [uid] in on this device and syncs once; the caller disposes it before the other person signs in.
@@ -283,7 +363,7 @@ class _Device {
         },
       }),
     );
-    final sync = _Sync(app, app.settings);
+    final sync = _Sync(app, app.settings, files: files);
     await sync.start();
     return sync;
   }
@@ -315,7 +395,7 @@ class _Device {
 }
 
 class _Sync extends CloudSync {
-  _Sync(super.app, super.settings);
+  _Sync(super.app, super.settings, {super.files});
 
   @override
   bool get available => true;
@@ -704,6 +784,90 @@ void main() {
 
     sync = await laptop.signIn(_sara);
     expect((await laptop.app.reminders.active()).single.reminder.userId, _sara);
+    sync.dispose();
+  });
+
+  test('a picture, a 30 MB video and a sheet reach a second person whole and in place; a viewer cannot write', () async {
+    Uint8List noise(int length, int seed) {
+      final r = Random(seed);
+      final words = Uint32List(length ~/ 4);
+      for (var i = 0; i < words.length; i++) {
+        words[i] = r.nextInt(1 << 32);
+      }
+      return words.buffer.asUint8List();
+    }
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 400 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(done(), isTrue);
+    }
+
+    final phone = await _Device.open();
+    var sync = await phone.signIn(_ali);
+    final work = await phone.app.addCategory(const Place.home(), name: 'Work');
+    await phone.app.repo.inviteByEmail(accountId: work.accountId!, email: 'sara@example.com', role: AccountRole.viewer);
+    final doc = NoteDoc.fresh(id: AppRepository.newId(), accountId: work.accountId!, newId: AppRepository.newId)
+      ..setTitle('Trip')
+      ..paste(0, 0, 0, 'one\ntwo\nthree');
+    await phone.app.saveDoc(doc.takeSave()!);
+
+    final film = noise(30 * 1024 * 1024, 1);
+    final sheet = noise(2 * 1024 * 1024, 2);
+    final made = <NoteFile>[];
+    for (final (name, bytes, at) in [('film.mp4', film, 1), ('Costs.xlsx', sheet, 2)]) {
+      final block = AppRepository.newId();
+      final ready = await Files.prepareBytes(bytes, name: name);
+      final f = await phone.files.keep(ready, accountId: doc.accountId, noteId: doc.id, blockId: block);
+      await phone.edit(doc.id, (d) => d.insertAttached(at, d.blocks[at].text.length, id: block, kind: f.kind));
+      made.add(f);
+    }
+    expect((await phone.app.notes.files.find(made[0].id))!.inCloud, isFalse);
+
+    // The connection goes after two parts of five; the next try sends only what is missing.
+    cloud.cutAfter = 2;
+    await sync.sync();
+    await until(() => phone.files.waiting == 1 && !phone.files.isSending(made[0].id));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final half = (await phone.app.notes.files.uploads()).single;
+    expect((half.id, half.tries, half.session != null), (made[0].id, 1, true));
+    cloud.cutAfter = null;
+    phone.files.offline();
+    await sync.sync();
+    await until(() => phone.files.waiting == 0);
+    expect(cloud.parts, hasLength(1));
+    expect(listEquals(cloud.stored[made[0].path]!, film), isTrue);
+    await sync.sync();
+    expect(cloud.tables['note_files']!.values.every((r) => r['uploaded_at'] != null), isTrue);
+    sync.dispose();
+
+    final laptop = await _Device.open();
+    sync = await laptop.signIn(_sara);
+    await sync.acceptInvitation(sync.invitations.single);
+    expect([for (final b in await laptop.app.notes.blocks(doc.id)) b.kind], ['text', 'text', 'video', 'file', 'text']);
+    await until(() => laptop.files.isHere(made[1].id));
+    expect(laptop.files.isHere(made[0].id), isFalse);
+    await laptop.files.fetch((await laptop.app.notes.files.find(made[0].id))!);
+    expect(listEquals((await laptop.files.read(made[0].id))!, film), isTrue);
+    expect(listEquals((await laptop.files.read(made[1].id))!, sheet), isTrue);
+
+    // The bucket keeps a viewer's hands off, whatever their app asks.
+    await sync.fileCloud.remove([made[0].path]);
+    expect(cloud.stored, hasLength(2));
+    await expectLater(
+      sync.fileCloud.put(made[0].path, bytes: 4, mime: 'a/b', read: (_, _) async => Uint8List(4)),
+      throwsA(isA<StorageException>()),
+    );
+
+    await sync.signOut();
+    expect((laptop.files.isHere(made[0].id), laptop.files.isHere(made[1].id)), (false, false));
+    sync.dispose();
+
+    sync = await phone.signIn(_ali);
+    await phone.app.deleteNoteForever((await phone.app.notes.note(doc.id))!);
+    await sync.sync();
+    await until(() => cloud.stored.isEmpty);
     sync.dispose();
   });
 }

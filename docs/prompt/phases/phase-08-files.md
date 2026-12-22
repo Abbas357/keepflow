@@ -94,24 +94,25 @@ the dev dependencies to the main ones if the phase needs it.
 
 ## Acceptance criteria
 
-- [ ] A picture put between the second and third lines is there, in that place, after a
+- [x] A picture put between the second and third lines is there, in that place, after a
       restart and on a second device.
-- [ ] A 30 MB video and a 2 MB `.xlsx` added to a note are there, in place, after a restart
+- [x] A 30 MB video and a 2 MB `.xlsx` added to a note are there, in place, after a restart
       and on a second device, and each is byte for byte what was put in (a checksum agrees).
-- [ ] With no connection a picture, a video and a file can be added and opened; they upload
+- [x] With no connection a picture, a video and a file can be added and opened; they upload
       by themselves later, also after the app was closed in between.
-- [ ] A 12 megapixel photo is stored with its longest side at 2,048 px, upright, and with no
+- [x] A 12 megapixel photo is stored with its longest side at 2,048 px, upright, and with no
       place data.
-- [ ] A file of 51 MB is refused with a message that names the limit, and nothing of it is
+- [x] A file of 51 MB is refused with a message that names the limit, and nothing of it is
       left on the device or in the queue.
-- [ ] No file's bytes are in a table row or in the outbox.
+- [x] No file's bytes are in a table row or in the outbox.
 - [ ] A video plays on Android and on the web. An `.xlsx` opens in the phone's own app and
-      downloads on the web (a real phone is the user's to try).
-- [ ] A member of another top category cannot read the file, by the storage rules.
-- [ ] A viewer sees and opens them and cannot add or remove one.
-- [ ] Deleting a note forever removes its files from the cloud.
-- [ ] Tests cover the upload queue, the storage paths, the size limit, what is fetched by
+      downloads on the web (a real phone is the user's to try). *(Both tried on the web; on
+      Android neither, for want of a phone and an Android SDK.)*
+- [x] A member of another top category cannot read the file, by the storage rules.
+- [x] A viewer sees and opens them and cannot add or remove one.
+- [x] Deleting a note forever removes its files from the cloud.
+- [x] Tests cover the upload queue, the storage paths, the size limit, what is fetched by
       itself and what waits, the sweep, and the database upgrade; the storage rules are
       tried as `rules.md`, "Trying a migration", says, as far as the stub allows, and the
       rest is listed as open.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

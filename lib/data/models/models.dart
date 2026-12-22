@@ -317,12 +317,19 @@ abstract final class BlockKind {
   static const bullet = 'bullet';
   static const number = 'number';
 
+  /// A picture, a video or a file: its `text` is the caption, and a row of `note_files` says what it is.
+  static const image = 'image';
+  static const video = 'video';
+  static const file = 'file';
+
   static const maxIndent = 3;
 
   static const _words = {text, h1, h2, check, bullet, number};
 
   /// Kinds that hold only their words, so one with none is empty.
   static bool wordsOnly(String kind) => _words.contains(kind);
+
+  static bool attached(String kind) => kind == image || kind == video || kind == file;
 
   /// Lines of a list, which take an `indent` (0 to [maxIndent]): items, bullets and numbered lines.
   static bool listed(String kind) => kind == check || kind == bullet || kind == number;
@@ -412,6 +419,82 @@ class Block {
     'created_at': createdAt,
     'updated_at': updatedAt,
     'deleted_at': deletedAt,
+  };
+}
+
+/// The facts about a picture, a video or a file in a note. Its bytes are never here: they are a file of their own on
+/// the device (`FileStore`) and in cloud storage at [path].
+class NoteFile {
+  final String id;
+  final String accountId;
+  final String noteId;
+  final String blockId;
+
+  /// [BlockKind.image], [BlockKind.video] or [BlockKind.file].
+  final String kind;
+  final String name;
+  final String path;
+  final String mime;
+  final int bytes;
+  final int? width;
+  final int? height;
+  final int? durationMs;
+
+  /// Null until its bytes are in the cloud.
+  final DateTime? uploadedAt;
+
+  const NoteFile({
+    required this.id,
+    required this.accountId,
+    required this.noteId,
+    required this.blockId,
+    required this.kind,
+    required this.name,
+    required this.path,
+    required this.mime,
+    required this.bytes,
+    this.width,
+    this.height,
+    this.durationMs,
+    this.uploadedAt,
+  });
+
+  bool get inCloud => uploadedAt != null && path.isNotEmpty;
+  bool get isPicture => kind == BlockKind.image;
+
+  /// Width over height; null where it is not known.
+  double? get shape => (width ?? 0) > 0 && (height ?? 0) > 0 ? width! / height! : null;
+
+  factory NoteFile.fromRow(Map<String, Object?> r) => NoteFile(
+    id: r['id'] as String,
+    accountId: r['account_id'] as String,
+    noteId: r['note_id'] as String,
+    blockId: r['block_id'] as String,
+    kind: r['kind'] as String? ?? BlockKind.file,
+    name: r['name'] as String? ?? '',
+    path: r['path'] as String? ?? '',
+    mime: r['mime'] as String? ?? '',
+    bytes: (r['bytes'] as num? ?? 0).toInt(),
+    width: (r['width'] as num?)?.toInt(),
+    height: (r['height'] as num?)?.toInt(),
+    durationMs: (r['duration_ms'] as num?)?.toInt(),
+    uploadedAt: r['uploaded_at'] == null ? null : fromIso(r['uploaded_at'] as String),
+  );
+
+  Map<String, Object?> toRow() => {
+    'id': id,
+    'account_id': accountId,
+    'note_id': noteId,
+    'block_id': blockId,
+    'kind': kind,
+    'name': name,
+    'path': path,
+    'mime': mime,
+    'bytes': bytes,
+    'width': width,
+    'height': height,
+    'duration_ms': durationMs,
+    'uploaded_at': uploadedAt == null ? null : toIso(uploadedAt!),
   };
 }
 
@@ -547,7 +630,22 @@ class NoteItem {
   final Reminder? reminder;
   final int reminders;
 
-  const NoteItem(this.note, this.lines, {this.items = 0, this.ticked = 0, this.reminder, this.reminders = 0});
+  /// Its first picture, how many it has, and how many videos and files.
+  final NoteFile? cover;
+  final int pictures;
+  final int attached;
+
+  const NoteItem(
+    this.note,
+    this.lines, {
+    this.items = 0,
+    this.ticked = 0,
+    this.reminder,
+    this.reminders = 0,
+    this.cover,
+    this.pictures = 0,
+    this.attached = 0,
+  });
 }
 
 /// One page of a list of notes, and how many there are in all.

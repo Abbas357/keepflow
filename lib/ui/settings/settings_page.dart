@@ -6,6 +6,7 @@ import '../../core/routing/app_router.dart';
 import '../../core/config/brand.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cloud_sync.dart';
+import '../../services/files.dart';
 import '../../services/install_report.dart';
 import '../../services/notifier.dart';
 import '../../state/app_controller.dart';
@@ -29,8 +30,10 @@ class SettingsPage extends StatelessWidget {
       message: 'Every category and everything in it is erased from this device. This cannot be undone.',
       confirmLabel: 'Erase everything',
     );
-    if (!ok) return;
+    if (!ok || !context.mounted) return;
+    final files = context.read<Files?>();
     await app.repo.wipe();
+    await files?.wipe();
     await app.settings.clearSearches();
     await app.reload();
     if (context.mounted) toast(context, 'Everything on this device was erased');
@@ -157,6 +160,18 @@ class SettingsPage extends StatelessWidget {
                 ),
               ],
             ),
+          _Group(
+            title: 'Pictures, videos and files',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.sd_storage_outlined),
+                title: const Text('Room for files'),
+                subtitle: const Text('What they take on this device and in the cloud'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push(Routes.room),
+              ),
+            ],
+          ),
           _Group(
             title: 'Usage statistics',
             children: [

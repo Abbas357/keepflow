@@ -80,8 +80,8 @@ that the user has not approved yet.
 | 5 Order and many at once | `phase-05-order.md` | Done (2026-12-21) | |
 | 6 Search | `phase-06-search.md` | Done (2026-12-22) | |
 | 7 Reminders | `phase-07-reminders.md` | Done (2026-12-22) | |
-| 8 Images, video and files | `phase-08-files.md` | Next | |
-| 9 History and undo | `phase-09-history.md` | Not started | Decision 16 |
+| 8 Images, video and files | `phase-08-files.md` | Done (2026-12-22) | |
+| 9 History and undo | `phase-09-history.md` | Next | Decision 16 |
 | 10 Working together | `phase-10-together.md` | Not started | Decision 19 |
 | 11 Lock | `phase-11-lock.md` | Not started | Decision 20 |
 | 12 Import and export | `phase-12-import-export.md` | Not started | Decision 21 |

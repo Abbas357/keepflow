@@ -15,6 +15,23 @@ class Fmt {
   static String time(DateTime d) => _time.format(d);
   static String stamp(DateTime d) => _stamp.format(d);
 
+  /// "3.4 MB": 1,024 of each to the next, as the 50 MB limit counts.
+  static String size(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    final kb = bytes / 1024;
+    if (kb < 1000) return '${kb.round()} KB';
+    final mb = kb / 1024;
+    if (mb < 1000) return '${mb < 10 ? mb.toStringAsFixed(1) : mb.round()} MB';
+    return '${(mb / 1024).toStringAsFixed(1)} GB';
+  }
+
+  /// "0:07", "12:30", "1:02:05".
+  static String length(int ms) {
+    final s = (ms / 1000).round();
+    final two = (s % 60).toString().padLeft(2, '0');
+    return s < 3600 ? '${s ~/ 60}:$two' : '${s ~/ 3600}:${(s ~/ 60 % 60).toString().padLeft(2, '0')}:$two';
+  }
+
   static final _dayMonth = DateFormat('d MMM');
 
   /// The time today, the day this year, else the day and year: short enough for the foot of a card.

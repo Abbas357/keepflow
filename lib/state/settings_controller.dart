@@ -251,6 +251,12 @@ class SettingsController extends ChangeNotifier {
   Future<void> setNoteDraft(String noteId, String? json) =>
       json == null ? _prefs.remove('$_kDraft$noteId') : _prefs.setString('$_kDraft$noteId', json);
 
+  /// The note a camera or a picker was opened for, kept in case Android stops the app meanwhile.
+  static const _kPickingFor = 'picking_for';
+  String? get pickingFor => _prefs.getString(_kPickingFor);
+  Future<void> setPickingFor(String? noteId) =>
+      noteId == null ? _prefs.remove(_kPickingFor) : _prefs.setString(_kPickingFor, noteId);
+
   static const _kSidebarWidth = 'sidebar_width';
   static const _kSidebarCollapsed = 'sidebar_collapsed';
 

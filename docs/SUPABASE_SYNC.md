@@ -15,7 +15,9 @@ and nothing is sent anywhere.
  |            |  SQL              |   upsert     | Postgres                     |
  |            v                   | -----------> |  accounts, account_members,  |
  |   local SQLite (always)        |              |  categories, notes,          |
- |                                |              |  note_blocks                 |
+ |                                |              |  note_blocks, reminders,     |
+ |                                |              |  note_files                  |
+ |                                |              | Storage: bucket notes        |
  |     triggers -> sync_outbox    |   select     |  RLS: owner/editor/viewer    |
  |            ^                   | <----------- |  updated_at stamped on write |
  |            |  CloudSync        |   realtime   |                              |
@@ -35,8 +37,9 @@ Flow's. Do these once, in order.
    safe (the app never needs it). The free tier is enough.
 2. **Run the migrations, in order.** SQL editor, New query: paste all of
    `supabase/migrations/0001_shell.sql` and Run, then the same with
-   `supabase/migrations/0002_notes.sql`, `supabase/migrations/0003_checklists.sql` and
-   `supabase/migrations/0004_reminders.sql`. Each is safe to run again. With the Supabase CLI
+   `supabase/migrations/0002_notes.sql`, `supabase/migrations/0003_checklists.sql`,
+   `supabase/migrations/0004_reminders.sql` and `supabase/migrations/0005_files.sql`. The last
+   one also makes the storage bucket. Each is safe to run again. With the Supabase CLI
    instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
    make a project for KeepFlow, then APIs and Services:
@@ -198,6 +201,31 @@ every device gets the same next time.
   snooze of one for everyone is kept on the device that snoozed.
 * **Before 0004 is run** reminders work on each device and wait there; everything else syncs.
 
+## Pictures, videos and files (`0005_files.sql`)
+
+A picture, a video or a file is a line of kind `image`, `video` or `file` whose `text` is the
+caption, and one row of `note_files` with the facts about it: name, type, size, shape, length,
+`path` and `uploaded_at` (empty until its bytes are in the cloud). The bytes are never in a row.
+
+* **The bucket.** `notes`, private, made by the migration. A path is
+  `<account_id>/<note_id>/<file id>`. The rules read the top category from its first part:
+  members read, the owner and editors add and remove, nobody changes a stored file. A path of any
+  other shape is refused, and a `note_files` row can only name its own path.
+* **The limit is 50 MB a file.** It is set in the migration (`file_size_limit` of the bucket,
+  52428800) and in the app (`FileRules.maxBytes`, `lib/state/file_rules.dart`): change both
+  together. Storage, Settings in the dashboard has a limit for the whole project as well; on the
+  free plan it is 50 MB and cannot be raised.
+* **Room on the free plan:** 1 GB of files for the project, everyone's together, and 5 GB of
+  downloads a month (plus 5 GB from the cache) for the organization. As of December 2026; see
+  https://supabase.com/pricing. When it is full, uploads wait on the device.
+* **Upload** (`lib/services/files.dart`, `file_cloud.dart`). After a sync, one file at a time.
+  Up to 6 MB in one request; more by Supabase's resumable uploads, in parts of 6 MB, so one cut
+  off goes on where it was. The queue is in `file_uploads`, on the device only.
+* **Download.** Pictures, and files up to 5 MB, by themselves; a bigger one when it is opened.
+* **Removing.** When a note is gone for good, or 30 days after a line was removed, the app of
+  someone who may edit there removes the bytes and empties the row, after a sync.
+* **Before 0005 is run** files work on each device and wait there; everything else syncs.
+
 ## Formatting (no migration)
 
 Formatting needs nothing new in Supabase. A line's kind (`h1`, `h2`, `bullet`, `number`, as
@@ -291,8 +319,17 @@ for it. Both are here.
 `delete_my_account()` runs in one transaction: it removes invitations addressed to the person,
 then the person from `auth.users`, which takes their profile, phones, memberships, QR codes and
 every category they own (with every note in it, for everyone it was shared with). Notes they
-wrote in other people's categories stay there. After the
-server agrees, the app removes everything on the device. If the server cannot be reached,
+wrote in other people's categories stay there. Storage does not remove files with the rows, so
+each category that goes leaves its id and owner in `files_to_clear`, and the app removes its files
+right after the server agrees. If the connection drops at that moment they stay; look for them
+now and then, and remove the folder named after the id (Storage, notes):
+
+```sql
+select distinct c.account_id from public.files_to_clear c
+  join storage.objects o on o.bucket_id = 'notes' and split_part(o.name, '/', 1) = c.account_id::text;
+```
+
+Then the app removes everything on the device. If the server cannot be reached,
 nothing is removed.
 
 ## Usage statistics

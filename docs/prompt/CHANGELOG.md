@@ -697,3 +697,57 @@ without the table. `screenshots_test` adds the `reminders` scene.
 - Android may show a notice a few minutes late (no exact alarm permission is asked for).
 - Done or Snooze pressed with the app closed reaches other devices when the app next opens.
 - A snooze of one for everyone stays on the device it was pressed on.
+
+## Phase 8: Images, video and files (2026-12-22)
+
+**Data.** Version 7: `note_files` (synced, after `baseTables`, waits for `0005_files.sql`), and
+two tables of the device's own: `file_uploads` (the queue, with where a big upload was cut off)
+and `files_let_go` (removed from this device, so not fetched again by itself). The bytes are never
+in a row or a backup.
+
+**Where the bytes are.** On phones and desktops the folder `note_files/` of the app's support
+folder, left out of Android's own backup. On the web **IndexedDB** (`keepflow-files`), as Blobs;
+the browser is asked to keep it for good with the first file. A copy of 512 px for cards beside
+each picture.
+
+**Code later phases can use.**
+- `lib/state/file_rules.dart`: `FileRules`, every limit, path, type and safe name.
+  `lib/state/upload_queue.dart`: the queue as plain code.
+- `lib/services/files.dart`: `Files`. `prepareBytes` (makes a picture smaller), `keep` (row, then
+  bytes; the caller then puts the block in the note), `fetch`, `read`, `address`, `letGo`, `room`.
+  `StoredPicture` shows one. `FileStore` (`lib/data/files/`) and `FileCloud` have stand-ins in tests.
+- `FileRepository` is `app.notes.files`: `ofNote` (by block id), `ofNotes` (for cards).
+- `NoteDoc.insertAttached`, with `NoteDoc.above` and `below`; `DocBlock.isAttached`. Joining,
+  splitting and changing the kind leave such a block whole.
+- `noteToMarkdown` and `noteToPlainText` take the files, to name them.
+- `lib/ui/notes/`: `FileBlock`, `FileViewer` (loaded as a part), `file_actions.dart` (open, save,
+  send). `FileFilter` in search. `Routes.room`.
+
+**New packages:** `image_picker`, `video_player`, `open_filex`, `share_plus` (asked for: Send needs
+it); `image` moved to the main ones. Android asks for no new permission: the media ones
+`open_filex` declares are stripped in the manifest.
+
+**Tests.** `files_test`, one in `cloud_sync_test` (two people, 30 MB, an upload cut off) and one in
+`delete_account_test`. `screenshots_test` adds the `files` scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes (152).
+- The migration on a scratch Postgres, run twice, as owner, editor, viewer, a stranger and signed
+  out, against a stand-in for Supabase's storage tables: 38 checks.
+- The `code-review` skill: 14 findings, all fixed (a failed account deletion losing files, files
+  left behind, a stalled connection stopping uploads, where files go in while one types, cutting
+  lines with a picture, a program under a disguised name, and others).
+- The release build in headless Chromium: a picture, a video and a 30 MB file added, there after a
+  reload, viewed, played, and downloaded byte for byte; paste, drop, 51 MB refused.
+  `main.dart.js` 4,162,533 bytes, up from 3,891,679.
+
+**Left open.**
+- Not tried on a real Android phone, nor built for one: this machine has no Android SDK. So the
+  camera, video, opening a file in another app and Send there are the user's to try.
+- Not tried against the live Supabase: the storage rules, the bucket's limit, resumable uploads, and
+  that a deleted account's app may still remove its files.
+- Paste and drop work in browsers only, not yet in the installed desktop apps (asked: web for now).
+- Windows and Linux have no video player here: a video opens in another app.
+- A moving GIF becomes a still picture. HEIC goes in as an unchanged file, hidden data included,
+  where the browser cannot read it; the app says so.
+- With a screen reader on, Space and Esc do not reach a playing video; its buttons do.

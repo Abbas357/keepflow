@@ -19,6 +19,7 @@ abstract final class NoteKeys {
   static const move = 'Alt+M';
   static const archive = 'Alt+A';
   static const remind = 'Alt+R';
+  static const file = 'Alt+I';
   static const delete = 'Alt+Delete';
   static const close = 'Esc';
 }
@@ -191,8 +192,10 @@ Future<void> moveNote(BuildContext context, Note n) async {
 
 /// The note as Markdown or as plain text, on the clipboard.
 Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) async {
-  final blocks = await context.read<AppController>().notes.blocks(n.id);
-  final text = markdown ? noteToMarkdown(n.title, blocks) : noteToPlainText(n.title, blocks);
+  final notes = context.read<AppController>().notes;
+  final blocks = await notes.blocks(n.id);
+  final files = await notes.files.ofNote(n.id);
+  final text = markdown ? noteToMarkdown(n.title, blocks, files) : noteToPlainText(n.title, blocks, files);
   await Clipboard.setData(ClipboardData(text: text));
   if (context.mounted) toast(context, markdown ? 'Copied as Markdown' : 'Copied as plain text');
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android's own backup holds 25 MB: with pictures and videos in it, nothing at all would be backed up.
+     The folder is the one of lib/data/files/file_store_io.dart. Android 11 and older. -->
+<full-backup-content>
+    <exclude domain="file" path="note_files/"/>
+</full-backup-content>

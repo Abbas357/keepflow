@@ -18,6 +18,7 @@ import 'core/utils/responsive.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/app_repository.dart';
 import 'services/cloud_sync.dart';
+import 'services/files.dart';
 import 'services/install_report.dart';
 import 'services/notifier.dart';
 import 'services/push.dart';
@@ -153,7 +154,8 @@ class _BootAppState extends State<BootApp> {
       final app = AppController(repo, settings);
       await _run(_categories, app.load);
       _slowTimer?.cancel();
-      final cloud = CloudSync(app, settings);
+      final files = Files(app);
+      final cloud = CloudSync(app, settings, files: files);
       if (!mounted) return;
       setState(() {
         _app = MultiProvider(
@@ -161,11 +163,12 @@ class _BootAppState extends State<BootApp> {
             ChangeNotifierProvider.value(value: settings),
             ChangeNotifierProvider.value(value: app),
             ChangeNotifierProvider.value(value: cloud),
+            ChangeNotifierProvider.value(value: files),
           ],
           child: const KeepFlowApp(),
         );
       });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _afterFirstScreen(settings, app, cloud, country));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _afterFirstScreen(settings, app, cloud, files, country));
     } catch (error, stack) {
       _slowTimer?.cancel();
       FlutterError.reportError(
@@ -202,10 +205,12 @@ class _BootAppState extends State<BootApp> {
     SettingsController settings,
     AppController app,
     CloudSync cloud,
+    Files files,
     Future<void>? country,
   ) async {
     pageMark('keepflow-ready');
     unawaited(app.prepareSearch());
+    unawaited(files.start());
     if (!widget.cloud) return;
     unawaited(_loadItalic());
     // Sync registers the phone for pushes, so Firebase comes before it.
