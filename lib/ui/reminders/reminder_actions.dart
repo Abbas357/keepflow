@@ -31,12 +31,24 @@ String repeatText(Repeat r) => switch (r.kind) {
   RepeatKind.weeks => r.every == 1 ? 'Every week' : 'Every ${r.every} weeks',
 };
 
+/// Where a repeat's days and time are read, when the clock there differs from here: "09:00 AM in Karachi".
+String? otherZone(Reminder r) {
+  final there = r.zoneClock.read(r.at);
+  final here = r.at.toLocal();
+  if (r.repeat == null || there.hour == here.hour && there.minute == here.minute && there.day == here.day) return null;
+  final minutes = r.minutes;
+  return '${Fmt.time(DateTime(2026, 1, 1, 0, minutes))} in ${zonePlace(r.zone!)}';
+}
+
+String zonePlace(String zone) => zone.split('/').last.replaceAll('_', ' ');
+
 /// How it repeats and whom it rings for; empty for a single one of one's own.
 String reminderNotes(Reminder r) {
   final rule = Repeat.parse(r.repeat);
   final until = r.until == null ? null : DateTime.tryParse(r.until!);
   return [
-    if (rule != null) '${repeatText(rule)}${until == null ? '' : ' until ${Fmt.dayShort(until)}'}',
+    if (rule != null)
+      '${repeatText(rule)}${until == null ? '' : ' until ${Fmt.dayShort(until)}'}${otherZone(r) == null ? '' : ' (${otherZone(r)})'}',
     if (r.snoozedUntil != null && r.doneAt == null) 'Snoozed',
     if (r.forEveryone) 'For everyone',
   ].join('  ·  ');
@@ -45,7 +57,7 @@ String reminderNotes(Reminder r) {
 Future<void> markDone(BuildContext context, Reminder r) async {
   final app = context.read<AppController>();
   final messenger = ScaffoldMessenger.of(context);
-  final before = await app.doneReminder(r.id);
+  final before = await app.doneReminder(r.id, rang: r.at);
   if (before == null) return;
   final now = await app.reminders.find(r.id);
   final next = now?.doneAt == null ? now : null;

@@ -127,6 +127,7 @@ class Notifier {
         priority: Priority.high,
         category: AndroidNotificationCategory.reminder,
         color: const Color(0xFF006B3C),
+        timeoutAfter: ring.lasts?.inMilliseconds,
         actions: [for (final (id, label) in buttons) AndroidNotificationAction(id, label)],
       ),
       web: WebNotificationDetails(
@@ -191,7 +192,7 @@ class Notifier {
         title: ring.title,
         body: ring.body,
         notificationDetails: _reminder(ring),
-        payload: ring.toJson(),
+        payload: ring.toJson(words: !kIsWeb),
       );
       return true;
     } catch (_) {

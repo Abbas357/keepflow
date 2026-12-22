@@ -10,12 +10,21 @@ import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/reminder_times.dart';
 import 'package:keepflow/state/search.dart';
 import 'package:keepflow/state/settings_controller.dart';
+import 'package:keepflow/state/zones.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
-Reminder _reminder(DateTime at, {Repeat? repeat, String? until, DateTime? snoozed}) => Reminder(
+Reminder _reminder(
+  DateTime at, {
+  Repeat? repeat,
+  String? until,
+  DateTime? snoozed,
+  DateTime? snoozedAt,
+  String? clock,
+  String? zone,
+}) => Reminder(
   id: 'r',
   accountId: 'a',
   noteId: 'n',
@@ -24,6 +33,9 @@ Reminder _reminder(DateTime at, {Repeat? repeat, String? until, DateTime? snooze
   repeat: repeat?.text,
   until: until,
   snoozedUntil: snoozed,
+  snoozedAt: snoozedAt,
+  clock: clock,
+  zone: zone,
   createdAt: at,
 );
 
@@ -92,14 +104,43 @@ void main() {
 
     test('nine in the morning stays nine when the clocks change', () {
       final london = tz.getLocation('Europe/London');
-      DateTime clock(int y, int m, int d, int h, int min) => tz.TZDateTime(london, y, m, d, h, min);
+      final clock = ZoneClock(london);
       for (final (day, before, after) in [(DateTime(2027, 3, 27), 9, 8), (DateTime(2027, 10, 30), 8, 9)]) {
-        final at = clock(day.year, day.month, day.day, 9, 0);
-        final next = Repeat.daily.next(at, at, clock: clock);
-        expect((at.toUtc().hour, next.toUtc().hour), (before, after));
+        final at = clock.on(day.year, day.month, day.day, 9 * 60);
+        final moment = Repeat.daily.next(at, at, clock: clock);
+        final next = clock.read(moment);
+        expect((at.toUtc().hour, moment.toUtc().hour), (before, after));
         expect((next.day, next.hour, next.minute), (day.day + 1, 9, 0));
-        expect(Repeat.weekly([at.weekday]).next(at, at, clock: clock).hour, 9);
+        expect(clock.read(Repeat.weekly([clock.read(at).weekday]).next(at, at, clock: clock)).hour, 9);
       }
+      // 1:30 is skipped on the day the clocks go forward, and is 1:30 again the day after.
+      final skipped = clock.on(2027, 3, 28, 90);
+      expect(clock.read(Repeat.daily.next(skipped, skipped, minutes: 90, clock: clock)), clock.read(clock.on(2027, 3, 29, 90)));
+    });
+
+    test('a repeat set in another time zone keeps the days and the time it was set for there', () async {
+      await Zones.ready(['Asia/Karachi', 'America/New_York']);
+      for (final name in ['Asia/Calcutta', 'Europe/Kiev', 'America/Buenos_Aires', 'Asia/Saigon', 'Asia/Rangoon', 'Asia/Katmandu']) {
+        expect(Zones.clockOf(name).isHere, isFalse, reason: name);
+      }
+      addTearDown(() => Zones.here = null);
+      // Monday 9:00 in Karachi is still Sunday in New York.
+      final at = DateTime.utc(2026, 12, 21, 4).toLocal();
+      final r = _reminder(at, repeat: Repeat.weekly([1]), until: '2026-12-28', clock: '09:00', zone: 'Asia/Karachi');
+      Zones.here = 'America/New_York';
+      expect(r.comingAfter(at), [DateTime.utc(2026, 12, 28, 4).toLocal()]);
+    });
+
+    test('a snooze still to come hides what rang before it, not what rings after', () {
+      final r = _reminder(
+        DateTime(2026, 12, 21, 7),
+        repeat: Repeat.daily,
+        snoozed: DateTime(2026, 12, 22, 8),
+        snoozedAt: DateTime(2026, 12, 21, 7, 5),
+      );
+      expect(r.lastRing(DateTime(2026, 12, 21, 7, 10)), isNull);
+      expect(r.lastRing(DateTime(2026, 12, 22, 7, 10)), DateTime(2026, 12, 22, 7));
+      expect(r.lastRing(DateTime(2026, 12, 22, 8)), DateTime(2026, 12, 22, 8));
     });
 
     test('a snooze rings once more and leaves the repeat; a repeat stops after its last day', () {
@@ -148,6 +189,8 @@ void main() {
       final press = ReminderPress.parse(ReminderPress(ring, ReminderPress.snooze60, monday).toJson())!;
       expect(press.until, DateTime(2026, 12, 21, 10));
       expect(RingData.parse('not ours'), isNull);
+      final bare = ring.toJson(words: false);
+      expect((bare.contains('دودھ'), RingData.parse(bare)!.noteId), (false, 'n'));
     });
   });
 
@@ -242,6 +285,23 @@ void main() {
       // The same notice pressed again on another device does not skip a day.
       expect(await app.doneReminder(daily.id, rang: hourAgo), isNull);
       expect((await app.reminders.active()).single.reminder.at, next.at);
+    });
+
+    test('done counts from when it was pressed, not from when the app heard of it', () async {
+      final (id, _) = await write('Pills');
+      final dayAgo = DateTime(hourAgo.year, hourAgo.month, hourAgo.day - 1, hourAgo.hour);
+      final r = await remind(id, dayAgo, repeat: Repeat.daily);
+      final before = await app.doneReminder(r.id, rang: dayAgo, when: dayAgo.add(const Duration(minutes: 5)));
+      final left = (await app.reminders.active()).single.reminder;
+      expect((before != null, left.at, left.overdue(now)), (true, hourAgo, true));
+    });
+
+    test('changing one that was removed meanwhile sets it anew', () async {
+      final (id, _) = await write('Rent');
+      final r = await remind(id, soon);
+      await app.removeReminder(r);
+      await app.changeReminder(r, ReminderTime(soon.add(const Duration(hours: 1))), everyone: false);
+      expect((await app.reminders.active()).single.reminder.at, soon.add(const Duration(hours: 1)));
     });
 
     test('a snooze is kept in the row, or on this device when the reminder is for everyone', () async {

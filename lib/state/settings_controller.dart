@@ -116,12 +116,13 @@ class SettingsController extends ChangeNotifier {
 
   static const _kSnoozes = 'reminder_snoozes';
 
-  /// This person's snooze of a reminder for everyone, `id|the time it was set for|until`: it is theirs alone, so it
-  /// stays out of the row they all share. Moot once the reminder has another time.
-  DateTime? snoozeOf(String reminderId, DateTime at) {
+  /// This person's snooze of a reminder for everyone, `id|the time it was set for|until|when snoozed`: it is theirs
+  /// alone, so it stays out of the row they all share. Moot once the reminder has another time.
+  Snooze? snoozeOf(String reminderId, DateTime at) {
     final start = '$reminderId|${toIso(at)}|';
     final found = _prefs.getStringList(_kSnoozes)?.where((s) => s.startsWith(start)).firstOrNull;
-    return found == null ? null : fromIso(found.substring(start.length));
+    final parts = found?.substring(start.length).split('|');
+    return parts == null ? null : (until: fromIso(parts.first), at: fromIso(parts.last));
   }
 
   Future<void> setSnooze(String reminderId, DateTime at, DateTime? until) {
@@ -129,21 +130,19 @@ class SettingsController extends ChangeNotifier {
     return _prefs.setStringList(_kSnoozes, [
       for (final s in _prefs.getStringList(_kSnoozes) ?? const <String>[])
         if (!s.startsWith('$reminderId|') && fromIso(s.split('|').last).isAfter(old)) s,
-      if (until != null) '$reminderId|${toIso(at)}|${toIso(until)}',
+      if (until != null) '$reminderId|${toIso(at)}|${toIso(until)}|${isoNow()}',
     ]);
   }
 
   /// Written by a button of a notice while the app was not running (`ReminderPresses`), so read past the copy this
   /// object keeps.
-  Future<List<String>> takePresses() async {
+  Future<Map<String, String>> presses() async {
     await _prefs.reload();
     final keys = [for (final k in _prefs.getKeys()) if (k.startsWith(ReminderPress.key)) k]..sort();
-    final out = [for (final k in keys) ?_prefs.getString(k)];
-    for (final k in keys) {
-      await _prefs.remove(k);
-    }
-    return out;
+    return {for (final k in keys) k: ?_prefs.getString(k)};
   }
+
+  Future<void> forgetPress(String key) => _prefs.remove(key);
 
   static const _kPendingJoin = 'pending_join';
 

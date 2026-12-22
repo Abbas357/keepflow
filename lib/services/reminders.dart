@@ -6,6 +6,7 @@ import '../data/models/models.dart';
 import '../state/app_controller.dart';
 import '../state/reminder_times.dart';
 import '../state/settings_controller.dart';
+import '../state/zones.dart';
 import 'notice_port_io.dart' if (dart.library.js_interop) 'notice_port_web.dart';
 import 'notifier.dart';
 
@@ -29,6 +30,7 @@ class Reminders with WidgetsBindingObserver {
   Timer? _next;
 
   void start() {
+    unawaited(Zones.findHere());
     Notifier.onRing = _onRing;
     onWake(refresh);
     app.addListener(_onChange);
@@ -62,7 +64,7 @@ class Reminders with WidgetsBindingObserver {
     if (press.until case final until?) {
       await app.snoozeReminder(press.ring.reminderId, until, rang: press.ring.at);
     } else if (press.action == ReminderPress.done) {
-      await app.doneReminder(press.ring.reminderId, rang: press.ring.at);
+      await app.doneReminder(press.ring.reminderId, rang: press.ring.at, when: press.when);
     }
   }
 
@@ -89,8 +91,17 @@ class Reminders with WidgetsBindingObserver {
   }
 
   Future<void> _refresh() async {
-    for (final json in await settings.takePresses()) {
-      if (ReminderPress.parse(json) case final press?) await _act(press);
+    // The device may have travelled.
+    await Zones.findHere();
+    final snoozed = <String>{};
+    for (final MapEntry(:key, value: json) in (await settings.presses()).entries) {
+      if (ReminderPress.parse(json) case final press?) {
+        await _act(press);
+        // The phone set this ring itself when the button was pressed.
+        if (press.until case final until?) snoozed.add(press.ring.later(until).key);
+      }
+      // Only now: a press is never lost to an app closed half way.
+      await settings.forgetPress(key);
     }
     final items = await app.reminders.active();
     final now = DateTime.now();
@@ -98,6 +109,7 @@ class Reminders with WidgetsBindingObserver {
     // On this device: shown already, or handed to the phone to show.
     final said = settings.remindersSaid;
     final before = {...said};
+    said.addAll(snoozed);
     final rang = {
       for (final i in items)
         if (i.reminder.lastRing(now) case final at?) ringOf(app, i, at).key: ringOf(app, i, at),
@@ -159,7 +171,7 @@ class Reminders with WidgetsBindingObserver {
   static int _idOf(String key) =>
       RingData(reminderId: key.substring(0, key.indexOf('|')), noteId: '', at: _timeOf(key), title: '', body: '').id;
 
-  static RingData ringOf(AppController app, ReminderItem i, DateTime at) => RingData(
+  static RingData ringOf(AppController app, ReminderItem i, DateTime at, {DateTime? next}) => RingData(
     reminderId: i.reminder.id,
     noteId: i.reminder.noteId,
     blockId: i.reminder.blockId,
@@ -167,6 +179,7 @@ class Reminders with WidgetsBindingObserver {
     title: i.title,
     body: i.under(app.tree.path(app.nearest(i.place)).map((c) => c.name).join(' > ')),
     canDone: app.canChangeReminder(i.reminder),
+    lasts: next?.difference(at),
   );
 
   /// What the phone is to ring, in order. Each reminder's next time comes first, so a daily one never crowds out
@@ -178,8 +191,9 @@ class Reminders with WidgetsBindingObserver {
     for (final i in items) {
       final times = i.reminder.comingAfter(now).take(items.length > 20 ? 30 : 60).toList();
       if (times.isEmpty) continue;
-      first.add(ringOf(app, i, times.first));
-      later.addAll([for (final t in times.skip(1)) ringOf(app, i, t)]);
+      RingData ring(int k) => ringOf(app, i, times[k], next: k + 1 < times.length ? times[k + 1] : null);
+      first.add(ring(0));
+      later.addAll([for (var k = 1; k < times.length; k++) ring(k)]);
     }
     first.sort(soonest);
     later.sort(soonest);

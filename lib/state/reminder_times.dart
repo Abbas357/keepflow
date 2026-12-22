@@ -1,11 +1,7 @@
 import 'dart:convert';
 
 import '../data/models/models.dart';
-
-/// A moment by the clock of the place where the person is; tests give another place's.
-typedef OnClock = DateTime Function(int year, int month, int day, int hour, int minute);
-
-DateTime _here(int year, int month, int day, int hour, int minute) => DateTime(year, month, day, hour, minute);
+import 'zones.dart';
 
 /// What the parts of the day mean, in minutes from midnight.
 class DayTimes {
@@ -95,11 +91,14 @@ class Repeat {
     RepeatKind.weeks => 'weeks:$every',
   };
 
-  /// The first time after [after] of a reminder set for [at], at [at]'s time on the clock.
-  DateTime next(DateTime at, DateTime after, {OnClock clock = _here}) {
-    if (after.isBefore(at)) after = at;
-    DateTime on(int year, int month, int day) => clock(year, month, day, at.hour, at.minute);
-    final from = _read(after, clock);
+  /// The first time after [after] of a reminder set for [begin], at [minutes] from midnight on [clock]. Without them,
+  /// at [begin]'s own time of day.
+  DateTime next(DateTime begin, DateTime after, {int? minutes, ZoneClock clock = const ZoneClock.here()}) {
+    if (after.isBefore(begin)) after = begin;
+    final at = clock.read(begin);
+    final time = minutes ?? at.hour * 60 + at.minute;
+    DateTime on(int year, int month, int day) => clock.on(year, month, day, time);
+    final from = clock.read(after);
     switch (kind) {
       case RepeatKind.daily || RepeatKind.days || RepeatKind.weeks:
         final step = switch (kind) {
@@ -120,7 +119,7 @@ class Repeat {
             : weekdays;
         for (var k = 0; ; k++) {
           final t = on(from.year, from.month, from.day + k);
-          if (t.isAfter(after) && days.contains(t.weekday)) return t;
+          if (t.isAfter(after) && days.contains(clock.read(t).weekday)) return t;
         }
       case RepeatKind.monthly || RepeatKind.yearly:
         final step = kind == RepeatKind.yearly ? 12 : 1;
@@ -133,21 +132,26 @@ class Repeat {
   }
 
   /// [at], or the first time after it that the rule allows: "every Monday" set on a Tuesday starts on the Monday.
-  DateTime first(DateTime at, {OnClock clock = _here}) => next(at, at, clock: clock).let((next) {
+  DateTime first(DateTime at, {ZoneClock clock = const ZoneClock.here()}) {
+    final day = clock.read(at).weekday;
     final fits = switch (kind) {
-      RepeatKind.weekdays => at.weekday <= 5,
-      RepeatKind.weekly => weekdays.isEmpty || weekdays.contains(at.weekday),
+      RepeatKind.weekdays => day <= 5,
+      RepeatKind.weekly => weekdays.isEmpty || weekdays.contains(day),
       _ => true,
     };
-    return fits ? at : next;
-  });
-
-  /// [t] as [clock]'s place reads it: only a test's clock differs from the device's.
-  static DateTime _read(DateTime t, OnClock clock) => identical(clock, _here) ? t.toLocal() : t;
+    return fits ? at : next(at, at, clock: clock);
+  }
 }
 
-extension<T> on T {
-  R let<R>(R Function(T) f) => f(this);
+/// `09:05`, as a reminder keeps its time of day.
+String clockText(int minutes) =>
+    '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
+
+int? _clockMinutes(String? text) {
+  final parts = text?.split(':');
+  if (parts == null || parts.length != 2) return null;
+  final (h, m) = (int.tryParse(parts[0]), int.tryParse(parts[1]));
+  return h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59 ? null : h * 60 + m;
 }
 
 String dayText(DateTime d) =>
@@ -161,33 +165,46 @@ class ReminderTime {
   /// The last day it may ring, as `2026-12-31`.
   final String? until;
 
-  const ReminderTime(this.at, {this.repeat, this.until});
+  /// A repeat's time of day, in minutes, and the zone it is in; without them [at]'s time here.
+  final int? minutes;
+  final String? zone;
+
+  const ReminderTime(this.at, {this.repeat, this.until, this.minutes, this.zone});
 }
 
 extension ReminderRings on Reminder {
+  ZoneClock get zoneClock => Zones.clockOf(zone);
+
+  /// Its repeat's time of day in minutes, on [zoneClock].
+  int get minutes {
+    final t = zoneClock.read(at);
+    return _clockMinutes(clock) ?? t.hour * 60 + t.minute;
+  }
+
   /// Its next time after [after] by its repeat; null when it has none left.
-  DateTime? nextAfter(DateTime after, {OnClock clock = _here}) {
+  DateTime? nextAfter(DateTime after) {
     final rule = Repeat.parse(repeat);
     if (rule == null) return null;
-    final t = rule.next(at, after, clock: clock);
+    final on = zoneClock;
+    final t = rule.next(at, after, minutes: minutes, clock: on);
     final last = until;
-    return last != null && dayText(t).compareTo(last) > 0 ? null : t;
+    return last != null && dayText(on.read(t)).compareTo(last) > 0 ? null : t;
   }
 
   /// Every moment it rings after [now], in order: its snooze, and its own times without end.
-  Iterable<DateTime> comingAfter(DateTime now, {OnClock clock = _here}) sync* {
+  Iterable<DateTime> comingAfter(DateTime now) sync* {
     if (doneAt != null) return;
     DateTime? snooze = snoozedUntil;
     if (snooze != null && !snooze.isAfter(now)) snooze = null;
-    DateTime? own = at.isAfter(now) ? at : nextAfter(now, clock: clock);
+    DateTime? own = at.isAfter(now) ? at : nextAfter(now);
     while (snooze != null || own != null) {
       if (snooze != null && (own == null || !own.isBefore(snooze))) {
         yield snooze;
-        if (own == snooze) own = nextAfter(own!, clock: clock);
+        if (own == snooze) own = nextAfter(own!);
         snooze = null;
       } else {
         yield own!;
-        own = nextAfter(own, clock: clock);
+        own = nextAfter(own);
       }
     }
   }
@@ -195,16 +212,21 @@ extension ReminderRings on Reminder {
   /// How long a ring that no device showed is still worth showing.
   static const missedFor = Duration(days: 7);
 
-  /// The last moment it rang, up to [now]; null when that is long past, or a snooze is still to come.
-  DateTime? lastRing(DateTime now, {OnClock clock = _here}) {
+  /// The last moment it rang, up to [now]; null when that is long past, or answered by a snooze still to come.
+  DateTime? lastRing(DateTime now) {
+    if (doneAt != null) return null;
     final snooze = snoozedUntil;
-    if (doneAt != null || snooze != null && snooze.isAfter(now)) return null;
-    final since = now.subtract(missedFor);
-    DateTime? last = snooze != null && snooze.isAfter(since) ? snooze : null;
+    var since = now.subtract(missedFor);
+    final snoozed = snoozedAt;
+    if (snooze != null && snooze.isAfter(now)) {
+      if (snoozed == null) return null;
+      if (snoozed.isAfter(since)) since = snoozed;
+    }
+    DateTime? last = snooze != null && snooze.isAfter(since) && !snooze.isAfter(now) ? snooze : null;
     for (
-      DateTime? t = at.isAfter(since) ? at : nextAfter(since, clock: clock);
+      DateTime? t = at.isAfter(since) ? at : nextAfter(since);
       t != null && !t.isAfter(now);
-      t = nextAfter(t, clock: clock)
+      t = nextAfter(t)
     ) {
       if (last == null || t.isAfter(last)) last = t;
     }
@@ -261,6 +283,9 @@ class RingData {
   /// False on one for everyone where this person may only read: then it cannot be marked done.
   final bool canDone;
 
+  /// How long until it rings again: its notice goes then, so the times missed do not pile up.
+  final Duration? lasts;
+
   const RingData({
     required this.reminderId,
     required this.noteId,
@@ -269,6 +294,7 @@ class RingData {
     required this.title,
     required this.body,
     this.canDone = true,
+    this.lasts,
   });
 
   RingData later(DateTime t) => RingData(
@@ -295,14 +321,15 @@ class RingData {
 
   String get key => '$reminderId|${toIso(at)}';
 
-  String toJson() => jsonEncode({
+  /// Without [words] nothing of the note is in it: a browser may open a notice as an address that holds this.
+  String toJson({bool words = true}) => jsonEncode({
     'r': reminderId,
     'n': noteId,
     'b': ?blockId,
     'at': toIso(at),
-    't': title,
-    'p': body,
+    if (words) ...{'t': title, 'p': body},
     if (!canDone) 'read': true,
+    'for': ?lasts?.inMinutes,
   });
 
   static RingData? parse(String? json) {
@@ -314,9 +341,10 @@ class RingData {
         noteId: m['n'] as String,
         blockId: m['b'] as String?,
         at: fromIso(m['at'] as String),
-        title: m['t'] as String,
-        body: m['p'] as String,
+        title: m['t'] as String? ?? '',
+        body: m['p'] as String? ?? '',
         canDone: m['read'] != true,
+        lasts: m['for'] is int ? Duration(minutes: m['for'] as int) : null,
       );
     } on Object {
       return null;

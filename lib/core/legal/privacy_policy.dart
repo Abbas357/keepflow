@@ -71,7 +71,7 @@ const privacySections = <PolicySection>[
       'From Google: your name, email address, profile photo and account ID. KeepFlow never sees your Google password.',
       'Your categories and sub-categories, with their names, icons, colours and order, and when each was made, changed or deleted.',
       'Your notes, line by line, with their titles, colours, pins, place, who began each one, and when each was made, changed, archived or deleted.',
-      'Your reminders: the note or line each is about, its time and repeat, who set it, and when it was done. A snooze of a reminder that is for everyone stays on your device.',
+      'Your reminders: the note or line each is about, its time and repeat, who set it, and when it was done. One that repeats also keeps the name of your device\'s time zone, such as Europe/London, so it rings at the right time for everyone it is for. A snooze of a reminder that is for everyone stays on your device.',
     ],
   ),
   PolicySection(

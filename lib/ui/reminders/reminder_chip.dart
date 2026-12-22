@@ -6,9 +6,10 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 
-/// Builds again when [at] passes, so what is due turns red while it is on screen.
+/// Builds again when the next of [at] passes, so what is due turns red while it is on screen, and at midnight, when
+/// "tomorrow" becomes "today".
 class AtTime extends StatefulWidget {
-  final DateTime? at;
+  final Iterable<DateTime> at;
   final WidgetBuilder builder;
 
   const AtTime({super.key, required this.at, required this.builder});
@@ -29,16 +30,20 @@ class _AtTimeState extends State<AtTime> {
   @override
   void didUpdateWidget(AtTime old) {
     super.didUpdateWidget(old);
-    if (old.at != widget.at) _wait();
+    _wait();
   }
 
   void _wait() {
     _timer?.cancel();
-    final wait = widget.at?.difference(DateTime.now());
-    // A browser's timer holds no more than 24 days.
-    if (wait == null || wait.isNegative || wait.inDays > 1) return;
-    _timer = Timer(wait + const Duration(milliseconds: 20), () {
-      if (mounted) setState(() {});
+    final now = DateTime.now();
+    var next = DateTime(now.year, now.month, now.day + 1);
+    for (final t in widget.at) {
+      if (t.isAfter(now) && t.isBefore(next)) next = t;
+    }
+    _timer = Timer(next.difference(now) + const Duration(milliseconds: 20), () {
+      if (!mounted) return;
+      setState(() {});
+      _wait();
     });
   }
 
@@ -75,7 +80,7 @@ class ReminderChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AtTime(
-    at: reminder.due,
+    at: [reminder.due],
     builder: (context) {
       final late = reminder.overdue(DateTime.now());
       final color = late ? Colors.white : ink ?? Theme.of(context).colorScheme.onSurface;

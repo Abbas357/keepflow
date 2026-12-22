@@ -65,12 +65,12 @@
             android:exported="false" />
         <!-- Reminders set for later (lib/services/reminders.dart):
              the first shows them when their time comes, the second sets
-             them again after a restart or an app update. -->
+             them again after a restart or an app update (RemindersBootReceiver.kt). -->
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
             android:exported="false" />
         <receiver
-            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+            android:name=".RemindersBootReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

@@ -416,6 +416,9 @@ class Block {
 }
 
 /// When a note, or one line of it, comes back. A note may have several.
+/// This person's own snooze: until when, and when it was made.
+typedef Snooze = ({DateTime until, DateTime at});
+
 class Reminder {
   final String id;
   final String accountId;
@@ -435,11 +438,20 @@ class Reminder {
 
   /// The last day it may ring, as `2026-12-31`.
   final String? until;
+
+  /// A repeat's time of day, `09:00`, kept apart from [at]: a time the clocks skip one day is back the next.
+  final String? clock;
+
+  /// The time zone of whoever set the repeat: its days and time are read there.
+  final String? zone;
   final DateTime? doneAt;
 
   /// Rings once more then, whatever the repeat does. On one for everyone this is this person's own, kept on this
   /// device and never in the row.
   final DateTime? snoozedUntil;
+
+  /// When it was snoozed.
+  final DateTime? snoozedAt;
   final String createdBy;
   final DateTime createdAt;
 
@@ -452,8 +464,11 @@ class Reminder {
     required this.at,
     this.repeat,
     this.until,
+    this.clock,
+    this.zone,
     this.doneAt,
     this.snoozedUntil,
+    this.snoozedAt,
     this.createdBy = '',
     required this.createdAt,
   });
@@ -465,7 +480,7 @@ class Reminder {
 
   bool overdue(DateTime now) => doneAt == null && !due.isAfter(now);
 
-  factory Reminder.fromRow(Map<String, Object?> r, {DateTime? ownSnooze}) => Reminder(
+  factory Reminder.fromRow(Map<String, Object?> r, {Snooze? ownSnooze}) => Reminder(
     id: r['id'] as String,
     accountId: r['account_id'] as String,
     noteId: r['note_id'] as String,
@@ -474,8 +489,12 @@ class Reminder {
     at: fromIso(r['at'] as String),
     repeat: r['repeat'] as String?,
     until: r['until'] as String?,
+    clock: r['clock'] as String?,
+    zone: r['zone'] as String?,
     doneAt: r['done_at'] == null ? null : fromIso(r['done_at'] as String),
-    snoozedUntil: r['snoozed_until'] == null ? ownSnooze : fromIso(r['snoozed_until'] as String),
+    snoozedUntil: r['snoozed_until'] == null ? ownSnooze?.until : fromIso(r['snoozed_until'] as String),
+    // A snooze is the last change of its row: any other one clears it.
+    snoozedAt: r['snoozed_until'] == null ? ownSnooze?.at : fromIso(r['updated_at'] as String),
     createdBy: r['created_by'] as String? ?? '',
     createdAt: fromIso(r['created_at'] as String),
   );

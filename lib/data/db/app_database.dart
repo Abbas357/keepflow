@@ -239,6 +239,8 @@ class AppDatabase {
         at TEXT NOT NULL,
         repeat TEXT,
         until TEXT,
+        clock TEXT,
+        zone TEXT,
         done_at TEXT,
         snoozed_until TEXT,
         created_by TEXT NOT NULL DEFAULT '',

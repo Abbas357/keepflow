@@ -71,10 +71,7 @@ class _RemindersPageState extends State<RemindersPage> {
                 message: 'Open a note and press the bell to be reminded of it, or of one item in its list.',
               )
             : AtTime(
-                at: [
-                  for (final i in active)
-                    if (i.reminder.due.isAfter(DateTime.now())) i.reminder.due,
-                ].firstOrNull,
+                at: [for (final i in active) i.reminder.due],
                 builder: (context) => _list(context, app, active),
               ),
       ),

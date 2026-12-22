@@ -656,3 +656,44 @@ Checked after joining: `flutter analyze` clean and all 118 tests; the `home`, `n
 bold and numbered lines found and marked, Replace all on a bold word and its Undo, Ctrl+K in a
 line and outside one, a choice of notes ended by a search, and the More menu at phone width. No
 errors in the console.
+
+## Phase 7: Reminders (2026-12-22)
+
+**Data.** Version 6: `reminders`, after `baseTables`, so it waits for `0004_reminders.sql`. An
+empty `user_id` is one for everyone; an empty `block_id` is the whole note. A repeat keeps its
+time of day and zone (`clock`, `zone`) apart from `at`, so a skipped hour or another member's
+time zone never moves it. A snooze of one for everyone is in settings, never in the row.
+
+**Code later phases can use.**
+- `lib/state/reminder_times.dart`: plain functions. `Repeat` (`parse`, `text`, `next`, `first`),
+  `ReminderTime`, `comingAfter` and `lastRing` on a `Reminder`, `quickTimes`, `snoozeTimes`,
+  `RingData` (what a notice carries). `lib/state/zones.dart`: `ZoneClock`; the zones' rules are
+  loaded only when a reminder comes from another zone.
+- `AppController`: `reminders`, `addReminder`, `changeReminder`, `removeReminder`,
+  `doneReminder` (gives the row for `undoDone`), `snoozeReminder`, `canChangeReminder`,
+  `canRemindAll`, `noticeOpened`.
+- `lib/services/reminders.dart` works out what rings; `notifier.dart` shows it or hands it to
+  Android. A button pressed with the app closed is kept until the app opens and acts on it.
+- `lib/ui/reminders/`: `showReminders(context, note, blockId:, edit:)`, `ReminderChip`, `AtTime`,
+  the page. `Routes.reminder(note, line)` opens a note at a line and marks it for a moment.
+- Android: `RemindersBootReceiver.kt` keeps only the last missed time of each reminder after a
+  restart. Web: `tool/web_cache_bust.dart` keeps the notices plugin's worker to this app.
+
+**Tests.** `reminders_test`, and one in `cloud_sync_test` for own, everyone's and a cloud
+without the table. `screenshots_test` adds the `reminders` scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes (136).
+- The migration on a scratch Postgres, run twice, with every role.
+- The `code-review` skill: 12 findings, all fixed (repeats across time zones and a skipped
+  hour, presses lost or counted late, rings doubled, hidden or piled up, a double tap, note
+  words in a web address, the page turning red late, changing a removed one).
+- The release build in headless Chromium: setting one, its ring with the clock moved on, a tap
+  to the note, Done. `main.dart.js` 3,891,679 bytes, up from 3,813,084.
+- `RemindersBootReceiver.kt` compiled and run against stand-ins for Android's classes.
+
+**Left open.**
+- Not tried on a real Android phone, nor built for one: this machine has no Android SDK.
+- Android may show a notice a few minutes late (no exact alarm permission is asked for).
+- Done or Snooze pressed with the app closed reaches other devices when the app next opens.
+- A snooze of one for everyone stays on the device it was pressed on.

@@ -548,11 +548,11 @@ class AppController extends ChangeNotifier {
   Future<void> removeReminder(Reminder r) => _then(reminders.remove(r.id));
 
   /// A repeating one moves to its next time, a single one ends. Gives the row as it was, for an Undo; null when it
-  /// has moved on already: [rang] is the time a notice was for.
-  Future<Map<String, Object?>?> doneReminder(String id, {DateTime? rang}) async {
+  /// has moved on already: [rang] is the time it was shown for, [when] is when it was pressed.
+  Future<Map<String, Object?>?> doneReminder(String id, {DateTime? rang, DateTime? when}) async {
     final r = await reminders.find(id);
     if (r == null || r.doneAt != null || !canChangeReminder(r) || rang != null && r.at.isAfter(rang)) return null;
-    final before = await reminders.done(r, DateTime.now());
+    final before = await reminders.done(r, when ?? DateTime.now());
     await notesChanged();
     return before;
   }

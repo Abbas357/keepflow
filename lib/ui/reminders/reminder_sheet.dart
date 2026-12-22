@@ -12,6 +12,7 @@ import '../../data/models/models.dart';
 import '../../services/notifier.dart';
 import '../../state/app_controller.dart';
 import '../../state/reminder_times.dart';
+import '../../state/zones.dart';
 import 'reminder_actions.dart';
 import 'reminder_chip.dart';
 
@@ -88,6 +89,7 @@ class _ReminderSheetState extends State<ReminderSheet> {
   late bool _form = widget.edit != null;
   late Reminder? _editing = widget.edit;
   int _readFor = -1;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -124,6 +126,8 @@ class _ReminderSheetState extends State<ReminderSheet> {
   }
 
   Future<void> _save(ReminderTime time) async {
+    if (_saving) return;
+    _saving = true;
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     // Asked from the tap itself: a browser shows its question only then.
@@ -251,7 +255,7 @@ class _ReminderSheetState extends State<ReminderSheet> {
       if (reminderNotes(r) case final s when s.isNotEmpty) s,
     ].join('  ·  ');
     return AtTime(
-      at: r.due,
+      at: [r.due],
       builder: (context) {
         final late = r.overdue(DateTime.now());
         return ListTile(
@@ -303,7 +307,11 @@ class _ReminderForm extends StatefulWidget {
 }
 
 class _ReminderFormState extends State<_ReminderForm> {
+  /// Day and time as [_clock] shows them, held as if they were here.
   late DateTime _at;
+
+  /// A repeat set in another time zone is changed on the clock it was set on.
+  late final ZoneClock _clock = widget.start?.zoneClock ?? const ZoneClock.here();
   RepeatKind? _kind;
 
   /// The rule it had: a month's 31st is kept while the day is not changed, though this month's was the 30th.
@@ -317,7 +325,12 @@ class _ReminderFormState extends State<_ReminderForm> {
   void initState() {
     super.initState();
     final r = widget.start;
-    _at = r?.at ?? quickTimes(DateTime.now(), widget.times, widget.weekStart).first.$2;
+    if (r == null) {
+      _at = quickTimes(DateTime.now(), widget.times, widget.weekStart).first.$2;
+    } else {
+      final t = _clock.read(r.at);
+      _at = DateTime(t.year, t.month, t.day, 0, r.repeat == null ? t.hour * 60 + t.minute : r.minutes);
+    }
     _had = Repeat.parse(r?.repeat);
     _kind = _had?.kind;
     _weekdays.addAll(_had?.weekdays ?? const []);
@@ -346,19 +359,22 @@ class _ReminderFormState extends State<_ReminderForm> {
     };
   }
 
+  int get _minutes => _at.hour * 60 + _at.minute;
+
   /// When it rings first: a repeat goes on from now, a single one must still be to come.
   (DateTime?, String?) _first(Repeat? repeat) {
     final now = DateTime.now();
+    final at = _clock.on(_at.year, _at.month, _at.day, _minutes);
     final DateTime first;
     if (repeat == null) {
-      if (!_at.isAfter(now)) return (null, 'That time has passed. Choose a later one.');
-      first = _at;
+      if (!at.isAfter(now)) return (null, 'That time has passed. Choose a later one.');
+      first = at;
     } else {
-      final start = repeat.first(_at);
-      first = start.isAfter(now) ? start : repeat.next(start, now);
+      final start = repeat.first(at, clock: _clock);
+      first = start.isAfter(now) ? start : repeat.next(start, now, minutes: _minutes, clock: _clock);
     }
     final last = _until;
-    if (repeat != null && last != null && dayOf(first).isAfter(last)) {
+    if (repeat != null && last != null && dayText(_clock.read(first)).compareTo(dayText(last)) > 0) {
       return (null, 'It would end before it rings. Choose a later last day.');
     }
     return (first, null);
@@ -391,9 +407,15 @@ class _ReminderFormState extends State<_ReminderForm> {
     final last = _until;
     final time = first == null
         ? null
-        : ReminderTime(first, repeat: repeat, until: repeat == null || last == null ? null : dayText(last));
-    var after = first == null ? null : repeat?.next(first, first);
-    if (after != null && last != null && dayOf(after).isAfter(last)) after = null;
+        : ReminderTime(
+            first,
+            repeat: repeat,
+            until: repeat == null || last == null ? null : dayText(last),
+            minutes: _minutes,
+            zone: _clock.isHere ? null : widget.start?.zone,
+          );
+    var after = first == null ? null : repeat?.next(first, first, minutes: _minutes, clock: _clock);
+    if (after != null && last != null && dayText(_clock.read(after)).compareTo(dayText(last)) > 0) after = null;
     final counted = _kind == RepeatKind.days || _kind == RepeatKind.weeks;
 
     return Padding(
@@ -422,6 +444,14 @@ class _ReminderFormState extends State<_ReminderForm> {
               ),
             ],
           ),
+          if (!_clock.isHere)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Day and time as they are in ${zonePlace(widget.start!.zone!)}, where it was set',
+                style: t.bodySmall?.copyWith(color: context.tone.muted),
+              ),
+            ),
           const SizedBox(height: 14),
           DropdownButtonFormField<RepeatKind?>(
             initialValue: _kind,

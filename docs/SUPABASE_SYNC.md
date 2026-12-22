@@ -186,7 +186,9 @@ showing, so it is one value for everyone who opens the note.
 
 A reminder is one row of `reminders`: its note, its line (`block_id`, empty for the whole
 note), whose it is (`user_id`, empty when it is for everyone who shares the category), the next
-time (`at`), the repeat as text, a last day, and when it was done or snoozed.
+time (`at`), the repeat as text with its time of day and time zone (`clock`, `zone`), a last
+day, and when it was done or snoozed. A repeat is worked out on the clock of whoever set it, so
+every device gets the same next time.
 
 * **Who may write.** Any member, a viewer too, their own. Only editors and the owner one for
   everyone. Nobody else can read a person's own reminders, the owner included.

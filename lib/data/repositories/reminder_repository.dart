@@ -1,4 +1,5 @@
 import '../../state/reminder_times.dart';
+import '../../state/zones.dart';
 import '../models/models.dart';
 import 'app_repository.dart';
 import 'note_repository.dart';
@@ -8,7 +9,7 @@ class ReminderRepository {
   final AppRepository base;
 
   /// This person's snooze of one for everyone, by its id and time.
-  final DateTime? Function(String id, DateTime at)? ownSnooze;
+  final Snooze? Function(String id, DateTime at)? ownSnooze;
 
   ReminderRepository(this.base, {this.ownSnooze});
 
@@ -25,6 +26,9 @@ class ReminderRepository {
     r,
     ownSnooze: r['user_id'] == null ? ownSnooze?.call(r['id'] as String, fromIso(r['at'] as String)) : null,
   );
+
+  static Future<void> _zones(List<Map<String, Object?>> rows) =>
+      Zones.ready([for (final r in rows) r['zone'] as String?]);
 
   static int _soonest(Reminder a, Reminder b) {
     final byDue = a.due.compareTo(b.due);
@@ -46,6 +50,7 @@ class ReminderRepository {
            AND r.deleted_at IS NULL AND r.done_at IS NULL AND $_mine AND $_lineThere''',
       [...noteIds, base.actor.id],
     );
+    await _zones(rows);
     final out = <String, List<Reminder>>{};
     for (final r in rows) {
       (out[r['note_id'] as String] ??= []).add(_read(r));
@@ -83,6 +88,7 @@ class ReminderRepository {
          WHERE $live AND r.deleted_at IS NULL AND $_mine AND $_lineThere AND $which''',
       [...args, base.actor.id, ...more],
     );
+    await _zones(rows);
     return [
       for (final r in rows)
         () {
@@ -99,6 +105,7 @@ class ReminderRepository {
 
   Future<Reminder?> find(String id) async {
     final rows = await base.db.query('reminders', where: 'id = ? AND deleted_at IS NULL', whereArgs: [id]);
+    await _zones(rows);
     return rows.isEmpty ? null : _read(rows.first);
   }
 
@@ -106,6 +113,8 @@ class ReminderRepository {
     'at': toIso(t.at),
     'repeat': t.repeat?.text,
     'until': t.repeat == null ? null : t.until,
+    'clock': t.repeat == null ? null : clockText(t.minutes ?? t.at.hour * 60 + t.at.minute),
+    'zone': t.repeat == null ? null : t.zone ?? Zones.here,
     'done_at': null,
     'snoozed_until': null,
   };
@@ -132,11 +141,12 @@ class ReminderRepository {
   }
 
   /// One for everyone that becomes this person's own is a new one: the others' devices are told only that the old
-  /// one is gone, as they may not read the new.
+  /// one is gone, as they may not read the new. One removed meanwhile, on another device, is set anew.
   Future<void> change(Reminder r, ReminderTime time, {required bool everyone}) async {
-    if (r.forEveryone && !everyone) {
-      await remove(r.id);
-      await add(accountId: r.accountId, noteId: r.noteId, blockId: r.blockId, time: time, everyone: false);
+    final there = await find(r.id) != null;
+    if (!there || r.forEveryone && !everyone) {
+      if (there) await remove(r.id);
+      await add(accountId: r.accountId, noteId: r.noteId, blockId: r.blockId, time: time, everyone: everyone);
       return;
     }
     await _set(r.id, {..._time(time), 'user_id': everyone ? null : r.userId});
@@ -146,16 +156,16 @@ class ReminderRepository {
 
   Future<void> snooze(String id, DateTime until) => _set(id, {'snoozed_until': toIso(until)});
 
-  /// To its next time, or ended. Gives the values it had.
-  Future<Map<String, Object?>> done(Reminder r, DateTime now) async {
-    final next = r.nextAfter(now.isAfter(r.at) ? now : r.at);
+  /// To its next time after [when], or ended. Gives the values it had.
+  Future<Map<String, Object?>> done(Reminder r, DateTime when) async {
+    final next = r.nextAfter(when);
     final before = await base.db.query(
       'reminders',
       columns: ['id', 'at', 'done_at', 'snoozed_until'],
       where: 'id = ?',
       whereArgs: [r.id],
     );
-    await _set(r.id, {if (next != null) 'at': toIso(next) else 'done_at': toIso(now), 'snoozed_until': null});
+    await _set(r.id, {if (next != null) 'at': toIso(next) else 'done_at': toIso(when), 'snoozed_until': null});
     return before.first;
   }
 

@@ -28,6 +28,10 @@ create table if not exists public.reminders (
   -- Checked by its form, not by a list, so an older app keeps a repeat a newer one added.
   repeat        text check (repeat ~ '^[a-z0-9:,_-]{1,64}$'),
   until         date,
+  -- A repeat's time of day and the time zone it is read in, so every member's device works out
+  -- the same next time.
+  clock         text check (clock ~ '^[0-2][0-9]:[0-5][0-9]$'),
+  zone          text check (length(zone) <= 64),
   done_at       timestamptz,
   snoozed_until timestamptz,
   created_by    text not null default '',
