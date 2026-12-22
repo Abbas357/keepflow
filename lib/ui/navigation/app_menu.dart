@@ -9,6 +9,7 @@ import '../../services/cloud_sync.dart';
 import '../../state/settings_controller.dart';
 import 'menu_button.dart';
 import 'menu_items.dart';
+import 'menu_tree.dart';
 import 'search_keys.dart';
 import 'profile_footer.dart';
 
@@ -209,7 +210,8 @@ class MenuList extends StatelessWidget {
       label: item.label,
       badge: item.path == Routes.sharing && waiting > 0 ? '$waiting' : null,
       collapsed: collapsed,
-      selected: item.isCurrent(location),
+      // With the tree under it, Home is marked only on Home: the tree marks the category.
+      selected: item.path == Routes.home && !collapsed ? location == Routes.home : item.isCurrent(location),
       onTap: () => go(item),
     );
 
@@ -238,7 +240,10 @@ class MenuList extends StatelessWidget {
               const SizedBox(height: 6),
           ],
           for (final item in section.items)
-            if (signedIn || !item.signedInOnly) row(item),
+            if (signedIn || !item.signedInOnly) ...[
+              row(item),
+              if (item.path == Routes.home && !collapsed) MenuTree(location: location, onOpen: onOpen),
+            ],
         ],
       ],
     );

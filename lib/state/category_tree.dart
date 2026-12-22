@@ -34,22 +34,25 @@ class CategoryTree {
   final Map<String, Account> _accounts;
   final Map<String, Category> _live;
   final Map<(String, String?), List<Category>> _children;
+  final Set<String> _breaks;
 
-  CategoryTree._(this.tops, this._accounts, this._live, this._children);
+  CategoryTree._(this.tops, this._accounts, this._live, this._children, this._breaks);
 
   static final empty = CategoryTree(const [], const []);
 
   /// [accounts] in Home's order, trashed ones left out. [categories] may hold trashed rows and rows whose parent is not here: they are left out, with all under them.
+  /// A loop of parents is broken as [loopBreaks] says.
   factory CategoryTree(List<Account> accounts, Iterable<Category> categories) {
     final tops = [for (final a in accounts) if (a.trashedAt == null) a];
     final byAccount = {for (final a in tops) a.id: a};
+    final breaks = loopBreaks(categories);
     final rows = {for (final c in categories) if (byAccount.containsKey(c.accountId) && c.trashedAt == null) c.id: c};
     final children = <(String, String?), List<Category>>{};
     final live = <String, Category>{};
-    // From each top category down, so a loop of parents or a missing parent leaves its rows out.
+    // From each top category down, so a missing parent leaves its rows out until it arrives.
     final waiting = <String?, List<Category>>{};
     for (final c in rows.values) {
-      (waiting[c.parentId] ??= []).add(c);
+      (waiting[breaks.contains(c.id) ? null : c.parentId] ??= []).add(c);
     }
     void visit(String accountId, String? parentId) {
       final list = [
@@ -69,7 +72,39 @@ class CategoryTree {
     for (final a in tops) {
       visit(a.id, null);
     }
-    return CategoryTree._(tops, byAccount, live, children);
+    return CategoryTree._(tops, byAccount, live, children, breaks);
+  }
+
+  /// The categories at which loops of parents are broken: each goes directly in its top category. Two devices
+  /// offline can make a loop (A under B on one, B under A on the other); it is broken at the one changed last,
+  /// ties by id. The rule reads the rows alone, so every device breaks it at the same place.
+  static Set<String> loopBreaks(Iterable<Category> categories) {
+    final rows = {for (final c in categories) c.id: c};
+    final seen = <String, bool>{};
+    final breaks = <String>{};
+    bool later(Category a, Category b) {
+      final c = a.updatedAt.compareTo(b.updatedAt);
+      return c != 0 ? c > 0 : a.id.compareTo(b.id) > 0;
+    }
+
+    for (final start in rows.keys) {
+      final path = <String>[];
+      String? id = start;
+      // false while on the path being walked, true once done.
+      while (id != null && rows.containsKey(id) && !seen.containsKey(id)) {
+        seen[id] = false;
+        path.add(id);
+        id = rows[id]!.parentId;
+      }
+      if (id != null && seen[id] == false) {
+        final loop = path.sublist(path.indexOf(id));
+        breaks.add(loop.reduce((a, b) => later(rows[a]!, rows[b]!) ? a : b));
+      }
+      for (final p in path) {
+        seen[p] = true;
+      }
+    }
+    return breaks;
   }
 
   /// Siblings by position, ties broken by id, so every device shows the same order.
@@ -77,6 +112,9 @@ class CategoryTree {
     final c = a.position.compareTo(b.position);
     return c != 0 ? c : a.id.compareTo(b.id);
   }
+
+  /// The parent [c] shows under: none where a loop is broken.
+  String? _up(Category c) => _breaks.contains(c.id) ? null : c.parentId;
 
   Account? account(String? id) => _accounts[id];
   Category? category(String? id) => _live[id];
@@ -94,7 +132,8 @@ class CategoryTree {
 
   Place parentOf(Place p) {
     if (p.isHome || p.isTop) return const Place.home();
-    final parent = _live[p.categoryId]?.parentId;
+    final c = _live[p.categoryId];
+    final parent = c == null ? null : _up(c);
     return parent == null ? Place.top(p.accountId!) : Place.sub(p.accountId!, parent);
   }
 
@@ -103,7 +142,7 @@ class CategoryTree {
     if (!contains(p) || p.isHome) return const [];
     final a = _accounts[p.accountId]!;
     final out = <Crumb>[];
-    for (var c = _live[p.categoryId]; c != null; c = _live[c.parentId]) {
+    for (var c = _live[p.categoryId]; c != null; c = _live[_up(c)]) {
       out.add(Crumb(Place.sub(c.accountId, c.id), c.name, c.icon, c.color));
     }
     out.add(Crumb(Place.top(a.id), a.name, a.icon, a.color));

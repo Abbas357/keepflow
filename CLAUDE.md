@@ -11,6 +11,8 @@ as a copy of the Cash Flow project and is its own app.
   (`docs/prompt/decisions.md`, 1 and 13).
 - **A large new request gets a written prompt first.** Add it to `docs/prompt/` and wait for
   the user's approval before building anything.
+- **Push only to `main`.** Never work on or push to another branch, a cloud session's own
+  `claude/` branch included, and open no pull request (`docs/prompt/rules.md`, rule 13).
 - **A push publishes nothing.** The Pages workflow runs only when started by hand, until the
   release phase turns it on. Never turn it on earlier.
 - **Never touch Cash Flow.** Not its repository, its Supabase project, its package id

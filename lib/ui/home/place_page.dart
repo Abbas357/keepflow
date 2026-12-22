@@ -13,15 +13,19 @@ import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
 import '../../core/utils/platform.dart';
 import '../../state/category_tree.dart';
+import '../../state/note_order.dart';
+import '../../state/note_selection.dart';
 import '../../state/search.dart';
-import '../navigation/app_menu.dart';
 import '../../state/settings_controller.dart';
+import '../navigation/app_menu.dart';
+import '../notes/many_notes.dart';
 import '../notes/new_note.dart';
 import '../notes/note_actions.dart';
 import '../notes/note_card.dart';
 import '../notes/note_frame.dart';
 import '../sharing/notifications_page.dart';
 import '../widgets/common.dart';
+import 'category_details.dart';
 import 'category_grid.dart';
 import 'category_sheet.dart';
 import 'search_panel.dart';
@@ -50,13 +54,22 @@ class _PlacePageState extends State<PlacePage> {
   /// On a phone the search box takes the top bar's place while open.
   bool _searchOpen = false;
   bool _everywhere = false;
-  SearchFilter _filter = SearchFilter.none;
+  SearchFilter _chips = SearchFilter.none;
   final _panel = GlobalKey<SearchPanelState>();
 
   /// The note opened from the results, and the search that found it.
   (String, SearchQuery)? _found;
   Place? _leaving;
   late final AppController _app = context.read<AppController>();
+
+  /// The notes chosen here, across the pages.
+  final _selection = NoteSelection();
+
+  /// The page of notes on screen, for Ctrl+A and the one chosen note's menu.
+  NotePage? _shown;
+
+  /// Only the notes of this colour, `(null,)` for none; null for every note.
+  (String?,)? _colour;
 
   Place get _place => context.read<AppController>().nearest(widget.place);
 
@@ -72,7 +85,12 @@ class _PlacePageState extends State<PlacePage> {
   @override
   void didUpdateWidget(PlacePage old) {
     super.didUpdateWidget(old);
-    if (old.place != widget.place) _closeSearch();
+    if (old.place != widget.place) {
+      _closeSearch();
+      _selection.clear();
+      _colour = null;
+      _shown = null;
+    }
   }
 
   @override
@@ -81,12 +99,46 @@ class _PlacePageState extends State<PlacePage> {
     _query.dispose();
     _searchFocus.dispose();
     _pageFocus.dispose();
+    _selection.dispose();
     super.dispose();
   }
+
+  void _filter((String?,)? colour) {
+    setState(() => _colour = colour);
+    if (widget.page != 1) _toPage(1);
+  }
+
+  /// A page read again: chosen notes no longer in the list (another colour, or moved by sync) leave the choice.
+  void _onShown(NotePage page) {
+    if (identical(page, _shown)) return;
+    _shown = page;
+    if (_selection.isEmpty) return;
+    final (place, colour) = (_place, _colour);
+    context.read<AppController>().notes.idsInPlace(place, colour: colour).then((all) {
+      if (mounted && place == _place && colour == _colour) _selection.keepOnly({for (final (id, _) in all) id});
+    });
+  }
+
+  void _selectPage() {
+    final page = _shown;
+    if (page == null || !context.read<AppController>().canWriteNotes(_place)) return;
+    _selection.add([for (final i in page.items) (i.note.id, i.note.pinned)]);
+  }
+
+  Future<void> _selectAll() async {
+    final ids = await context.read<AppController>().notes.idsInPlace(_place, colour: _colour);
+    _selection.add(ids);
+  }
+
+  bool get _byHand => context.read<SettingsController>().noteSort(_place) == NoteSort.hand;
 
   void _go(Place p) => context.go(Routes.place(p));
 
   void _openNote(Note n) => context.go(Routes.place(_place, page: widget.page, note: n.id));
+
+  void _closeAmong(List<String> ids) {
+    if (ids.contains(widget.noteId)) _closeNote();
+  }
 
   void _closeNote() {
     context.go(Routes.place(_place, page: widget.page));
@@ -109,6 +161,7 @@ class _PlacePageState extends State<PlacePage> {
 
   void _openSearch() {
     if (!_searchOpen) {
+      _selection.clear();
       setState(() => _searchOpen = true);
       unawaited(_app.prepareSearch());
     }
@@ -146,18 +199,31 @@ class _PlacePageState extends State<PlacePage> {
     _query.clear();
     _searchOpen = false;
     _everywhere = false;
-    _filter = SearchFilter.none;
+    _chips = SearchFilter.none;
     _found = null;
     if (mounted) setState(() {});
     _pageFocus.requestFocus();
   }
 
-  bool get _searching => _searchOpen || _query.text.isNotEmpty || !_filter.isEmpty;
+  bool get _searching => _searchOpen || _query.text.isNotEmpty || !_chips.isEmpty;
 
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
     final key = e.logicalKey;
+    final ctrl = keys.isControlPressed || keys.isMetaPressed;
+    if (key == LogicalKeyboardKey.escape && _selection.isNotEmpty) {
+      _selection.clear();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyA && ctrl && !_searchFocus.hasFocus && widget.noteId == null) {
+      _selectPage();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.delete && _selection.isNotEmpty) {
+      deleteChosen(context, _selection, before: _closeAmong);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.escape) {
       if (widget.noteId != null) {
         _closeNote();
@@ -232,24 +298,38 @@ class _PlacePageState extends State<PlacePage> {
                   ],
                 )
               : null,
-          appBar: _TopBar(
-            place: place,
-            tree: app.tree,
-            menu: drawer,
-            canAdd: app.canEdit(place),
-            searchOpen: _searching,
-            everywhere: _everywhere,
-            onEverywhere: (v) => setState(() => _everywhere = v),
-            onEnter: _onEnter,
-            onLeaveBox: _pageFocus.requestFocus,
-            query: _query,
-            searchFocus: _searchFocus,
-            onQuery: () => setState(() {}),
-            onOpenSearch: _openSearch,
-            onCloseSearch: _closeSearch,
-            onUp: _up,
-            onGo: _go,
-            onAdd: () => _add(place),
+          appBar: _Bars(
+            selection: _selection,
+            chosen: SelectionBar(
+              selection: _selection,
+              onSelectPage: _selectPage,
+              onPin: () => pinChosen(context, _selection),
+              onColour: () => colourChosen(context, _selection),
+              onMove: () => moveChosen(context, _selection, from: place, before: _closeAmong),
+              onArchive: () => archiveChosen(context, _selection, before: _closeAmong),
+              onDelete: () => deleteChosen(context, _selection, before: _closeAmong),
+              onMore: () => moreForChosen(context, _selection, _shown?.items ?? const [], byHand: _byHand),
+            ),
+            top: _TopBar(
+              place: place,
+              tree: app.tree,
+              menu: drawer,
+              canAdd: app.canEdit(place),
+              tiles: place.isHome ? app.tree.tops.length : app.tree.children(place).length,
+              searchOpen: _searching,
+              everywhere: _everywhere,
+              onEverywhere: (v) => setState(() => _everywhere = v),
+              onEnter: _onEnter,
+              onLeaveBox: _pageFocus.requestFocus,
+              query: _query,
+              searchFocus: _searchFocus,
+              onQuery: () => setState(() {}),
+              onOpenSearch: _openSearch,
+              onCloseSearch: _closeSearch,
+              onUp: _up,
+              onGo: _go,
+              onAdd: () => _add(place),
+            ),
           ),
           body: AnimatedSwitcher(
             duration: still ? Duration.zero : const Duration(milliseconds: 160),
@@ -265,17 +345,22 @@ class _PlacePageState extends State<PlacePage> {
                     onNewList: _newList,
                     onOpen: _openNote,
                     onPage: _toPage,
+                    selection: _selection,
+                    colour: _colour,
+                    onColour: _filter,
+                    onShown: _onShown,
+                    onSelectAll: _selectAll,
                   )
                 : SearchPanel(
                     key: _panel,
                     place: place,
                     app: app,
                     query: _query.text,
-                    filter: _filter,
+                    filter: _chips,
                     everywhere: _everywhere,
                     openId: widget.noteId,
                     onEverywhere: (v) => setState(() => _everywhere = v),
-                    onFilter: (f) => setState(() => _filter = f),
+                    onFilter: (f) => setState(() => _chips = f),
                     onQuery: _ask,
                     onOpen: (p) {
                       _remember();
@@ -307,11 +392,30 @@ class _PlacePageState extends State<PlacePage> {
   }
 }
 
+/// The top bar, or the bar of the chosen notes while some are chosen.
+class _Bars extends StatelessWidget implements PreferredSizeWidget {
+  final NoteSelection selection;
+  final PreferredSizeWidget chosen;
+  final PreferredSizeWidget top;
+
+  const _Bars({required this.selection, required this.chosen, required this.top});
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: selection, builder: (_, _) => selection.isEmpty ? top : chosen);
+}
+
 class _TopBar extends StatelessWidget implements PreferredSizeWidget {
   final Place place;
   final CategoryTree tree;
   final bool menu;
   final bool canAdd;
+
+  /// How many tiles the place shows: their order is offered from two.
+  final int tiles;
   final bool searchOpen;
   final bool everywhere;
   final ValueChanged<bool> onEverywhere;
@@ -333,6 +437,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
     required this.tree,
     required this.menu,
     required this.canAdd,
+    required this.tiles,
     required this.searchOpen,
     required this.everywhere,
     required this.onEverywhere,
@@ -368,6 +473,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
         : const SizedBox(width: 8);
     final back = IconButton(tooltip: 'Up one level', icon: const Icon(Icons.arrow_back_rounded), onPressed: onUp);
     final bell = place.isHome && (context.watch<CloudSync?>()?.signedIn ?? false);
+    final options = _PlaceOptions(place: place, tiles: tiles);
 
     if (phone && searchOpen) {
       return AppBar(
@@ -425,17 +531,18 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
         actions: [
           if (bell) const NotificationBell(),
           IconButton(tooltip: 'Search', icon: const Icon(Icons.search_rounded), onPressed: onOpenSearch),
+          options,
           plus,
         ],
       );
     }
 
     return LayoutBuilder(
-      builder: (context, box) => _wide(context, plus, back, bell, beside: box.maxWidth >= ScopeChip.besideFrom),
+      builder: (context, box) => _wide(context, plus, options, back, bell, beside: box.maxWidth >= ScopeChip.besideFrom),
     );
   }
 
-  Widget _wide(BuildContext context, Widget plus, Widget back, bool bell, {required bool beside}) {
+  Widget _wide(BuildContext context, Widget plus, Widget options, Widget back, bool bell, {required bool beside}) {
     return AppBar(
       automaticallyImplyLeading: false,
       leading: menu ? const MenuButton() : null,
@@ -479,8 +586,62 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
             onSubmitted: (_) => onEnter(),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 4),
+        options,
         plus,
+      ],
+    );
+  }
+}
+
+enum _Option { tilesByHand, tilesByName, details, move }
+
+/// The order of the tiles here, and for a category its Details and Move to.
+class _PlaceOptions extends StatelessWidget {
+  final Place place;
+  final int tiles;
+
+  const _PlaceOptions({required this.place, required this.tiles});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.read<AppController>();
+    final sort = context.select<SettingsController, TileSort>((s) => s.tileSort(place));
+    final move = !place.isHome && !place.isTop && app.canEdit(place);
+    if (tiles < 2 && place.isHome) return const SizedBox.shrink();
+    return PopupMenuButton<_Option>(
+      tooltip: place.isHome ? 'Order of categories' : 'Category options',
+      icon: const Icon(Icons.more_vert_rounded),
+      onSelected: (o) => switch (o) {
+        _Option.tilesByHand => context.read<SettingsController>().setTileSort(place, TileSort.hand),
+        _Option.tilesByName => context.read<SettingsController>().setTileSort(place, TileSort.name),
+        _Option.details => showCategoryDetails(context, place),
+        _Option.move => moveCategoryTo(context, place),
+      },
+      itemBuilder: (_) => [
+        if (tiles >= 2) ...[
+          CheckedPopupMenuItem(
+            value: _Option.tilesByHand,
+            checked: sort == TileSort.hand,
+            child: const Text('Categories by hand'),
+          ),
+          CheckedPopupMenuItem(
+            value: _Option.tilesByName,
+            checked: sort == TileSort.name,
+            child: const Text('Categories by name'),
+          ),
+          if (!place.isHome) const PopupMenuDivider(),
+        ],
+        if (move)
+          const PopupMenuItem(
+            value: _Option.move,
+            child: MoreRow(leading: Icon(Icons.drive_file_move_outline), title: Text('Move to')),
+          ),
+        if (!place.isHome)
+          const PopupMenuItem(
+            value: _Option.details,
+            child: MoreRow(leading: Icon(Icons.info_outline_rounded), title: Text('Details')),
+          ),
       ],
     );
   }
@@ -543,6 +704,11 @@ class _Content extends StatelessWidget {
   final VoidCallback onNewList;
   final ValueChanged<Note> onOpen;
   final ValueChanged<int> onPage;
+  final NoteSelection selection;
+  final (String?,)? colour;
+  final ValueChanged<(String?,)?> onColour;
+  final ValueChanged<NotePage> onShown;
+  final VoidCallback onSelectAll;
 
   const _Content({
     super.key,
@@ -555,6 +721,11 @@ class _Content extends StatelessWidget {
     required this.onNewList,
     required this.onOpen,
     required this.onPage,
+    required this.selection,
+    required this.colour,
+    required this.onColour,
+    required this.onShown,
+    required this.onSelectAll,
   });
 
   @override
@@ -562,10 +733,17 @@ class _Content extends StatelessWidget {
     final tree = app.tree;
     TileData tile(Place p, String name, String? icon, String? color, {bool shared = false}) =>
         TileData(p, name, icon, color, shared: shared, notes: app.noteCount(p));
-    final tiles = place.isHome
-        ? [for (final a in tree.tops) tile(Place.top(a.id), a.name, a.icon, a.color, shared: a.sharedLook)]
-        : [for (final c in tree.children(place)) tile(Place.sub(c.accountId, c.id), c.name, c.icon, c.color)];
+    final settings = context.watch<SettingsController>();
+    final tiles = app.tilesInOrder(
+      place,
+      place.isHome
+          ? [for (final a in tree.tops) tile(Place.top(a.id), a.name, a.icon, a.color, shared: a.sharedLook)]
+          : [for (final c in tree.children(place)) tile(Place.sub(c.accountId, c.id), c.name, c.icon, c.color)],
+      (t) => t.name,
+      (t) => '${t.place}',
+    );
     final canEdit = app.canEdit(place);
+    final sort = settings.noteSort(place);
     final takeNote = canNew && !context.isPhone ? _TakeANote(onTap: onNew, onList: onNewList) : null;
 
     if (tiles.isEmpty && (place.isHome || app.noteCount(place) == 0)) {
@@ -601,12 +779,27 @@ class _Content extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(pad, 12, pad, context.isPhone ? 96 : 32).clearOfSystemBars(context),
       children: [
         if (takeNote != null) _padded(context, takeNote),
-        if (page == 1) CategoryGrid(tiles: tiles, canReorder: canEdit),
+        if (page == 1) CategoryGrid(tiles: tiles, canReorder: canEdit && settings.tileSort(place) == TileSort.hand),
         if (!place.isHome)
           PagedNotes(
-            what: (place, page),
-            read: () => app.notes.inPlace(place, page: page),
-            builder: (context, p) => _Notes(page: p, openId: openId, onOpen: onOpen, onPage: onPage),
+            what: (place, page, sort, colour),
+            list: (place, page),
+            read: () => app.notes.inPlace(place, page: page, sort: sort, colour: colour),
+            builder: (context, p) {
+              onShown(p);
+              return _Notes(
+                place: place,
+                page: p,
+                sort: sort,
+                openId: openId,
+                onOpen: onOpen,
+                onPage: onPage,
+                selection: app.canWriteNotes(place) ? selection : null,
+                colour: colour,
+                onColour: onColour,
+                onSelectAll: onSelectAll,
+              );
+            },
           ),
       ],
     );
@@ -667,21 +860,41 @@ class _TakeANote extends StatelessWidget {
   }
 }
 
-/// A place's own notes: Pinned first, grid or list, and the pages.
+/// A place's own notes: Pinned first, in the order chosen for it, grid or list, and the pages.
 class _Notes extends StatelessWidget {
+  final Place place;
   final NotePage page;
+  final NoteSort sort;
   final String? openId;
   final ValueChanged<Note> onOpen;
   final ValueChanged<int> onPage;
 
-  const _Notes({required this.page, required this.openId, required this.onOpen, required this.onPage});
+  /// Null where notes cannot be chosen: a viewer changes nothing.
+  final NoteSelection? selection;
+  final (String?,)? colour;
+  final ValueChanged<(String?,)?> onColour;
+  final VoidCallback onSelectAll;
+
+  const _Notes({
+    required this.place,
+    required this.page,
+    required this.sort,
+    required this.openId,
+    required this.onOpen,
+    required this.onPage,
+    required this.selection,
+    required this.colour,
+    required this.onColour,
+    required this.onSelectAll,
+  });
 
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
-    final asList = settings.notesAsList;
-    final t = Theme.of(context).textTheme;
-    if (page.total == 0) return const SizedBox.shrink();
+    final app = context.read<AppController>();
+    if (page.total == 0 && colour == null) return const SizedBox.shrink();
+    final byHand = sort == NoteSort.hand;
+    final s = selection;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
@@ -689,30 +902,27 @@ class _Notes extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Text(plural(page.total, 'note'), style: t.titleSmall),
-                  ),
-                ),
-                IconButton(
-                  tooltip: asList ? 'Show as a grid' : 'Show as a list',
-                  icon: Icon(asList ? Icons.grid_view_rounded : Icons.view_agenda_outlined),
-                  onPressed: () => settings.setNotesAsList(!asList),
-                ),
-              ],
+            child: NotesHeader(
+              total: page.total,
+              sort: sort,
+              sorts: NoteSort.forPlace,
+              onSort: (v) => settings.setNoteSort(place, v),
             ),
           ),
+          ColourRow(colours: page.colours, chosen: colour, onChoose: onColour),
+          if (s != null) SelectAllOffer(selection: s, page: page, where: 'in this category', onAll: onSelectAll),
           NoteCards(
             items: page.items,
-            asList: asList,
+            asList: settings.notesAsList,
+            compact: settings.cardsCompact,
+            showEdited: settings.showEdited,
             sections: true,
             openId: openId,
+            selection: s,
+            onReorder: byHand && s != null ? (dragged, target, after) => app.placeNote(dragged.note, target.note, after: after) : null,
             onOpen: (i) => onOpen(i.note),
-            onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
-            onTick: (i, l) => context.read<AppController>().tickItem(i.note.id, l.id),
+            onMenu: (i, at) => showNoteMenu(context, i.note, at: at, byHand: byHand),
+            onTick: (i, l) => app.tickItem(i.note.id, l.id),
           ),
           Pager(page: page, onPage: onPage),
         ],

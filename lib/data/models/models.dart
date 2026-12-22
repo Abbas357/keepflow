@@ -309,14 +309,49 @@ abstract final class CheckedMode {
 /// What a block holds. A name this version does not know is kept as it is and shown as text.
 abstract final class BlockKind {
   static const text = 'text';
+  static const h1 = 'h1';
+  static const h2 = 'h2';
 
-  /// A checklist item: `checked` and `indent` (0 to [maxIndent]) are its own.
+  /// A checklist item: `checked` is its own.
   static const check = 'check';
+  static const bullet = 'bullet';
+  static const number = 'number';
 
   static const maxIndent = 3;
 
+  static const _words = {text, h1, h2, check, bullet, number};
+
   /// Kinds that hold only their words, so one with none is empty.
-  static bool wordsOnly(String kind) => kind == text || kind == check;
+  static bool wordsOnly(String kind) => _words.contains(kind);
+
+  /// Lines of a list, which take an `indent` (0 to [maxIndent]): items, bullets and numbered lines.
+  static bool listed(String kind) => kind == check || kind == bullet || kind == number;
+
+  static bool heading(String kind) => kind == h1 || kind == h2;
+
+  /// The number each numbered line shows, 0 for every other line. Numbers count by run and by depth: a line that
+  /// is not in a list starts them again, and so does a line of another kind at the same depth.
+  static List<int> numbers(Iterable<(String, int)> lines) {
+    final out = <int>[];
+    final counts = <int>[];
+    for (final (kind, indent) in lines) {
+      if (!listed(kind)) {
+        counts.clear();
+        out.add(0);
+        continue;
+      }
+      final depth = indent.clamp(0, maxIndent);
+      while (counts.length > depth + 1) {
+        counts.removeLast();
+      }
+      while (counts.length < depth + 1) {
+        counts.add(0);
+      }
+      counts[depth] = kind == number ? counts[depth] + 1 : 0;
+      out.add(counts[depth]);
+    }
+    return out;
+  }
 }
 
 /// One line of a note's content: one row, so each syncs on its own.
@@ -385,10 +420,11 @@ class CardLine {
   final String id;
   final String kind;
   final String text;
+  final String? marks;
   final bool checked;
   final int indent;
 
-  const CardLine(this.id, this.text, {this.kind = BlockKind.text, this.checked = false, this.indent = 0});
+  const CardLine(this.id, this.text, {this.kind = BlockKind.text, this.marks, this.checked = false, this.indent = 0});
 
   bool get isItem => kind == BlockKind.check;
 }
@@ -411,7 +447,11 @@ class NotePage {
   final int total;
   final int page;
 
-  const NotePage(this.items, this.total, this.page);
+  /// The colours in use in the whole list, whatever it is filtered by; null is no colour. Only a place's list
+  /// has them.
+  final List<String?> colours;
+
+  const NotePage(this.items, this.total, this.page, {this.colours = const []});
 
   static const empty = NotePage([], 0, 1);
 

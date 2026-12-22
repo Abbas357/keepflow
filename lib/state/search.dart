@@ -1,4 +1,5 @@
 import '../core/utils/fold.dart';
+import 'marked_text.dart';
 
 /// One thing asked for: a word by its start, or the words of a phrase together, whole.
 class SearchTerm {
@@ -113,7 +114,8 @@ List<(int, int)> findIn(String text, String what) {
 }
 
 /// A long line cut so that its first match shows on a card: "… and the milk for Sunday".
-String snippet(String text, SearchQuery query, {int before = 30, int length = 300}) {
+MarkedText snippet(MarkedText line, SearchQuery query, {int before = 30, int length = 300}) {
+  final text = line.text;
   final first = query.ranges(text).firstOrNull?.$1 ?? 0;
   var from = 0;
   if (first > before + 10) {
@@ -122,7 +124,9 @@ String snippet(String text, SearchQuery query, {int before = 30, int length = 30
     from = _whole(text, from);
   }
   final to = _whole(text, (from + length).clamp(0, text.length));
-  return '${from > 0 ? '… ' : ''}${text.substring(from, to)}';
+  if (from == 0 && to == text.length) return line;
+  final cut = line.slice(line.letterOf(from), line.letterOf(to));
+  return from > 0 ? MarkedText('… ') + cut : cut;
 }
 
 /// [i], or one before it when it would cut a character in two.

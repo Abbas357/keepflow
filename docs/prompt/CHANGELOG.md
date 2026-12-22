@@ -360,12 +360,233 @@ the `lists` scene.
 - A card shows its first 8 lines (3 in the list view); items past them are ticked in the note.
 - Not run on an Android device.
 
+## Phase 4: Formatting (2026-12-21)
+
+Bold, italic, underline, strikethrough and links inside a line; headings, bullets and numbered
+lines for whole lines; a toolbar, keys and typed shortcuts; links that open; copy that keeps
+the formatting, and Markdown and plain text out. Decision 7 was approved as written at its
+start.
+
+**Data.** Nothing new in either database: `keepflow.db` stays at version 3 and there is no
+migration. New kinds `h1`, `h2`, `bullet`, `number` go in `note_blocks.kind`; styles go in
+`note_blocks.marks`, a JSON list of `{kind, start, end, url?}`, with offsets in letters as
+seen (graphemes, rule 6). `text` stays plain. Old notes have `marks` null and read as before.
+
+**Logic, apart from screens.**
+- `lib/state/marked_text.dart`: `Mark`, `MarkKind` and `MarkedText`, a line's words with its
+  marks, always tidy (marks of one style that touch or overlap are one, sorted, cut to the
+  line). `parse` and `json` (marks that cannot be read are left out; unknown kinds are kept),
+  `add`, `remove`, `toggle`, `covers`, `over` (what typing at a point or over a selection
+  takes), `replace(start, end, words, on:)`, `diff` and `edit` (the change between two texts,
+  settled by the cursor when letters repeat), `slice`, `split`, `+`, `lines`, `joinLines`,
+  `paint`. `findLinks` finds http, https, www and emails in words (no punctuation that ends
+  a sentence); `linkAddress` keeps what a person typed as an address only for a web page,
+  an email or a phone number; `openableLink` opens only http, https, mailto and tel.
+- `lib/state/note_writers.dart`: `noteToMarkdown` and `noteToPlainText`, plain functions for
+  Phases 10 and 12. Markdown: the title as `#`, `h1` as `##`, `h2` as `###`, lists nested by
+  their content column, `- [ ]` for items, `<u>` for underline, `~~` for strikethrough,
+  overlapping marks nested with their spaces outside, and the rest escaped.
+- `models.dart`: `BlockKind.h1`, `h2`, `bullet`, `number`, `listed`, `heading` and `numbers`
+  (1, 2, 3 by run and by depth, again after any other line). `CardLine.marks`.
+- `note_doc.dart`: `DocLine` (a line's marked words, kind, depth and tick, for copy, paste
+  and Undo); `shortcuts` (`[] `, `[ ] `, `# `, `## `, `- `, `* `, `1. `), applied only when
+  the space is typed, not pasted, and `untype` for Undo; `setMarked`, `splitMarked` (Enter and
+  paste, marks split and joined with the words, pasted lines keeping their kinds),
+  `typedMarked`, `restoreLine`, `toggleKind`. Bullets and numbered lines indent, move and
+  step out with Enter like items, three levels deep. A list nests only under its own kind:
+  items under items, bullets and numbers under bullets and numbers (`DocBlock.holds`); a kind
+  change brings lines that no longer fit out to where they do.
+
+**Screens.**
+- `marked_field.dart`: `MarkedController`, a field's controller that keeps the marks in step
+  with every edit and draws them. What typing puts on is taken where the cursor is put down
+  (inside a mark, or over all of a selection); a style switched on or off there holds while
+  typing on. Typing at a mark's end goes on with it only while it is switched on. `LinkCard`
+  (address, Open, Copy address, Remove link) and `askLink` (Add a link, Edit link).
+- `note_editor.dart`: the toolbar is at the top of a note on a computer (it wraps when the
+  pane is narrow) and above the keyboard on a phone (it scrolls): Bold, Italic, Underline,
+  Strikethrough, Link, H1, H2, Bulleted list, Numbered list, Checkbox, Indent, Outdent, Move
+  up, Move down and the list menu, each lit when on where the cursor is. Keys: Ctrl+B, I, U,
+  Ctrl+Shift+X, Ctrl+K, Ctrl+Alt+1 and 2, Ctrl+Shift+8 and 7 (Cmd on a Mac), over the line
+  or over chosen lines. Ctrl+Z right after a style, a kind or a typed shortcut takes it back;
+  so does Backspace at the start of a line made by a shortcut. Headings are larger, bullets
+  change shape by depth, numbers use figures of one width. Links: a tap opens on a touch screen,
+  Ctrl+click with a mouse (a plain click puts the cursor), hover shows the card, a long press
+  or right click adds Open, Copy address and Remove link to the field's menu. Copy and Cut
+  (Ctrl+C, Ctrl+X, the menu) keep the marks and kinds for a paste (Ctrl+V or the menu's
+  Paste) inside KeepFlow; anything else comes in plain. The note's More menu has Copy as
+  Markdown and Copy as plain text.
+- `app_shell.dart`: Ctrl+B (sidebar) and Ctrl+K (menu search) stand aside while the cursor is
+  in a line of a note that can be changed (`NoteEditor.takes`); in the title they work.
+- `note_card.dart` and `note_repository.dart`: cards show headings, bullets, numbers and
+  marks in small, with links in the card's ink.
+- `note_actions.dart`: `copyNoteAs`; a card's menu has Copy as Markdown and Copy as plain
+  text, for viewers too.
+- Help: a Formatting topic; Lists names the toolbar; Search notes Ctrl+K in a note.
+
+**Fixed on the way** (found in the browser): the line the toolbar and Ctrl+B act on did not
+follow the cursor to the new line after Enter, which in Phase 3 sent Indent and Move to the
+line above; with the screen reader mode on, the first save took the cursor out of the line
+(the hover card's `OverlayPortal`; it is now an `OverlayEntry` put in while it shows); a
+letter typed right after the browser moved the cursor took the style of where the cursor had
+been.
+
+**Tests** (87, plus the pictures). New: `formatting_test` (23: every `MarkedText` operation,
+Urdu and emoji, repeated letters, unreadable marks, the field's controller with a cursor the
+browser moved, Enter and paste with marks, copied lines with kinds, Enter on a heading, every
+typed shortcut with Undo, numbering, bullets and numbers with Tab and Enter, nesting by kind
+with the tick back on Undo, links found and typed, both writers). `cloud_sync_test` adds
+formatting and kinds reaching a second device. `screenshots_test` adds the `formatting`
+scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes.
+- The `code-review` skill: 9 findings, all fixed (a typed letter taken for a paste, a tick
+  lost on Undo of a kind, Ctrl+K and Ctrl+B dead in the title, bullets nesting under items,
+  a pasted "- " turned into a bullet, a link put on the wrong letters after a sync while its
+  box was open, lines left too deep below a paste, AltGr with a digit taken as a heading key
+  on Windows, phone numbers refused as a link's address).
+- Pictures (`formatting` scene, phone and desktop, light and dark): cards with formatting, a
+  note with every kind, Bold lit while typing, the link box, the More menu.
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 3,658,147 bytes, up
+  from 3,602,639 after Phase 3.
+- In headless Chromium on the release build: `## ` then Ctrl+Z back to `## `; Ctrl+B on a
+  word, then typing after it (plain), inside it (bold), Ctrl+B off in the middle; bullets and
+  numbers with Tab, Shift+Tab and Enter out of an empty one; Ctrl+K on words with an address;
+  a pasted address showing as a link; Urdu with bold on one word; Copy as Markdown and as
+  plain text of that note, both right; the hover card with its address; a plain click not
+  opening, Ctrl+click opening a new tab; Ctrl+C and Ctrl+V of a line with a link keeping it;
+  toolbar clicks keeping the cursor and selection; Ctrl+K in the title opening the menu
+  search; at phone size, the toolbar at the bottom and a tap on an address opening it;
+  typing across Enter with the screen reader mode on. No errors in the console.
+
+**Left open.**
+- Ctrl+Z in a line takes back the last style, kind or shortcut only; the field's own undo
+  of words does not bring back marks that went with them. Phase 9 brings history and undo.
+- On the web a right click shows the browser's menu, not the field's; a paste from that menu
+  comes in plain. Pointing at a link still shows its card.
+- Driven faster than a person types (a script), Shift+arrows right after plain arrows can
+  start from where the cursor was a moment before: the browser moves the cursor for plain
+  arrows and tells the app a moment later. At a person's pace it is right.
+- Ctrl+Alt+1 and 2 do nothing with the right Alt key, which types letters on many
+  keyboards; the left one works.
+- Markdown puts underline as `<u>`, which not every reader shows.
+- Not run on an Android device; the live Supabase project was not used.
+
+## Phase 5: Order and many at once (2026-12-21)
+
+Notes in the order a person wants across pages, dragged by hand, viewed as they like, and
+handled many at once; categories by name, moved, explained, and in a tree in the menu.
+Decision 14 was approved as written at its start. Built on the branch
+`claude/charming-franklin-xu4vr1`, on top of Phase 4's branch; both are on `main` since
+2026-12-22.
+
+**Data.** `keepflow.db` goes to version 4 (`_order`): a device-only table `note_keys (note_id,
+title_key)`, the key that sorts by title, with triggers that clear a note's key when its title
+or any of its lines change or it goes; `ensureTitleKeys` builds the missing ones before a
+title order is read. Indexes `idx_notes_edited` and `idx_notes_created` on shown notes. No
+synced table changed and there is no Supabase migration: `position` already existed on notes
+and categories. A backup made before the phase restores as it was (tested from version 3).
+
+**Logic, apart from screens.**
+- `note_order.dart`: `NoteSort` (by hand, last edited, date created, title, and last archived
+  for the Archive) and `TileSort` (by hand, by name). `naturalKey` and `titleKey`: capitals
+  ignored, runs of figures by their value (Arabic and Urdu figures too), titled notes first,
+  then untitled by their first line, then empty ones. `compareNatural` for tiles by name.
+- `note_repository.dart`: every order is sorted in SQL, a page at a time, pinned first, ties by
+  id. `inPlace(sort:, colour:)` also returns the colours in use; `idsInPlace` and `idsArchived`
+  (every id across the pages, for Select all). `placeNote` puts a note between its new
+  neighbours with a real number, and renumbers only the run that has no room;
+  `moveToEdge` (Move to top and bottom, across pages). `within`, `snapshot`, `setMany` and
+  `putBack` for a change to many notes with one Undo.
+- `category_tree.dart`: `loopBreaks`, the one rule every device uses to break a loop of
+  parents (at the latest change, ties by id); the tree, its paths and its parents follow it.
+- `app_controller.dart`: `_breakLoops` writes the break for top categories this person may
+  edit, so it syncs. `moveCategoryInto` (refused into another top category, under itself or
+  its own, or next to a name already there, as `MoveProblem`), `movesFor`, `tilesInOrder`,
+  `details` (`CategoryDetails`). `placeNote`, `noteToEdge`, and `pinNotes`, `colorNotes`,
+  `moveNotes` (inside one top category), `archiveNotes`, `trashNotes`, each returning a
+  `ManyUndo` for `undoMany`; only notes this person may change are touched, and an open note
+  takes the change in.
+- `note_selection.dart`: `NoteSelection`, the chosen ids across pages with whether each is
+  pinned: toggle, Shift range, add, `keepOnly` (notes gone from the list leave the choice).
+- `settings_controller.dart`, on the device: the order of notes for each place and for the
+  Archive, the order of tiles for each place, compact cards, the edited time on cards.
+
+**Screens.**
+- `many_notes.dart`: `NotesHeader` (how many, the order button, the View button), `ColourRow`
+  (a dot for each colour in use; a tap keeps only that colour, Show all), `SelectAllOffer`
+  ("Select all 340 in this category" once the page is chosen), `SelectionBar` (how many
+  chosen, Select all on this page, Pin or Unpin, Colour, Move to, Archive or Unarchive,
+  Delete; More for this note while one is chosen), and the actions with one Undo.
+- `note_card.dart`: cards compact or roomy, the edited time at their foot, a ring to choose
+  and a mark when chosen. Choosing: a long press on a phone, Ctrl+click and Shift+click on a
+  computer, any tap once choosing. By hand, a card is dragged among those of its group
+  (pinned or not) with a line where it will land: at once with a mouse, after a hold with a
+  finger (a held card let go unmoved is chosen), so a swipe still scrolls on a tablet.
+  `PagedNotes` keeps the last page on screen while only the order or the filter changes.
+- `place_page.dart` and `archive_page.dart`: the header, the colour row and the choice, with
+  Esc, Ctrl+A and Delete. Move to top and Move to bottom in a card's menu while the order is
+  by hand. An open note among the chosen closes before they are deleted, archived or moved.
+- Categories: the three dots at the top hold Categories by hand or by name (Home and each
+  category apart), Move to and Details. A tile's menu adds Move to and Details (Details for
+  viewers too). `category_details.dart`: the Move dialog and the Details dialog (where, sub-
+  categories in it and under it, notes, made, shared with).
+- `menu_tree.dart`: under Home in the menu, the categories as a tree that opens level by
+  level, opened down to the place on screen, which is marked.
+- Help: a topic "Order and many at once"; Notes, Arranging tiles and Renaming and deleting
+  say where the new things are.
+
+**Tests** (102, plus the pictures). New: `order_test` (13: the title key, every order across
+three pages with pinned on top and each category apart, Note 2 before Note 10 and the colour
+filter, a drag kept after a restart and at a page edge, the shortest renumbering, Move to top
+from page 3, a choice across pages with ten deleted and one Undo and all 340 moved, notes
+kept inside their top category and nothing for a viewer, Meetings moved under Projects with
+what is in it and the refusals, the loop rule and a looped tree's paths, a loop in the
+database repaired and queued, tiles by name, the version 3 to 4 upgrade with a backup).
+`cloud_sync_test` adds a loop made on two devices (both show the same tree, nothing missing)
+and a dragged card's place on a second device. `screenshots_test` adds the `order` scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes.
+- The `code-review` skill: 6 findings, all fixed (a viewer's looped tree could hang the app in
+  its paths and the trash; notes hidden by the colour filter stayed chosen; a double click on
+  Delete broke its Undo; on a tablet's browser a card's drag took the swipe from the list; the
+  menu tree threw on an address not yet in the tree; an open note could be deleted many at
+  once and still be edited).
+- Pictures (`order` scene, phone and desktop, light and dark): each order and its menu, the
+  View menu, compact grid and list, the edited time, the colour filter, notes chosen, Select
+  all, a tile's menu, Move "Meetings" into, the category options, Details, the tree in the
+  menu, Home by name, the Archive's orders. The other scenes still pass.
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 3,716,450 bytes, up
+  from 3,658,147 after Phase 4.
+- In headless Chromium on the release build: by hand, title (untitled notes by their first
+  line, Note 2 before Note 10, capitals ignored), last edited; a card dragged to the end kept
+  after a reload; Ctrl+click two, Pin and one Undo; Ctrl+click and Shift+click a range, the
+  Delete key and one Undo; a double click on Delete with the open note chosen (it closes, one
+  snackbar, one Undo for both); sub-categories by name; Move to with the category's own
+  under it not offered; the tree opened level by level to a deep one, marked; Details. At
+  phone size a long press chooses and a tap adds; at tablet size with touch a swipe scrolls
+  and a hold chooses. No errors in the console.
+
+**Left open.**
+- The Archive has no order by hand (Last archived instead) and is not split by pin.
+- Grid or list, compact cards and the edited time are one choice for the device, not for each
+  category. The colour filter is not in the address and is gone after leaving the category.
+- Moving a category has no Undo; it can be moved back.
+- Until an editor's device repairs a loop, a viewer sees the same tree, but notes in those
+  categories are left out of search and the Archive.
+- On a phone a long press now chooses a note; the note's own menu is under More in the bar.
+- Search results cannot be chosen many at once yet. On a tablet in a browser, notes
+  are chosen by a hold only while the order is by hand.
+- Not run on an Android device; the live Supabase project was not used.
+
 ## Phase 6: Search (2026-12-22)
 
-Built before Phases 4 and 5, at the user's choice. Decision 15 was approved as written at its
-start. The filters for files and reminders, and captions and file names, wait for their phases.
+Built on `main` before Phases 4 and 5 had reached it; the three were joined on 2026-12-22 (the
+end of this section). Decision 15 was approved as written at its start. The filters for files and reminders, and captions and file names, wait for their phases.
 
-**Data.** `keepflow.db` is version 4: `note_search` (`note_id`, `title`, `words`) holds each
+**Data.** `keepflow.db` is version 5: `note_search` (`note_id`, `title`, `words`) holds each
 note's words folded, the title first and then one line per block. It is the device's own: not
 synced, not in a backup, and no cloud migration goes with it. Triggers delete a note's row
 when its words change, and `NoteRepository.fillSearch()` writes the missing ones, after the
@@ -380,6 +601,7 @@ upgrade**, or old rows keep the old folding.
 - `lib/state/search.dart`: `SearchQuery.parse` (`want`, `without`, `matches`, `ranges`), at
   most 32 words; `findIn(text, what)` for a literal find; `snippet`; `SearchFilter`.
 - `NoteDoc.replace(found, by)` gives the swaps and `undoReplace(swaps)` takes them back.
+  `MarkedText.replaceAll` gives the new words the marks that were on all of the old ones.
 
 **State.** `NoteRepository.search(scope, query, filter:, edited:, page:)`: a match in the
 title first, then the last edited; each result carries up to 3 matching lines.
@@ -394,14 +616,13 @@ title first, then the last edited; each result carries up to 3 matching lines.
   anywhere. The menu search is gone: the search box offers the pages.
 - `lib/ui/notes/find_bar.dart` and the find part of `note_editor.dart`: Ctrl+F, Ctrl+H, the
   More menu on a phone (Find in note, Replace, Move to).
-- `lib/ui/widgets/marked_text.dart`: `markedSpan`, and `NoteText`, the controller of every
-  line of a note, which paints the matches. **Phase 4's formatting goes in the same
-  controller.** Colours: `context.tone.mark` and `markNow`.
-- `PagedNotes(keep: true)` shows the last page until the next one is read.
+- `lib/ui/widgets/found_text.dart`: `foundSpan` marks matches over any flat span, its bold and
+  links kept; `FoundText` does it for a field, in `TitleText` and Phase 4's `MarkedController`.
+  Colours: `context.tone.mark` and `markNow`.
 
 **Tests.** `search_test` (the parser, matching in several scripts, marked ranges, find,
 snippets, Edited, Replace all of 12 with Undo, where it looks, order, chips, a very long note,
-the table kept in step, the upgrade from version 3, 250 results, the speed). `screenshots_test`
+the table kept in step, the upgrade from version 3 and from both version 4s, 250 results, the speed). `screenshots_test`
 adds the `search` scene.
 
 **Checked here.**
@@ -421,7 +642,17 @@ adds the `search` scene.
 - Pictures (`search`, `home`, `notes`, `lists` scenes; phone and desktop, light and dark).
 
 **Left open.**
-- Replaced words keep their bold: Phase 4 brings formatting and must finish this (the open
-  line in `phase-06-search.md`).
 - The speed and a very long note were not tried on an Android device.
 - Which place a search looked in is not kept with the recent searches.
+
+**Joining Phases 4, 5 and 6 (2026-12-22).** Phase 5 and Phase 6 had each called their database
+version 4. Phase 5 keeps 4 and search is 5; the step to 5 also makes Phase 5's tables where
+they are missing, so a device that ran either build is put right. Ctrl+K adds a link in a line
+of a note and goes to the search box anywhere else. A numbered line found by a search shows a
+bullet on its card, since its number there would be wrong. Opening the search ends a choice of
+many notes. Cards in results follow Compact cards and the edited time.
+Checked after joining: `flutter analyze` clean and all 118 tests; the `home`, `notes`, `lists`,
+`formatting`, `order` and `search` scenes; `main.dart.js` 3,813,084 bytes; in headless Chromium,
+bold and numbered lines found and marked, Replace all on a bold word and its Undo, Ctrl+K in a
+line and outside one, a choice of notes ended by a search, and the More menu at phone width. No
+errors in the console.

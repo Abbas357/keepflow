@@ -51,17 +51,17 @@ No table changes: a block's `marks` and `kind` columns exist since Phase 2.
 
 ## Acceptance criteria
 
-- [ ] Bold put on a word is still on exactly that word after typing before it, after it and
+- [x] Bold put on a word is still on exactly that word after typing before it, after it and
       in the middle of it, and after a restart and a sync to a second device.
-- [ ] Enter in the middle of a bold phrase gives two blocks, each bold where it was.
-- [ ] `## ` at the start of a line makes a heading and removes the typed marks; Undo brings
+- [x] Enter in the middle of a bold phrase gives two blocks, each bold where it was.
+- [x] `## ` at the start of a line makes a heading and removes the typed marks; Undo brings
       them back as text.
-- [ ] Numbered lines count 1, 2, 3, start again after a line of text, and count on their own
+- [x] Numbered lines count 1, 2, 3, start again after a line of text, and count on their own
       at each depth.
-- [ ] A pasted web address opens the browser when tapped.
-- [ ] The same note looks the same on a phone and on the web.
-- [ ] Bold on part of an Urdu word, and on a word with an emoji, stays on the right letters.
-- [ ] "Copy as Markdown" of a note with every kind gives correct Markdown.
-- [ ] Tests cover every `MarkedText` operation, numbering, the typed shortcuts and both
+- [x] A pasted web address opens the browser when tapped.
+- [x] The same note looks the same on a phone and on the web.
+- [x] Bold on part of an Urdu word, and on a word with an emoji, stays on the right letters.
+- [x] "Copy as Markdown" of a note with every kind gives correct Markdown.
+- [x] Tests cover every `MarkedText` operation, numbering, the typed shortcuts and both
       writers.
-- [ ] Notes and lists from Phases 2 and 3 read exactly as before (rule 1).
+- [x] Notes and lists from Phases 2 and 3 read exactly as before (rule 1).

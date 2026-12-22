@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart' show DateFormat;
 import 'package:provider/provider.dart';
 
 import '../../core/category_icons.dart';
@@ -19,17 +19,20 @@ import '../../data/repositories/app_repository.dart';
 import '../../data/repositories/note_repository.dart';
 import '../../state/app_controller.dart';
 import '../../state/category_tree.dart';
+import '../../state/marked_text.dart';
 import '../../state/note_doc.dart';
+import '../../state/note_writers.dart';
 import '../../state/search.dart';
-import '../widgets/marked_text.dart';
+import '../widgets/found_text.dart';
 import 'find_bar.dart';
+import 'marked_field.dart';
 import 'note_actions.dart';
 
 /// One block's field. The field with the cursor goes with the cursor when lines split or join (see _carry), so
 /// what is typed next never lands in another field: [id] is the block it shows now.
 class _Field {
   String id;
-  final NoteText text;
+  final MarkedController text;
   final FocusNode focus;
   final GlobalKey key = GlobalKey();
 
@@ -40,6 +43,25 @@ class _Field {
     focus.dispose();
   }
 }
+
+/// What was last copied in KeepFlow: its words as the clipboard holds them, and its lines with their marks and
+/// kinds. A paste of the same words brings those back; anything else pasted is plain text.
+class _Clip {
+  final String plain;
+  final List<DocLine> lines;
+
+  /// Whole lines: one pasted into an empty line takes its kind too.
+  final bool whole;
+
+  const _Clip(this.plain, this.lines, {this.whole = false});
+}
+
+_Clip? _clip;
+
+String _flat(String s) => s.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+
+/// A change to one line that Ctrl+Z takes back right after: a mark, a kind, or a shortcut typed at its start.
+typedef _LineUndo = ({String id, DocLine was, TextSelection sel, bool typed});
 
 /// An open note: the title and the body as one sheet, saved by itself a moment after typing stops.
 class NoteEditor extends StatefulWidget {
@@ -66,6 +88,16 @@ class NoteEditor extends StatefulWidget {
     this.pane = false,
   });
 
+  /// Whether Ctrl+[key] formats a note's words, so the app's own key for it stands aside: Ctrl+B and Ctrl+K in a
+  /// line being typed in, Ctrl+B over chosen lines. In the title they stay the app's.
+  static bool takes(LogicalKeyboardKey key) {
+    final focus = FocusManager.instance.primaryFocus;
+    final s = focus?.context?.findAncestorStateOfType<_NoteEditorState>();
+    if (s == null || s._readOnly) return false;
+    if (s._fields.values.any((f) => f.focus == focus)) return true;
+    return focus == s._bodyFocus && key == LogicalKeyboardKey.keyB;
+  }
+
   @override
   State<NoteEditor> createState() => _NoteEditorState();
 }
@@ -89,7 +121,7 @@ class _NoteEditorState extends State<NoteEditor> {
   bool get _alive => mounted && !_disposed;
 
   final _marks = FindMarks();
-  late final _title = NoteText(_marks);
+  late final _title = TitleText(_marks);
   final _titleKey = GlobalKey();
   late final FocusNode _titleFocus = FocusNode(onKeyEvent: _onTitleKey);
   final _fields = <String, _Field>{};
@@ -116,7 +148,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _pickedOver = p == null ? const [] : _shownIds();
   }
 
-  /// The block the cursor was in last, for the buttons under the note.
+  /// The block the cursor was in last, for the toolbar's buttons.
   String? _last;
 
   /// Lists whose ticked items are folded away, by the id of their first item.
@@ -146,6 +178,21 @@ class _NoteEditorState extends State<NoteEditor> {
   int _arrivals = 0;
   DateTime? _edited;
   String? _lastProblem;
+
+  _LineUndo? _undoLine;
+
+  /// The link the mouse is over, with its block and where it shows.
+  (String, LinkHit, Rect)? _hover;
+  // Put in the overlay only while it shows: an OverlayPortal around the editor made a screen reader's cursor
+  // leave the line on the first save.
+  OverlayEntry? _hoverEntry;
+
+  /// The next change to a line is a paste (Ctrl+V or the menu's Paste): only then can it be words copied here.
+  bool _pasting = false;
+  Timer? _hoverTimer;
+
+  /// Where and when the last press on a line began, for telling a tap on a link.
+  (Offset, DateTime, PointerDeviceKind)? _press;
 
   @override
   void initState() {
@@ -182,6 +229,8 @@ class _NoteEditorState extends State<NoteEditor> {
     _app.findAsked.removeListener(_askFind);
     _app.closedForTicks(_tickFromCard);
     _life.dispose();
+    _hoverTimer?.cancel();
+    _hoverEntry?.remove();
     // Left without closing: by the path, the browser's back, or another note opened in its place.
     if (!_left) unawaited(_leave());
     _title.dispose();
@@ -244,7 +293,7 @@ class _NoteEditorState extends State<NoteEditor> {
     late final _Field f;
     f = _Field(
       b.id,
-      NoteText(_marks, text: b.text),
+      MarkedController(b.marked, finding: _marks),
       FocusNode(debugLabel: 'block', onKeyEvent: (_, e) => _onBlockKey(f.id, e)),
     );
     f.focus.addListener(() => _focusChanged(f.id, f.focus.hasFocus));
@@ -263,6 +312,7 @@ class _NoteEditorState extends State<NoteEditor> {
     f.id = to;
     _fields[to] = f;
     if (_focused == from) _focused = to;
+    if (_last == from) _last = to;
     // The cursor left the block it was in: a change that came for it meanwhile shows now.
     if (doc.indexOf(from) >= 0) doc.leave(from);
   }
@@ -277,10 +327,12 @@ class _NoteEditorState extends State<NoteEditor> {
       final f = _field(b);
       if (f.text.text != b.text) {
         final at = f.text.selection.baseOffset;
-        f.text.value = TextEditingValue(
-          text: b.text,
+        f.text.show(
+          b.marked,
           selection: TextSelection.collapsed(offset: at < 0 ? b.text.length : math.min(at, b.text.length)),
         );
+      } else if (f.text.marked.json != b.marks) {
+        f.text.show(b.marked);
       }
     }
     final gone = [
@@ -294,12 +346,18 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_alive) setState(() {});
   }
 
-  void _focusAt(Caret c) {
+  /// The cursor to [c]. [keepStyle]: it got there by typing (Enter), so what typing puts on stays.
+  void _focusAt(Caret c, {bool keepStyle = false}) {
     final doc = _doc;
     if (doc == null || doc.blocks.isEmpty) return;
     final b = doc.blocks[c.block.clamp(0, doc.blocks.length - 1)];
     final f = _field(b);
-    f.text.selection = TextSelection.collapsed(offset: c.offset.clamp(0, f.text.text.length));
+    final at = TextSelection.collapsed(offset: c.offset.clamp(0, f.text.text.length));
+    if (keepStyle) {
+      f.text.place(at);
+    } else {
+      f.text.selection = at;
+    }
     _clearBlocks();
     // At once when the field is built, so the next key goes to it; shown once the lines are laid out.
     final now = f.focus.context != null;
@@ -352,35 +410,79 @@ class _NoteEditorState extends State<NoteEditor> {
     final i = doc.indexOf(id);
     final f = _fields[id];
     if (i < 0 || f == null) return;
+    _undoLine = null;
+    final wasEmpty = doc.blocks[i].text.isEmpty;
+    var m = f.text.marked;
+    final edit = f.text.lastEdit;
+    final clip = _pasting ? _pasted(edit) : null;
+    _pasting = false;
     try {
+      final cursor = f.text.selection.baseOffset < 0 ? text.length : f.text.selection.baseOffset;
       if (text.contains('\n') || text.contains('\r')) {
-        final cursor = f.text.selection.baseOffset < 0 ? text.length : f.text.selection.baseOffset;
-        final caret = doc.splitLines(i, text, cursor);
+        List<DocLine?>? styles;
+        if (clip != null && clip.lines.length > 1) {
+          m = m.paint(edit!.$1, MarkedText.joinLines([for (final l in clip.lines) l.text]));
+          styles = [edit.$1 == 0 ? clip.lines.first : null, ...clip.lines.skip(1)];
+        }
+        final caret = doc.splitMarked(i, m, cursor, styles: styles);
         _carry(id, caret);
         _syncFields();
-        _focusAt(caret);
+        _focusAt(caret, keepStyle: true);
         _changed(structure: true);
         return;
       }
-      final cut = doc.typed(i, text);
+      if (clip != null && clip.lines.length == 1) {
+        m = m.paint(edit!.$1, clip.lines.single.text);
+        f.text.show(m);
+        if (clip.whole && wasEmpty) {
+          doc.splitMarked(i, m, cursor, styles: [clip.lines.single]);
+          _changed(structure: true);
+          return;
+        }
+      }
+      final cut = doc.typedMarked(i, m, shortcut: edit != null && edit.$1 == edit.$2 && edit.$3 == ' ');
       if (cut > 0) {
-        final at = f.text.selection.baseOffset - cut;
-        f.text.value = TextEditingValue(
-          text: doc.blocks[i].text,
-          selection: TextSelection.collapsed(offset: at.clamp(0, doc.blocks[i].text.length)),
+        final at = math.max(0, f.text.selection.baseOffset - cut);
+        final line = doc.blocks[i];
+        _undoLine = (
+          id: id,
+          was: DocLine(MarkedText(text.substring(0, cut)) + line.marked),
+          sel: TextSelection.collapsed(offset: at + cut),
+          typed: true,
         );
+        f.text.show(line.marked, selection: TextSelection.collapsed(offset: math.min(at, line.text.length)));
         _changed(structure: true);
         return;
       }
     } on LimitProblem catch (p) {
-      final old = doc.blocks[i].text;
-      f.text.value = TextEditingValue(
-        text: old,
-        selection: TextSelection.collapsed(offset: old.length),
-      );
+      final old = doc.blocks[i];
+      f.text.show(old.marked, selection: TextSelection.collapsed(offset: old.text.length));
       _tell(p.message);
     }
     _changed(structure: false);
+  }
+
+  /// What was just pasted, when it is what was last copied in KeepFlow.
+  _Clip? _pasted((int, int, String)? edit) {
+    final c = _clip;
+    if (c == null || edit == null || edit.$3.isEmpty) return null;
+    return _flat(edit.$3) == c.plain ? c : null;
+  }
+
+  /// The words selected in block [id], kept with their marks for a paste inside KeepFlow.
+  void _copyWords(String id) {
+    final f = _fields[id];
+    if (f == null) return;
+    final sel = f.text.selection;
+    if (!sel.isValid || sel.isCollapsed) return;
+    final m = f.text.marked;
+    final piece = m.slice(m.letterOf(sel.start), m.letterOf(sel.end));
+    _clip = _Clip(_flat(piece.text), [for (final l in piece.lines()) DocLine(l)]);
+  }
+
+  void _copyLines(List<int> lines) {
+    final doc = _doc!;
+    _clip = _Clip(_flat(_textOf(lines)), [for (final k in lines) DocLine.of(doc.blocks[k])], whole: true);
   }
 
   void _changed({required bool structure}) {
@@ -509,6 +611,7 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_disposed) return;
     if (has) {
       _focused = id;
+      if (_undoLine?.id != id) _undoLine = null;
       if (id != NoteDoc.titleFocus && _last != id) setState(() => _last = id);
       if (_blocks != null) setState(() => _blocks = null);
       return;
@@ -577,6 +680,10 @@ class _NoteEditorState extends State<NoteEditor> {
 
   KeyEventResult _onBlockKey(String id, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final pressed = HardwareKeyboard.instance;
+    _pasting =
+        (_ctrl && e.logicalKey == LogicalKeyboardKey.keyV) ||
+        (pressed.isShiftPressed && e.logicalKey == LogicalKeyboardKey.insert);
     final doc = _doc;
     final f = _fields[id];
     if (doc == null || f == null || _composing) return KeyEventResult.ignored;
@@ -592,11 +699,46 @@ class _NoteEditorState extends State<NoteEditor> {
     final rtl = directionOf(text, Directionality.of(context)) == TextDirection.rtl;
     final plain = !keys.isShiftPressed && !keys.isAltPressed && !_ctrl;
     final item = doc.blocks[i].isItem;
+    final listed = doc.blocks[i].isListed;
     // Lines are reached in the order they show, which is not their order when ticked items go to the bottom.
     final shown = _shown();
     final at = shown.indexOf(i);
     final before = at > 0 ? shown[at - 1] : null;
     final after = at >= 0 && at < shown.length - 1 ? shown[at + 1] : null;
+
+    // Copied words keep their marks for a paste inside KeepFlow; the copy itself goes on as usual.
+    if (_ctrl && !keys.isShiftPressed && (key == LogicalKeyboardKey.keyC || key == LogicalKeyboardKey.keyX)) {
+      _copyWords(id);
+    }
+
+    if (!_readOnly && modPressed) {
+      final shift = keys.isShiftPressed;
+      final alt = keys.isAltPressed;
+      final style = switch (key) {
+        LogicalKeyboardKey.keyB when !shift && !alt => MarkKind.bold,
+        LogicalKeyboardKey.keyI when !shift && !alt => MarkKind.italic,
+        LogicalKeyboardKey.keyU when !shift && !alt => MarkKind.underline,
+        LogicalKeyboardKey.keyX when shift && !alt => MarkKind.strike,
+        _ => null,
+      };
+      if (style != null) {
+        _style(style);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyK && !shift && !alt) {
+        unawaited(_link(id));
+        return KeyEventResult.handled;
+      }
+      final kind = _kindKey(e, shift: shift, alt: alt);
+      if (kind != null) {
+        _kind(kind, [i]);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyZ && !shift && !alt && _undoLine?.id == id) {
+        _undoFormat();
+        return KeyEventResult.handled;
+      }
+    }
 
     if (!_readOnly) {
       if (key == LogicalKeyboardKey.keyC && _ctrl && keys.isShiftPressed) {
@@ -607,7 +749,7 @@ class _NoteEditorState extends State<NoteEditor> {
         if (item) _tick(i);
         return KeyEventResult.handled;
       }
-      if (key == LogicalKeyboardKey.tab && item && !_ctrl && !keys.isAltPressed) {
+      if (key == LogicalKeyboardKey.tab && listed && !_ctrl && !keys.isAltPressed) {
         _indent(i, keys.isShiftPressed ? -1 : 1);
         return KeyEventResult.handled;
       }
@@ -620,8 +762,14 @@ class _NoteEditorState extends State<NoteEditor> {
 
     try {
       if (key == LogicalKeyboardKey.backspace && atStart && !_readOnly && !_ctrl) {
-        // An item turns into text first; the next Backspace joins it to the line above.
-        if (item) {
+        // Right after a shortcut typed at the start, what was typed comes back as text.
+        if (_undoLine case final u? when u.id == id && u.typed) {
+          _undoFormat();
+          return KeyEventResult.handled;
+        }
+        // A heading or a list line turns into text first; the next Backspace joins it to the line above.
+        final kind = doc.blocks[i].kind;
+        if (kind != BlockKind.text && BlockKind.wordsOnly(kind)) {
           doc.setKind(i, BlockKind.text);
           _changed(structure: true);
           return KeyEventResult.handled;
@@ -767,6 +915,22 @@ class _NoteEditorState extends State<NoteEditor> {
     final shown = _shown();
     final last = shown.length - 1;
     final here = shown[extent.clamp(0, last)];
+    if (!_readOnly && modPressed) {
+      final shift = keys.isShiftPressed;
+      final alt = keys.isAltPressed;
+      final style = switch (key) {
+        LogicalKeyboardKey.keyB when !shift && !alt => MarkKind.bold,
+        LogicalKeyboardKey.keyI when !shift && !alt => MarkKind.italic,
+        LogicalKeyboardKey.keyU when !shift && !alt => MarkKind.underline,
+        LogicalKeyboardKey.keyX when shift && !alt => MarkKind.strike,
+        _ => null,
+      };
+      final kind = _kindKey(e, shift: shift, alt: alt);
+      if (style != null || kind != null) {
+        style != null ? _style(style) : _kind(kind!, _selected);
+        return KeyEventResult.handled;
+      }
+    }
     if (keys.isShiftPressed && key == LogicalKeyboardKey.arrowUp) {
       setState(() => _blocks = (anchor, math.max(0, extent - 1)));
     } else if (keys.isShiftPressed && key == LogicalKeyboardKey.arrowDown) {
@@ -776,9 +940,12 @@ class _NoteEditorState extends State<NoteEditor> {
     } else if (_ctrl && key == LogicalKeyboardKey.keyA) {
       setState(() => _blocks = (0, last));
     } else if (_ctrl && key == LogicalKeyboardKey.keyC) {
+      _copyLines(_selected);
       unawaited(Clipboard.setData(ClipboardData(text: _textOf(_selected))));
-    } else if (_ctrl && key == LogicalKeyboardKey.keyX) {
-      unawaited(Clipboard.setData(ClipboardData(text: _textOf(_readOnly ? _selected : _selectedWithChildren))));
+    } else if (_ctrl && key == LogicalKeyboardKey.keyX && !keys.isShiftPressed) {
+      final lines = _readOnly ? _selected : _selectedWithChildren;
+      _copyLines(lines);
+      unawaited(Clipboard.setData(ClipboardData(text: _textOf(lines))));
       if (!_readOnly) _deleteBlocks();
     } else if ((key == LogicalKeyboardKey.backspace || key == LogicalKeyboardKey.delete) && !_readOnly) {
       _deleteBlocks();
@@ -818,7 +985,7 @@ class _NoteEditorState extends State<NoteEditor> {
     shown.isEmpty ? _newLastLine() : _focusAt(Caret(shown.first, 0));
   }
 
-  /// What the buttons under the note act on: the selected lines, else the line the cursor was in last.
+  /// What the toolbar's buttons act on: the selected lines, else the line the cursor was in last.
   List<int> get _target {
     final doc = _doc;
     if (doc == null) return const [];
@@ -865,11 +1032,367 @@ class _NoteEditorState extends State<NoteEditor> {
     unawaited(_save());
   }
 
-  void _toggleItems(List<int> lines) {
-    if (lines.isEmpty) return;
-    _doc!.toggleItems(lines);
+  void _toggleItems(List<int> lines) => _kind(BlockKind.check, lines);
+
+  /// Ctrl+Alt+1 and 2 for headings, Ctrl+Shift+8 for bullets, Ctrl+Shift+7 for numbered lines, by the key's place
+  /// on the keyboard, so Shift's symbol does not matter.
+  static String? _kindKey(KeyEvent e, {required bool shift, required bool alt}) {
+    const physical = [
+      PhysicalKeyboardKey.digit1,
+      PhysicalKeyboardKey.digit2,
+      PhysicalKeyboardKey.digit7,
+      PhysicalKeyboardKey.digit8,
+    ];
+    const logical = [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit7,
+      LogicalKeyboardKey.digit8,
+    ];
+    var k = physical.indexOf(e.physicalKey);
+    if (k < 0) k = logical.indexOf(e.logicalKey);
+    // AltGr comes as Ctrl+Alt on Windows, and with a digit it types a letter on many keyboards (~ on French ones).
+    final down = HardwareKeyboard.instance.logicalKeysPressed;
+    final heading =
+        alt && !shift && !down.contains(LogicalKeyboardKey.altRight) && !down.contains(LogicalKeyboardKey.altGraph);
+    return switch (k) {
+      0 when heading => BlockKind.h1,
+      1 when heading => BlockKind.h2,
+      2 when shift && !alt => BlockKind.number,
+      3 when shift && !alt => BlockKind.bullet,
+      _ => null,
+    };
+  }
+
+  /// Lines [lines] (else the buttons' target) become [kind], or text when they all are already.
+  void _kind(String kind, [List<int>? lines]) {
+    final doc = _doc;
+    if (doc == null || _readOnly) return;
+    final target = lines ?? _target;
+    if (target.isEmpty) return;
+    if (target.length == 1) {
+      final b = doc.blocks[target.single];
+      final sel = _fields[b.id]?.text.selection;
+      _undoLine = (
+        id: b.id,
+        was: DocLine.of(b),
+        sel: sel != null && sel.isValid ? sel : TextSelection.collapsed(offset: b.text.length),
+        typed: false,
+      );
+    }
+    doc.toggleKind(target, kind);
     _changed(structure: true);
-    _refocus(lines.first);
+    _refocus(target.first);
+  }
+
+  /// Bold, italic, underline or strikethrough: over the selection, over every selected line, or for what is typed
+  /// next.
+  void _style(String kind) {
+    final doc = _doc;
+    if (doc == null || _readOnly) return;
+    if (_blocks != null) {
+      final lines = [
+        for (final k in _selected)
+          if (doc.blocks[k].text.isNotEmpty) k,
+      ];
+      if (lines.isEmpty) return;
+      final all = lines.every((k) {
+        final m = doc.blocks[k].marked;
+        return m.covers(kind, 0, m.length);
+      });
+      for (final k in lines) {
+        final m = doc.blocks[k].marked;
+        doc.setMarked(k, all ? m.remove(kind, 0, m.length) : m.add(kind, 0, m.length));
+      }
+      _syncFields();
+      _changed(structure: true);
+      return;
+    }
+    final id = _last;
+    final f = id == null ? null : _fields[id];
+    final i = id == null ? -1 : doc.indexOf(id);
+    if (f == null || i < 0) return;
+    final sel = f.text.selection;
+    final was = DocLine.of(doc.blocks[i]);
+    final next = f.text.toggle(kind);
+    if (next != null) {
+      doc.setMarked(i, next);
+      _undoLine = (id: id!, was: was, sel: sel, typed: false);
+      _changed(structure: false);
+    }
+    setState(() {});
+    _refocusSel(id!, sel);
+  }
+
+  /// The cursor back in block [id] with [sel], after a button: what typing puts on stays.
+  void _refocusSel(String id, TextSelection sel) {
+    final f = _fields[id];
+    if (f == null || !sel.isValid) return;
+    f.text.place(
+      TextSelection(
+        baseOffset: sel.baseOffset.clamp(0, f.text.text.length),
+        extentOffset: sel.extentOffset.clamp(0, f.text.text.length),
+      ),
+    );
+    if (!f.focus.hasFocus) f.focus.requestFocus();
+  }
+
+  /// Ctrl+Z right after a change to a line's marks or kind, or a shortcut typed at its start: it is as it was.
+  void _undoFormat() {
+    final u = _undoLine;
+    final doc = _doc;
+    _undoLine = null;
+    if (u == null || doc == null) return;
+    final i = doc.indexOf(u.id);
+    if (i < 0) return;
+    try {
+      doc.restoreLine(i, u.was);
+    } on LimitProblem catch (p) {
+      return _tell(p.message);
+    }
+    final b = doc.blocks[i];
+    _fields[u.id]?.text.show(
+      b.marked,
+      selection: TextSelection(
+        baseOffset: u.sel.baseOffset.clamp(0, b.text.length),
+        extentOffset: u.sel.extentOffset.clamp(0, b.text.length),
+      ),
+    );
+    _changed(structure: true);
+  }
+
+  /// Ctrl+K: a link on the selection, on the link the cursor is in, or new words with a link at the cursor.
+  Future<void> _link([String? at]) async {
+    final doc = _doc;
+    final id = at ?? _last;
+    final f = id == null ? null : _fields[id];
+    if (doc == null || f == null || _readOnly) return;
+    final sel = f.text.selection.isValid ? f.text.selection : TextSelection.collapsed(offset: f.text.text.length);
+    final m = f.text.marked;
+    var a = m.letterOf(sel.start);
+    var b = m.letterOf(sel.end);
+    final current = a == b
+        ? (m.linkAt(a) ?? (a > 0 ? m.linkAt(a - 1) : null))
+        : m.marks.where((x) => x.kind == MarkKind.link && x.start <= a && x.end >= b).firstOrNull;
+    if (a == b && current != null) {
+      a = current.start;
+      b = current.end;
+    }
+    final choice = await askLink(context, current: current?.url, askWords: a == b);
+    if (!mounted) return;
+    final i = doc.indexOf(f.id);
+    if (choice == null || i < 0) return _refocusSel(f.id, sel);
+    final now = f.text.marked;
+    var moved = false;
+    if (now.text != m.text) {
+      // Changed from another device while the box was open: the words move with it, and a change to them is left.
+      final (s, e, put) = m.diff(now.text);
+      if (e <= a) {
+        final by = MarkedText(put).length - (e - s);
+        a += by;
+        b += by;
+        moved = true;
+      } else if (s < b || (a == b && s <= a)) {
+        return _refocusSel(f.id, f.text.selection);
+      }
+    }
+    final MarkedText next;
+    var after = moved ? TextSelection(baseOffset: now.utf16(a), extentOffset: now.utf16(b)) : sel;
+    if (choice.remove) {
+      next = now.remove(MarkKind.link, a, b);
+    } else if (a == b) {
+      final n = MarkedText(choice.words).length;
+      next = now.replace(a, a, choice.words, on: const {}).add(MarkKind.link, a, a + n, choice.url);
+      after = TextSelection.collapsed(offset: next.utf16(a + n));
+    } else {
+      next = now.add(MarkKind.link, a, b, choice.url);
+    }
+    final was = DocLine.of(doc.blocks[i]);
+    try {
+      doc.setMarked(i, next);
+    } on LimitProblem catch (p) {
+      return _tell(p.message);
+    }
+    f.text.show(next, selection: after);
+    _undoLine = (id: f.id, was: was, sel: sel, typed: false);
+    _changed(structure: false);
+    _refocusSel(f.id, after);
+  }
+
+  void _removeLink(String id, LinkHit hit) {
+    final doc = _doc;
+    final f = _fields[id];
+    final i = doc?.indexOf(id) ?? -1;
+    if (doc == null || f == null || i < 0 || _readOnly) return;
+    final m = f.text.marked;
+    final next = m.remove(MarkKind.link, m.letterOf(hit.start), m.letterOf(hit.end));
+    final was = DocLine.of(doc.blocks[i]);
+    doc.setMarked(i, next);
+    f.text.show(next);
+    _undoLine = (id: id, was: was, sel: f.text.selection, typed: false);
+    _changed(structure: false);
+  }
+
+  // ------------------------------------------------------------------ links
+
+  /// The link under [global] in [f]'s words, and where it shows on screen.
+  (LinkHit, Rect)? _linkAt(_Field f, Offset global) {
+    final r = _render(f.key);
+    if (r == null || !r.attached) return null;
+    final local = r.globalToLocal(global);
+    for (final l in linksIn(f.text.marked)) {
+      for (final box in r.getBoxesForSelection(TextSelection(baseOffset: l.start, extentOffset: l.end))) {
+        final rect = box.toRect();
+        if (rect.inflate(1).contains(local)) return (l, MatrixUtils.transformRect(r.getTransformTo(null), rect));
+      }
+    }
+    return null;
+  }
+
+  /// A tap on a link opens it on a touch screen; with a mouse, a click with Ctrl (Cmd) does, and a plain click
+  /// places the cursor. Where nothing can be changed, a plain click opens it too.
+  void _released(_Field f, PointerUpEvent e) {
+    final p = _press;
+    _press = null;
+    if (p == null) return;
+    final quick = DateTime.now().difference(p.$2) < const Duration(milliseconds: 500);
+    if (!quick || (e.position - p.$1).distance > kTouchSlop) return;
+    final touch = p.$3 == PointerDeviceKind.touch || p.$3 == PointerDeviceKind.stylus;
+    if (!touch && !modPressed && !_readOnly) return;
+    final hit = _linkAt(f, e.position);
+    if (hit != null) unawaited(openLink(context, hit.$1.url));
+  }
+
+  void _hovered(_Field f, PointerHoverEvent e) {
+    if (e.kind != PointerDeviceKind.mouse) return;
+    final found = _linkAt(f, e.position);
+    if (found == null) {
+      if (_hover?.$1 == f.id) _hideLinkSoon();
+      return;
+    }
+    _hoverTimer?.cancel();
+    if (_hover?.$1 == f.id && _hover?.$2 == found.$1) return;
+    setState(() => _hover = (f.id, found.$1, found.$2));
+    final shown = _hoverEntry;
+    if (shown != null) {
+      shown.markNeedsBuild();
+    } else {
+      Overlay.of(context).insert(_hoverEntry = OverlayEntry(builder: _hoverCard));
+    }
+  }
+
+  void _hideLinkSoon() {
+    _hoverTimer?.cancel();
+    _hoverTimer = Timer(const Duration(milliseconds: 350), _hideLink);
+  }
+
+  void _hideLink() {
+    _hoverTimer?.cancel();
+    if (!_alive) return;
+    _hoverEntry?.remove();
+    _hoverEntry = null;
+    if (_hover != null) setState(() => _hover = null);
+  }
+
+  Widget _hoverCard(BuildContext context) {
+    final h = _hover;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (h == null || overlay == null) return const SizedBox.shrink();
+    final (id, hit, rect) = h;
+    final at = MatrixUtils.transformRect(overlay.getTransformTo(null).clone()..invert(), rect);
+    return CustomSingleChildLayout(
+      delegate: _NearRect(at),
+      child: TextFieldTapRegion(
+        child: MouseRegion(
+          onEnter: (_) => _hoverTimer?.cancel(),
+          onExit: (_) => _hideLinkSoon(),
+          child: LinkCard(
+            url: hit.url,
+            onOpen: () {
+              _hideLink();
+              unawaited(openLink(this.context, hit.url));
+            },
+            onCopy: () {
+              _hideLink();
+              unawaited(copyAddress(this.context, hit.url));
+            },
+            onRemove: hit.stored && !_readOnly
+                ? () {
+                    _hideLink();
+                    _removeLink(id, hit);
+                  }
+                : null,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The field's menu (a long press, or a right click): Copy and Cut keep the marks for a paste inside KeepFlow,
+  /// and on a link its address with Open, Copy and Remove.
+  Widget _menu(_Field f, EditableTextState state) {
+    final items = [
+      for (final x in state.contextMenuButtonItems)
+        if (x.type == ContextMenuButtonType.copy || x.type == ContextMenuButtonType.cut)
+          x.copyWith(
+            onPressed: () {
+              _copyWords(f.id);
+              x.onPressed?.call();
+            },
+          )
+        else if (x.type == ContextMenuButtonType.paste)
+          x.copyWith(
+            onPressed: () {
+              _pasting = true;
+              x.onPressed?.call();
+            },
+          )
+        else
+          x,
+    ];
+    final sel = f.text.selection;
+    final hit = sel.isValid
+        ? linksIn(f.text.marked).where((l) => l.start <= sel.start && sel.end <= l.end).firstOrNull
+        : null;
+    if (hit != null) {
+      final shown = shownAddress(hit.url);
+      final label = shown.length > 40 ? '${shown.substring(0, 39)}…' : shown;
+      items.insertAll(0, [
+        ContextMenuButtonItem(
+          label: 'Open $label',
+          onPressed: () {
+            ContextMenuController.removeAny();
+            unawaited(openLink(context, hit.url));
+          },
+        ),
+        ContextMenuButtonItem(
+          label: 'Copy address',
+          onPressed: () {
+            ContextMenuController.removeAny();
+            unawaited(copyAddress(context, hit.url));
+          },
+        ),
+        if (hit.stored && !_readOnly)
+          ContextMenuButtonItem(
+            label: 'Remove link',
+            onPressed: () {
+              ContextMenuController.removeAny();
+              _removeLink(f.id, hit);
+            },
+          ),
+      ]);
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(anchors: state.contextMenuAnchors, buttonItems: items);
+  }
+
+  Future<void> _copyAs({required bool markdown}) async {
+    final doc = _doc;
+    if (doc == null) return;
+    final blocks = [for (final b in doc.blocks) b.toBlock(doc.accountId, doc.id)];
+    await Clipboard.setData(
+      ClipboardData(text: markdown ? noteToMarkdown(doc.title, blocks) : noteToPlainText(doc.title, blocks)),
+    );
+    if (_alive) _tell(markdown ? 'Copied as Markdown' : 'Copied as plain text');
   }
 
   void _indent(int i, int by) {
@@ -891,7 +1414,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _refocus(doc.indexOf(id));
   }
 
-  /// The cursor back in line [i] after a button under the note was used, where it was in it.
+  /// The cursor back in line [i] after a toolbar button was used, where it was in it.
   void _refocus(int i) {
     final doc = _doc!;
     if (i < 0 || i >= doc.blocks.length || _blocks != null) return;
@@ -1112,6 +1635,7 @@ class _NoteEditorState extends State<NoteEditor> {
       _tell(p.message);
       return false;
     }
+    _undoLine = null;
     if (_title.text != _doc!.title) _title.text = _doc!.title;
     _syncFields();
     _changed(structure: true);
@@ -1353,6 +1877,8 @@ class _NoteEditorState extends State<NoteEditor> {
     final field = here == null ? null : (here.$1 == NoteDoc.titleFocus ? _title : _fields[here.$1]?.text);
     _marks.now = field == null ? null : (field, here!.$2);
 
+    // The toolbar sits above the keyboard on a phone, and at the top of the note on a wider screen.
+    final phone = context.isPhone;
     final body = doc == null
         ? const Center(child: CircularProgressIndicator())
         : Focus(
@@ -1361,6 +1887,7 @@ class _NoteEditorState extends State<NoteEditor> {
             child: Column(
               children: [
                 _bar(context, doc),
+                if (!_readOnly && !phone) _tools(context, doc, top: true),
                 if (_finding)
                   FindBar(
                     find: _findText,
@@ -1379,8 +1906,8 @@ class _NoteEditorState extends State<NoteEditor> {
                     onLeave: _noteFocus.requestFocus,
                   ),
                 Expanded(child: _sheet(context, doc, swatch)),
-                if (!_readOnly) _tools(context, doc),
                 _foot(context, doc),
+                if (!_readOnly && phone) _tools(context, doc, top: false),
               ],
             ),
           );
@@ -1472,23 +1999,27 @@ class _NoteEditorState extends State<NoteEditor> {
           onPressed: _delete,
           icon: const Icon(Icons.delete_outline_rounded),
         ),
-        if (narrow)
-          PopupMenuButton<VoidCallback>(
-            tooltip: 'More',
-            onSelected: (act) => act(),
-            itemBuilder: (_) => [
-              for (final (act, icon, label) in <(VoidCallback, IconData, String)>[
-                (_askFind, Icons.find_in_page_outlined, 'Find in note'),
-                (() => _askFind(replace: true), Icons.find_replace_rounded, 'Replace'),
-                (() => unawaited(_move()), Icons.drive_file_move_outline, 'Move to'),
-              ])
-                PopupMenuItem(
-                  value: act,
-                  child: ListTile(leading: Icon(icon), title: Text(label)),
-                ),
-            ],
-          ),
       ],
+      PopupMenuButton<VoidCallback>(
+        tooltip: 'More',
+        icon: const Icon(Icons.more_vert_rounded),
+        onSelected: (act) => act(),
+        itemBuilder: (_) => [
+          for (final (act, icon, label) in <(VoidCallback, IconData, String)>[
+            if (narrow) ...[
+              (_askFind, Icons.find_in_page_outlined, 'Find in note'),
+              (() => _askFind(replace: true), Icons.find_replace_rounded, 'Replace'),
+              (() => unawaited(_move()), Icons.drive_file_move_outline, 'Move to'),
+            ],
+            (() => unawaited(_copyAs(markdown: true)), Icons.code_rounded, 'Copy as Markdown'),
+            (() => unawaited(_copyAs(markdown: false)), Icons.short_text_rounded, 'Copy as plain text'),
+          ])
+            PopupMenuItem(
+              value: act,
+              child: ListTile(leading: Icon(icon), title: Text(label)),
+            ),
+        ],
+      ),
     ];
 
     return Padding(
@@ -1569,6 +2100,9 @@ class _NoteEditorState extends State<NoteEditor> {
     var direction = directionOf(doc.title, fallback);
     final touch = context.isPhone || !isDesktopLike;
     final rows = _rows();
+    final numbers = BlockKind.numbers([for (final b in doc.blocks) (b.kind, b.indent)]);
+    final linkColor = swatch?.ink ?? scheme.primary;
+    final body = t.bodyLarge?.copyWith(height: 1.45);
     final shownCount = rows.where((r) => r.isBlock).length;
     final lines = <Widget>[];
     var place = 0;
@@ -1593,32 +2127,58 @@ class _NoteEditorState extends State<NoteEditor> {
       final chosen = range != null && place >= range.$1 && place <= range.$2;
       place++;
       final ticked = b.isItem && b.checked;
-      final style = t.bodyLarge?.copyWith(
-        color: ticked ? ink.withValues(alpha: 0.55) : ink,
-        height: 1.45,
-        decoration: ticked ? TextDecoration.lineThrough : null,
-        decorationColor: ink.withValues(alpha: 0.55),
-      );
+      final heading = BlockKind.heading(b.kind);
+      final style =
+          switch (b.kind) {
+            BlockKind.h1 => body?.copyWith(fontSize: 22, fontWeight: FontWeight.w700, height: 1.3),
+            BlockKind.h2 => body?.copyWith(fontSize: 18.5, fontWeight: FontWeight.w700, height: 1.35),
+            _ => body,
+          }?.copyWith(
+            color: ticked ? ink.withValues(alpha: 0.55) : ink,
+            decoration: ticked ? TextDecoration.lineThrough : null,
+            decorationColor: ink.withValues(alpha: 0.55),
+          );
+      f.text.link = linkColor;
+      final lead = switch (b.kind) {
+        BlockKind.bullet => _Bullet(depth: r.depth, style: style, color: ink.withValues(alpha: 0.8)),
+        BlockKind.number => Text(
+          '${numbers[i]}.',
+          textAlign: TextAlign.end,
+          style: style?.copyWith(fontFeatures: const [FontFeature.tabularFigures()], color: ink.withValues(alpha: 0.8)),
+        ),
+        _ => null,
+      };
       // The field keeps its key wherever the line is, so turning a line into an item never takes the cursor away.
       final field = KeyedSubtree(
         key: f.key,
-        child: ValueListenableBuilder<TextEditingValue>(
-          valueListenable: f.text,
-          builder: (context, v, _) => TextField(
-            controller: f.text,
-            focusNode: f.focus,
-            readOnly: _readOnly,
-            maxLines: null,
-            keyboardType: TextInputType.multiline,
-            textInputAction: TextInputAction.newline,
-            textCapitalization: TextCapitalization.sentences,
-            textDirection: directionOf(v.text, inherited),
-            style: style,
-            decoration: plain(
-              shownCount == 1 && doc.blocks.length == 1 && !_readOnly ? (b.isItem ? 'List item' : 'Note') : null,
+        child: Listener(
+          onPointerDown: (e) => _press = (e.position, DateTime.now(), e.kind),
+          onPointerUp: (e) => _released(f, e),
+          child: MouseRegion(
+            onHover: (e) => _hovered(f, e),
+            onExit: (_) {
+              if (_hover?.$1 == f.id) _hideLinkSoon();
+            },
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: f.text,
+              builder: (context, v, _) => TextField(
+                controller: f.text,
+                focusNode: f.focus,
+                readOnly: _readOnly,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                textCapitalization: TextCapitalization.sentences,
+                textDirection: directionOf(v.text, inherited),
+                style: style,
+                decoration: plain(
+                  shownCount == 1 && doc.blocks.length == 1 && !_readOnly ? (b.isItem ? 'List item' : 'Note') : null,
+                ),
+                contextMenuBuilder: (context, state) => _menu(f, state),
+                onChanged: (text) => _onText(f.id, text),
+                onTap: _clearBlocks,
+              ),
             ),
-            onChanged: (text) => _onText(f.id, text),
-            onTap: _clearBlocks,
           ),
         ),
       );
@@ -1626,6 +2186,7 @@ class _NoteEditorState extends State<NoteEditor> {
         key: ValueKey(b.id),
         id: b.id,
         item: b.isItem,
+        lead: lead,
         checked: b.checked,
         depth: r.depth,
         readOnly: _readOnly,
@@ -1660,7 +2221,7 @@ class _NoteEditorState extends State<NoteEditor> {
                     )
                   : null,
             ),
-            child: line,
+            child: heading ? Padding(padding: const EdgeInsets.only(top: 8), child: line) : line,
           ),
         ),
       );
@@ -1732,70 +2293,155 @@ class _NoteEditorState extends State<NoteEditor> {
     }
   }
 
-  /// The buttons under the note: items, depth, order, and the list's own menu.
-  Widget _tools(BuildContext context, NoteDoc doc) {
+  /// The toolbar: marks in the line, kinds of line, depth and order, and the list's own menu. Each mark and kind
+  /// shows whether it is on where the cursor is, or over the selection.
+  Widget _tools(BuildContext context, NoteDoc doc, {required bool top}) {
     final target = _target;
     final one = target.length == 1 ? target.single : null;
-    final item = one != null && doc.blocks[one].isItem;
+    final listed = one != null && doc.blocks[one].isListed;
     final mode = _noteMode;
     final (ticked, items) = doc.tally;
     final phone = context.isPhone;
-    IconButton button(String tip, IconData icon, VoidCallback? onPressed) => IconButton(
+    final scheme = Theme.of(context).colorScheme;
+    final kinds = {for (final k in target) doc.blocks[k].kind};
+    final f = _last == null ? null : _fields[_last];
+    final lines = _blocks != null;
+    final mod = modKey;
+    Widget button(String tip, Widget icon, VoidCallback? onPressed, {bool on = false}) => IconButton(
       tooltip: tip,
-      icon: Icon(icon),
+      icon: icon,
+      isSelected: on,
       visualDensity: phone ? VisualDensity.standard : VisualDensity.compact,
+      style: on
+          ? IconButton.styleFrom(
+              backgroundColor: scheme.primary.withValues(alpha: 0.14),
+              foregroundColor: scheme.primary,
+            )
+          : null,
       onPressed: onPressed,
     );
+    Widget kind(String tip, Widget icon, String k) =>
+        button(tip, icon, target.isEmpty ? null : () => _kind(k), on: kinds.length == 1 && kinds.single == k);
+    const gap = SizedBox(height: 24, child: VerticalDivider(width: 14));
     PopupMenuItem<void Function()> act(void Function() run, bool on, IconData icon, String label) => PopupMenuItem(
       value: run,
       enabled: on,
       child: ListTile(enabled: on, leading: Icon(icon), title: Text(label)),
     );
-    return TextFieldTapRegion(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Row(
+
+    final inline = ListenableBuilder(
+      listenable: f?.text ?? const AlwaysStoppedAnimation(0),
+      builder: (context, _) {
+        final can = f != null || lines;
+        bool isOn(String k) => !lines && (f?.text.isOn(k) ?? false);
+        Widget mark(String tip, IconData icon, String k) =>
+            button(tip, Icon(icon), can ? () => _style(k) : null, on: isOn(k));
+        return Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
+            mark('Bold ($mod+B)', Icons.format_bold_rounded, MarkKind.bold),
+            mark('Italic ($mod+I)', Icons.format_italic_rounded, MarkKind.italic),
+            mark('Underline ($mod+U)', Icons.format_underlined_rounded, MarkKind.underline),
+            mark('Strikethrough ($mod+Shift+X)', Icons.format_strikethrough_rounded, MarkKind.strike),
             button(
-              'Checkbox (Ctrl+Shift+C)',
-              Icons.check_box_outlined,
-              target.isEmpty ? null : () => _toggleItems(target),
-            ),
-            button('Indent (Tab)', Icons.format_indent_increase_rounded, item ? () => _indent(one, 1) : null),
-            button('Outdent (Shift+Tab)', Icons.format_indent_decrease_rounded, item ? () => _indent(one, -1) : null),
-            button('Move up (Alt+Up)', Icons.arrow_upward_rounded, one == null ? null : () => _moveLine(one, up: true)),
-            button(
-              'Move down (Alt+Down)',
-              Icons.arrow_downward_rounded,
-              one == null ? null : () => _moveLine(one, up: false),
-            ),
-            const Spacer(),
-            PopupMenuButton<void Function()>(
-              tooltip: 'List options',
-              icon: const Icon(Icons.checklist_rounded),
-              onSelected: (act) => act(),
-              itemBuilder: (context) => [
-                const PopupMenuItem(enabled: false, height: 32, child: Text('Ticked items')),
-                for (final (m, label) in [
-                  (CheckedMode.stay, 'Stay in place'),
-                  (CheckedMode.bottom, 'Move to the bottom'),
-                  (CheckedMode.hide, 'Hide'),
-                ])
-                  CheckedPopupMenuItem(value: () => unawaited(_setMode(m)), checked: mode == m, child: Text(label)),
-                const PopupMenuDivider(),
-                act(_untickAll, ticked > 0, Icons.remove_done_rounded, 'Untick all'),
-                act(_deleteTicked, ticked > 0, Icons.delete_sweep_outlined, 'Delete ticked'),
-                const PopupMenuDivider(),
-                act(
-                  () => _everyLine(true),
-                  doc.blocks.any((b) => b.kind == BlockKind.text && b.text.trim().isNotEmpty),
-                  Icons.playlist_add_check_rounded,
-                  'Turn every line into an item',
-                ),
-                act(() => _everyLine(false), items > 0, Icons.notes_rounded, 'Turn items into text'),
-              ],
+              'Link ($mod+K)',
+              const Icon(Icons.add_link_rounded),
+              f != null && !lines ? () => unawaited(_link()) : null,
+              on: isOn(MarkKind.link),
             ),
           ],
+        );
+      },
+    );
+
+    return TextFieldTapRegion(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: top ? BorderSide.none : BorderSide(color: context.tone.hairline),
+            bottom: top ? BorderSide(color: context.tone.hairline) : BorderSide.none,
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          child: Builder(
+            builder: (context) {
+              final groups = [
+                inline,
+                gap,
+                kind('Heading 1 ($mod+Alt+1)', const _TextIcon('H1'), BlockKind.h1),
+                kind('Heading 2 ($mod+Alt+2)', const _TextIcon('H2'), BlockKind.h2),
+                kind('Bulleted list ($mod+Shift+8)', const Icon(Icons.format_list_bulleted_rounded), BlockKind.bullet),
+                kind('Numbered list ($mod+Shift+7)', const Icon(Icons.format_list_numbered_rounded), BlockKind.number),
+                kind('Checkbox (Ctrl+Shift+C)', const Icon(Icons.check_box_outlined), BlockKind.check),
+                gap,
+                button(
+                  'Indent (Tab)',
+                  const Icon(Icons.format_indent_increase_rounded),
+                  listed ? () => _indent(one, 1) : null,
+                ),
+                button(
+                  'Outdent (Shift+Tab)',
+                  const Icon(Icons.format_indent_decrease_rounded),
+                  listed ? () => _indent(one, -1) : null,
+                ),
+                button(
+                  'Move up (Alt+Up)',
+                  const Icon(Icons.arrow_upward_rounded),
+                  one == null ? null : () => _moveLine(one, up: true),
+                ),
+                button(
+                  'Move down (Alt+Down)',
+                  const Icon(Icons.arrow_downward_rounded),
+                  one == null ? null : () => _moveLine(one, up: false),
+                ),
+              ];
+              final menu = PopupMenuButton<void Function()>(
+                tooltip: 'List options',
+                icon: const Icon(Icons.checklist_rounded),
+                onSelected: (act) => act(),
+                itemBuilder: (context) => [
+                  const PopupMenuItem(enabled: false, height: 32, child: Text('Ticked items')),
+                  for (final (m, label) in [
+                    (CheckedMode.stay, 'Stay in place'),
+                    (CheckedMode.bottom, 'Move to the bottom'),
+                    (CheckedMode.hide, 'Hide'),
+                  ])
+                    CheckedPopupMenuItem(value: () => unawaited(_setMode(m)), checked: mode == m, child: Text(label)),
+                  const PopupMenuDivider(),
+                  act(_untickAll, ticked > 0, Icons.remove_done_rounded, 'Untick all'),
+                  act(_deleteTicked, ticked > 0, Icons.delete_sweep_outlined, 'Delete ticked'),
+                  const PopupMenuDivider(),
+                  act(
+                    () => _everyLine(true),
+                    doc.blocks.any(
+                      (b) =>
+                          (b.kind == BlockKind.text || b.kind == BlockKind.bullet || b.kind == BlockKind.number) &&
+                          b.text.trim().isNotEmpty,
+                    ),
+                    Icons.playlist_add_check_rounded,
+                    'Turn every line into an item',
+                  ),
+                  act(() => _everyLine(false), items > 0, Icons.notes_rounded, 'Turn items into text'),
+                ],
+              );
+              // At the top it wraps onto a second row when the note is narrow; above a phone's keyboard it scrolls.
+              if (top) {
+                return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [...groups, gap, menu]);
+              }
+              return Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: groups),
+                    ),
+                  ),
+                  menu,
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1809,7 +2455,7 @@ class _NoteEditorState extends State<NoteEditor> {
     final note = _note;
     final shared = account?.sharedLook ?? false;
     final parts = [
-      if (edited != null) 'Edited ${_when(edited)}',
+      if (edited != null) 'Edited ${Fmt.when(edited)}',
       if (_readOnly && note?.trashedAt == null) 'Read only',
     ];
     if (parts.isEmpty && !(shared && note != null)) return const SizedBox(height: 8);
@@ -1830,14 +2476,6 @@ class _NoteEditorState extends State<NoteEditor> {
     );
   }
 
-  static final _dayMonth = DateFormat('d MMM');
-
-  static String _when(DateTime d) {
-    final local = d.toLocal();
-    final now = DateTime.now();
-    if (local.year == now.year && local.month == now.month && local.day == now.day) return Fmt.time(local);
-    return local.year == now.year ? _dayMonth.format(local) : Fmt.dayShort(local);
-  }
 }
 
 class _Banner extends StatelessWidget {
@@ -1928,10 +2566,12 @@ class _WrittenByState extends State<_WrittenBy> {
   }
 }
 
-/// One line of the note: its field, and for an item its handle, its box and a button that removes it.
+/// One line of the note: its field; for an item its handle, its box and a button that removes it; for a bullet or a
+/// numbered line its mark.
 class _Line extends StatefulWidget {
   final String id;
   final bool item;
+  final Widget? lead;
   final bool checked;
   final int depth;
   final bool readOnly;
@@ -1951,6 +2591,7 @@ class _Line extends StatefulWidget {
     super.key,
     required this.id,
     required this.item,
+    this.lead,
     required this.checked,
     required this.depth,
     required this.readOnly,
@@ -1978,7 +2619,25 @@ class _LineState extends State<_Line> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    if (!w.item) return w.field;
+    if (!w.item) {
+      final lead = w.lead;
+      if (lead == null) return w.field;
+      // On the baseline of the line's first row of words, whatever the field's padding on this screen.
+      return Padding(
+        padding: EdgeInsetsDirectional.only(start: w.depth * _Line.step),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 20), child: lead),
+            ),
+            Expanded(child: w.field),
+          ],
+        ),
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     final handle = Draggable<String>(
       data: w.id,
@@ -2107,4 +2766,88 @@ class _TickedLine extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A bullet's mark, which changes with its depth: a dot, a ring, a square, an open square. It is set in a line of
+/// [style], so it sits on the words' baseline.
+class _Bullet extends StatelessWidget {
+  final int depth;
+  final TextStyle? style;
+  final Color color;
+
+  const _Bullet({required this.depth, required this.style, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final round = depth % 4 < 2;
+    final filled = depth.isEven;
+    return Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Container(
+              width: 6.5,
+              height: 6.5,
+              decoration: BoxDecoration(
+                shape: round ? BoxShape.circle : BoxShape.rectangle,
+                color: filled ? color : null,
+                border: filled ? null : Border.all(color: color, width: 1.3),
+              ),
+            ),
+          ),
+        ],
+      ),
+      textAlign: TextAlign.end,
+      style: style,
+    );
+  }
+}
+
+/// A short label in place of an icon, as "H1".
+class _TextIcon extends StatelessWidget {
+  final String text;
+
+  const _TextIcon(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = IconTheme.of(context);
+    return SizedBox.square(
+      dimension: icon.size ?? 24,
+      child: Center(
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: icon.color,
+            letterSpacing: -0.2,
+            height: 1,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Puts a card just below [anchor], or above it when there is no room below, inside the screen.
+class _NearRect extends SingleChildLayoutDelegate {
+  final Rect anchor;
+
+  const _NearRect(this.anchor);
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    final x = math.max(8.0, math.min(anchor.left, size.width - child.width - 8));
+    var y = anchor.bottom + 4;
+    if (y + child.height > size.height - 8) y = anchor.top - 4 - child.height;
+    return Offset(x, math.max(8.0, y));
+  }
+
+  @override
+  bool shouldRelayout(_NearRect old) => old.anchor != anchor;
 }

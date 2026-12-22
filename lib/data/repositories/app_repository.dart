@@ -132,6 +132,25 @@ class AppRepository {
     });
   }
 
+  /// Into another parent ([parentId] null: directly in the top category), last there. Only this row changes: what is
+  /// in it goes with it.
+  Future<void> moveCategory(String id, String? parentId, double position) => db.update(
+    'categories',
+    {'parent_id': parentId, 'position': position, 'updated_at': isoNow()},
+    where: 'id = ?',
+    whereArgs: [id],
+  );
+
+  /// Out of a loop of parents, directly into the top category.
+  Future<void> categoriesToTop(Iterable<String> ids) async {
+    final now = isoNow();
+    final batch = db.batch();
+    for (final id in ids) {
+      batch.update('categories', {'parent_id': null, 'updated_at': now}, where: 'id = ?', whereArgs: [id]);
+    }
+    await batch.commit(noResult: true);
+  }
+
   /// Only this row changes: what is under it hides with it and comes back with it.
   Future<void> trashCategory(String id, DateTime? at) => db.update(
     'categories',

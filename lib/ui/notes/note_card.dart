@@ -1,16 +1,22 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/formatters.dart';
 import '../../core/utils/platform.dart';
 import '../../core/utils/responsive.dart';
 import '../../core/utils/text_direction.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import '../../state/marked_text.dart';
+import '../../state/note_selection.dart';
 import '../../state/search.dart';
-import '../widgets/marked_text.dart';
+import '../widgets/found_text.dart';
+import 'marked_field.dart';
 
 /// One note in a list: its title and first lines, in its colour.
 class NoteCard extends StatefulWidget {
@@ -32,6 +38,25 @@ class NoteCard extends StatefulWidget {
   /// Marked where it is found, in search results.
   final SearchQuery query;
 
+  /// Fewer lines, closer together.
+  final bool compact;
+
+  /// When it was last edited, at its foot.
+  final bool showEdited;
+
+  /// Chosen among many; null where notes are not chosen, as in search.
+  final bool? selected;
+
+  /// Some note is chosen, so a tap chooses rather than opens.
+  final bool selecting;
+
+  /// Chooses it or lets it go: a long press on a touch screen, Ctrl+click, or any tap while [selecting]. [range]
+  /// for Shift+click.
+  final void Function({bool range})? onSelect;
+
+  /// A long press on a touch screen does not choose it: it is dragged, and chooses it when let go unmoved.
+  final bool held;
+
   const NoteCard({
     super.key,
     required this.item,
@@ -43,9 +68,18 @@ class NoteCard extends StatefulWidget {
     this.onMenu,
     this.onTick,
     this.query = SearchQuery.none,
+    this.compact = false,
+    this.showEdited = false,
+    this.selected,
+    this.selecting = false,
+    this.onSelect,
+    this.held = false,
   });
 
   static const gridHeight = 176.0;
+  static const compactHeight = 124.0;
+
+  static double heightOf({required bool compact}) => compact ? compactHeight : gridHeight;
 
   @override
   State<NoteCard> createState() => _NoteCardState();
@@ -64,10 +98,13 @@ class _NoteCardState extends State<NoteCard> {
     final ink = swatch?.ink ?? scheme.onSurface;
     final soft = swatch == null ? tone.muted : swatch.ink.withValues(alpha: 0.8);
     final fallback = Directionality.of(context);
+    final all = widget.item.lines;
+    final numbers = BlockKind.numbers([for (final l in all) (l.kind, l.indent)]);
+    final compact = widget.compact;
     final lines = [
-      for (final l in widget.item.lines)
-        if (l.text.trim().isNotEmpty) l,
-    ].take(widget.asList ? 3 : 8);
+      for (final (k, l) in all.indexed)
+        if (l.text.trim().isNotEmpty) (l, numbers[k]),
+    ].take(widget.asList ? (compact ? 1 : 3) : (compact ? 4 : 8));
     final touch = context.isPhone || !isDesktopLike;
     final canTick =
         widget.onTick != null &&
@@ -82,32 +119,36 @@ class _NoteCardState extends State<NoteCard> {
           Padding(
             padding: EdgeInsets.only(right: note.pinned ? 20 : 0, bottom: 6),
             child: Text.rich(
-              markedSpan(tone, note.title, widget.query.ranges(note.title)),
-              maxLines: 2,
+              foundSpan(tone, TextSpan(text: note.title), widget.query.ranges(note.title)),
+              maxLines: compact ? 1 : 2,
               overflow: TextOverflow.ellipsis,
               textDirection: directionOf(note.title, fallback),
               style: t.titleSmall?.copyWith(color: ink, fontWeight: FontWeight.w600),
             ),
           ),
-        for (final l in lines)
+        for (final (l, n) in lines)
           if (l.isItem)
             _CardItem(
               line: l,
               ink: ink,
               box: swatch?.ink ?? scheme.primary,
               soft: soft,
+              link: swatch?.ink ?? scheme.primary,
               oneLine: widget.asList,
               direction: directionOf(l.text, fallback),
               onTick: canTick ? () => widget.onTick!(l) : null,
               query: widget.query,
             )
           else
-            Text.rich(
-              markedSpan(tone, l.text, widget.query.ranges(l.text)),
-              maxLines: widget.asList ? 1 : 2,
-              overflow: TextOverflow.ellipsis,
-              textDirection: directionOf(l.text, fallback),
-              style: t.bodyMedium?.copyWith(color: ink, height: 1.35),
+            _CardText(
+              line: l,
+              number: n,
+              ink: ink,
+              soft: soft,
+              link: swatch?.ink ?? scheme.primary,
+              oneLine: widget.asList,
+              direction: directionOf(l.text, fallback),
+              query: widget.query,
             ),
         if (note.title.trim().isEmpty && lines.isEmpty)
           Text(
@@ -117,24 +158,51 @@ class _NoteCardState extends State<NoteCard> {
       ],
     );
 
-    final labels = [if (widget.path case final p? when p.isNotEmpty) p, ?widget.footer];
+    final labels = [
+      if (widget.path case final p? when p.isNotEmpty) p,
+      ?widget.footer,
+      if (widget.showEdited) 'Edited ${Fmt.when(note.editedAt)}',
+    ];
     final done = item.items > 0 ? '${item.ticked} of ${item.items}' : null;
+    final selected = widget.selected ?? false;
+    final select = widget.onSelect;
+    void tap() {
+      final keys = HardwareKeyboard.instance;
+      if (select != null && keys.isShiftPressed) {
+        select(range: true);
+      } else if (select != null && (widget.selecting || keys.isControlPressed || keys.isMetaPressed)) {
+        select();
+      } else {
+        widget.onOpen();
+      }
+    }
+
+    final VoidCallback? longPress = !touch || widget.held
+        ? null
+        : select != null
+        ? () {
+            HapticFeedback.selectionClick();
+            select();
+          }
+        : widget.onMenu == null
+        ? null
+        : () => widget.onMenu!(null);
     final card = Material(
       color: swatch?.fill ?? scheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
-          color: widget.open ? scheme.primary : (swatch == null ? tone.hairline : Colors.transparent),
-          width: widget.open ? 2 : 1,
+          color: widget.open || selected ? scheme.primary : (swatch == null ? tone.hairline : Colors.transparent),
+          width: widget.open || selected ? 2 : 1,
         ),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: widget.onOpen,
-        onLongPress: touch && widget.onMenu != null ? () => widget.onMenu!(null) : null,
+        onTap: tap,
+        onLongPress: longPress,
         onSecondaryTapUp: widget.onMenu == null ? null : (d) => widget.onMenu!(d.globalPosition),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          padding: compact ? const EdgeInsets.fromLTRB(12, 9, 12, 9) : const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -148,7 +216,7 @@ class _NoteCardState extends State<NoteCard> {
                   ),
                 ),
               if (labels.isNotEmpty || done != null) ...[
-                const SizedBox(height: 8),
+                SizedBox(height: compact ? 6 : 8),
                 Row(
                   children: [
                     if (done != null) ...[
@@ -183,23 +251,31 @@ class _NoteCardState extends State<NoteCard> {
 
     return Semantics(
       button: true,
+      selected: widget.selected,
       label: [
         if (note.pinned) 'Pinned',
         note.title.isEmpty ? 'Note' : note.title,
         if (done != null) '$done ticked',
         ...labels,
       ].join(', '),
-      onLongPressHint: widget.onMenu == null ? null : 'Options',
+      onLongPressHint: select != null ? 'Choose' : (widget.onMenu == null ? null : 'Options'),
       child: MouseRegion(
         onEnter: (_) => setState(() => _hovering = true),
         onExit: (_) => setState(() => _hovering = false),
         // The card sizes the stack: the grid's fixed height, or its own lines in a list.
         child: Stack(
           fit: StackFit.passthrough,
+          clipBehavior: Clip.none,
           children: [
             card,
             if (note.pinned) Positioned(top: 10, right: 10, child: Icon(Icons.push_pin_rounded, size: 16, color: soft)),
-            if (!touch && _hovering && widget.onMenu != null)
+            if (selected || (widget.selecting && widget.selected != null))
+              PositionedDirectional(
+                top: -9,
+                start: -9,
+                child: _Chosen(selected: selected),
+              ),
+            if (!touch && _hovering && widget.onMenu != null && !widget.selecting)
               Positioned(
                 bottom: 6,
                 right: 6,
@@ -234,6 +310,14 @@ class NoteCards extends StatelessWidget {
   final void Function(NoteItem item, Offset? at)? onMenu;
   final void Function(NoteItem item, CardLine line)? onTick;
   final SearchQuery query;
+  final bool compact;
+  final bool showEdited;
+
+  /// The notes chosen in this list, where notes can be chosen.
+  final NoteSelection? selection;
+
+  /// Dropped on [target], before it or after it: cards are dragged only where this is given (the order by hand).
+  final void Function(NoteItem dragged, NoteItem target, bool after)? onReorder;
 
   const NoteCards({
     super.key,
@@ -247,6 +331,10 @@ class NoteCards extends StatelessWidget {
     this.onMenu,
     this.onTick,
     this.query = SearchQuery.none,
+    this.compact = false,
+    this.showEdited = false,
+    this.selection,
+    this.onReorder,
   });
 
   @override
@@ -268,17 +356,32 @@ class NoteCards extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
       child: Text(text, style: t.titleSmall?.copyWith(color: context.tone.muted)),
     );
-    return Column(
+    Widget cards() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (pinned.isNotEmpty) ...[heading('Pinned'), _group(pinned)],
+        if (pinned.isNotEmpty) ...[heading('Pinned'), _group(context, pinned)],
         if (pinned.isNotEmpty && others.isNotEmpty) heading('Others'),
-        if (others.isNotEmpty) _group(others),
+        if (others.isNotEmpty) _group(context, others),
       ],
     );
+    final s = selection;
+    return s == null ? cards() : ListenableBuilder(listenable: s, builder: (_, _) => cards());
   }
 
-  Widget _group(List<NoteItem> group) {
+  Widget _group(BuildContext context, List<NoteItem> group) {
+    final s = selection;
+    final selecting = s?.isNotEmpty ?? false;
+    final touch = context.isPhone || !isDesktopLike;
+    final reorder = selecting ? null : onReorder;
+    final page = [for (final i in items) (i.note.id, i.note.pinned)];
+    void choose(NoteItem i, {bool range = false}) {
+      if (range) {
+        s!.range(page, i.note.id);
+      } else {
+        s!.toggle(i.note.id, pinned: i.note.pinned);
+      }
+    }
+
     NoteCard card(NoteItem i) => NoteCard(
       key: ValueKey(i.note.id),
       item: i,
@@ -286,27 +389,236 @@ class NoteCards extends StatelessWidget {
       open: i.note.id == openId,
       path: path?.call(i),
       footer: footer?.call(i),
+      compact: compact,
+      showEdited: showEdited,
+      selected: s?.contains(i.note.id),
+      selecting: selecting,
+      onSelect: s == null ? null : ({bool range = false}) => choose(i, range: range),
+      held: reorder != null && touch,
       onOpen: () => onOpen(i),
       onMenu: onMenu == null ? null : (at) => onMenu!(i, at),
       onTick: onTick == null ? null : (l) => onTick!(i, l),
       query: query,
     );
-    if (asList) {
-      return Column(
-        children: [for (final i in group) Padding(padding: const EdgeInsets.only(bottom: 10), child: card(i))],
+    Widget cell(NoteItem i, double width, double? height) {
+      final c = card(i);
+      if (reorder == null) return c;
+      return _DragCard(
+        key: ValueKey(('drag', i.note.id)),
+        item: i,
+        width: width,
+        height: height,
+        across: !asList,
+        touch: touch,
+        onDrop: (dragged, after) => reorder(dragged, i, after),
+        onHeld: s == null ? null : () => choose(i),
+        child: c,
       );
     }
+
+    final gap = compact ? 8.0 : 10.0;
+    if (asList) {
+      return LayoutBuilder(
+        builder: (context, box) => Column(
+          children: [
+            for (final i in group) Padding(padding: EdgeInsets.only(bottom: gap), child: cell(i, box.maxWidth, null)),
+          ],
+        ),
+      );
+    }
+    final height = NoteCard.heightOf(compact: compact);
     return LayoutBuilder(
       builder: (context, box) {
-        const gap = 10.0;
-        final columns = context.isPhone ? 2 : math.max(2, ((box.maxWidth + gap) / 250).floor());
+        final columns = context.isPhone ? 2 : math.max(2, ((box.maxWidth + gap) / (compact ? 210 : 250)).floor());
         final width = (box.maxWidth - gap * (columns - 1)) / columns;
         return Wrap(
           spacing: gap,
           runSpacing: gap,
-          children: [for (final i in group) SizedBox(width: width, height: NoteCard.gridHeight, child: card(i))],
+          children: [
+            for (final i in group) SizedBox(width: width, height: height, child: cell(i, width, height)),
+          ],
         );
       },
+    );
+  }
+}
+
+/// A card that can be dragged among the others of its group (pinned or not) and dropped before or after one.
+class _DragCard extends StatefulWidget {
+  final NoteItem item;
+  final double width;
+  final double? height;
+
+  /// Side by side, in a grid: before and after are left and right; one under another, above and below.
+  final bool across;
+  final bool touch;
+  final void Function(NoteItem dragged, bool after) onDrop;
+
+  /// Held on a touch screen and let go without moving.
+  final VoidCallback? onHeld;
+  final Widget child;
+
+  const _DragCard({
+    super.key,
+    required this.item,
+    required this.width,
+    required this.height,
+    required this.across,
+    required this.touch,
+    required this.onDrop,
+    required this.onHeld,
+    required this.child,
+  });
+
+  @override
+  State<_DragCard> createState() => _DragCardState();
+}
+
+class _DragCardState extends State<_DragCard> {
+  bool? _after;
+  double _moved = 0;
+
+  bool _isAfter(Offset feedbackTopLeft) {
+    final box = context.findRenderObject()! as RenderBox;
+    final middle = box.localToGlobal(box.size.center(Offset.zero));
+    final size = Size(widget.width, widget.height ?? box.size.height);
+    final centre = feedbackTopLeft + size.center(Offset.zero);
+    return widget.across ? centre.dx > middle.dx : centre.dy > middle.dy;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final note = widget.item.note;
+    final feedback = Material(
+      type: MaterialType.transparency,
+      child: Opacity(
+        opacity: 0.92,
+        child: Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.22), blurRadius: 14, offset: const Offset(0, 6))],
+          ),
+          child: IgnorePointer(child: widget.child),
+        ),
+      ),
+    );
+    final ghost = Opacity(opacity: 0.3, child: widget.child);
+    // On a computer a mouse drags at once; a finger or a pen there (a tablet's browser) holds first, so a swipe
+    // still scrolls.
+    final Widget dragged = _HeldDrag<NoteItem>(
+      mouseToo: widget.touch,
+      data: widget.item,
+      feedback: feedback,
+      childWhenDragging: ghost,
+      onDragStarted: () {
+        _moved = 0;
+        HapticFeedback.selectionClick();
+      },
+      onDragUpdate: (d) => _moved += d.delta.distance,
+      onDraggableCanceled: (_, _) {
+        if (_moved < 8) widget.onHeld?.call();
+      },
+      child: widget.touch
+          ? widget.child
+          : _MouseDrag<NoteItem>(data: widget.item, feedback: feedback, childWhenDragging: ghost, child: widget.child),
+    );
+    return DragTarget<NoteItem>(
+      onWillAcceptWithDetails: (d) => d.data.note.id != note.id && d.data.note.pinned == note.pinned,
+      onMove: (d) {
+        final after = _isAfter(d.offset);
+        if (after != _after) setState(() => _after = after);
+      },
+      onLeave: (_) => setState(() => _after = null),
+      onAcceptWithDetails: (d) {
+        final after = _isAfter(d.offset);
+        setState(() => _after = null);
+        widget.onDrop(d.data, after);
+      },
+      builder: (_, _, _) {
+        final after = _after;
+        final mark = Container(
+          decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(2)),
+        );
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            dragged,
+            if (after != null)
+              widget.across
+                  ? PositionedDirectional(
+                      top: 6,
+                      bottom: 6,
+                      start: after ? null : -6.5,
+                      end: after ? -6.5 : null,
+                      child: SizedBox(width: 3, child: mark),
+                    )
+                  : Positioned(
+                      left: 6,
+                      right: 6,
+                      top: after ? null : -6.5,
+                      bottom: after ? -6.5 : null,
+                      child: SizedBox(height: 3, child: mark),
+                    ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// A drag that starts after a hold; with [mouseToo] false, not for a mouse.
+class _HeldDrag<T extends Object> extends LongPressDraggable<T> {
+  final bool mouseToo;
+
+  const _HeldDrag({
+    required this.mouseToo,
+    super.data,
+    required super.feedback,
+    super.childWhenDragging,
+    super.onDragStarted,
+    super.onDragUpdate,
+    super.onDraggableCanceled,
+    required super.child,
+  }) : super(hapticFeedbackOnStart: false);
+
+  @override
+  DelayedMultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
+      DelayedMultiDragGestureRecognizer(
+        delay: delay,
+        supportedDevices: mouseToo ? null : {for (final k in PointerDeviceKind.values) if (k != PointerDeviceKind.mouse) k},
+      )..onStart = onStart;
+}
+
+/// A drag that starts at once, for a mouse only.
+class _MouseDrag<T extends Object> extends Draggable<T> {
+  const _MouseDrag({super.data, required super.feedback, super.childWhenDragging, required super.child});
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
+      ImmediateMultiDragGestureRecognizer(supportedDevices: const {PointerDeviceKind.mouse})..onStart = onStart;
+}
+
+/// The mark of a chosen card, and the empty ring of one that can be chosen.
+class _Chosen extends StatelessWidget {
+  final bool selected;
+
+  const _Chosen({required this.selected});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: selected ? scheme.primary : scheme.surface,
+        shape: BoxShape.circle,
+        border: Border.all(color: selected ? scheme.surface : context.tone.muted, width: 2),
+      ),
+      child: selected ? Icon(Icons.check_rounded, size: 15, color: scheme.onPrimary) : null,
     );
   }
 }
@@ -387,15 +699,17 @@ class Pager extends StatelessWidget {
 }
 
 /// A page of notes read from the database, read again when anything is written. The last page read stays
-/// on screen meanwhile, so nothing flickers; with [keep] also while another search is read.
+/// on screen meanwhile, so nothing flickers.
 class PagedNotes extends StatefulWidget {
   /// Changes when what is listed changes: another place, page or search.
   final Object what;
+
+  /// What is listed without its order or filter: while it stays the same, the last page stays on screen.
+  final Object? list;
   final Future<NotePage> Function() read;
   final Widget Function(BuildContext context, NotePage page) builder;
-  final bool keep;
 
-  const PagedNotes({super.key, required this.what, required this.read, required this.builder, this.keep = false});
+  const PagedNotes({super.key, required this.what, this.list, required this.read, required this.builder});
 
   @override
   State<PagedNotes> createState() => _PagedNotesState();
@@ -405,6 +719,7 @@ class _PagedNotesState extends State<PagedNotes> {
   NotePage? _page;
   bool _failed = false;
   Object? _readFor;
+  Object? _listFor;
   int _asked = 0;
 
   @override
@@ -422,8 +737,10 @@ class _PagedNotesState extends State<PagedNotes> {
   void _read() {
     final key = (widget.what, context.read<AppController>().revision);
     if (key == _readFor) return;
-    if (!widget.keep && _readFor is (Object, int) && (_readFor! as (Object, int)).$1 != widget.what) _page = null;
+    final list = widget.list ?? widget.what;
+    if (_readFor != null && _listFor != list) _page = null;
     _readFor = key;
+    _listFor = list;
     final asked = ++_asked;
     widget.read().then(
       (p) {
@@ -460,12 +777,80 @@ class _PagedNotesState extends State<PagedNotes> {
   }
 }
 
+/// A line of a card that is not an item, its formatting in small: a heading a little heavier, a bullet or a
+/// number before a list line, and the marks in its words.
+class _CardText extends StatelessWidget {
+  final CardLine line;
+  final int number;
+  final SearchQuery query;
+  final Color ink;
+  final Color soft;
+  final Color link;
+  final bool oneLine;
+  final TextDirection direction;
+
+  const _CardText({
+    required this.line,
+    required this.number,
+    required this.query,
+    required this.ink,
+    required this.soft,
+    required this.link,
+    required this.oneLine,
+    required this.direction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final base = t.bodyMedium?.copyWith(color: ink, height: 1.35);
+    final style = switch (line.kind) {
+      BlockKind.h1 => base?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700),
+      BlockKind.h2 => base?.copyWith(fontWeight: FontWeight.w700),
+      _ => base,
+    };
+    final words = Text.rich(
+      foundSpan(
+        context.tone,
+        markedSpan(MarkedText.parse(line.text, line.marks), style, link: link),
+        query.ranges(line.text),
+      ),
+      maxLines: oneLine ? 1 : 2,
+      overflow: TextOverflow.ellipsis,
+      textDirection: direction,
+    );
+    final mark = switch (line.kind) {
+      BlockKind.bullet => '•',
+      BlockKind.number => '$number.',
+      _ => null,
+    };
+    if (mark == null) return words;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: 14.0 * line.indent.clamp(0, BlockKind.maxIndent), bottom: 1),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 18),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: Text(mark, textAlign: TextAlign.end, style: style?.copyWith(color: soft)),
+            ),
+          ),
+          Expanded(child: words),
+        ],
+      ),
+    );
+  }
+}
+
 /// An item on a card: its box, which ticks it without opening the note, and its words.
 class _CardItem extends StatelessWidget {
   final CardLine line;
   final Color ink;
   final Color box;
   final Color soft;
+  final Color link;
   final bool oneLine;
   final TextDirection direction;
   final VoidCallback? onTick;
@@ -476,6 +861,7 @@ class _CardItem extends StatelessWidget {
     required this.ink,
     required this.box,
     required this.soft,
+    required this.link,
     required this.oneLine,
     required this.direction,
     required this.onTick,
@@ -511,16 +897,23 @@ class _CardItem extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.only(top: 1),
               child: Text.rich(
-                markedSpan(context.tone, line.text, query.ranges(line.text)),
+                foundSpan(
+                  context.tone,
+                  markedSpan(
+                    MarkedText.parse(line.text, line.marks),
+                    t.bodyMedium?.copyWith(
+                      color: line.checked ? ink.withValues(alpha: 0.55) : ink,
+                      height: 1.35,
+                      decoration: line.checked ? TextDecoration.lineThrough : null,
+                      decorationColor: ink.withValues(alpha: 0.55),
+                    ),
+                    link: link,
+                  ),
+                  query.ranges(line.text),
+                ),
                 maxLines: oneLine ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 textDirection: direction,
-                style: t.bodyMedium?.copyWith(
-                  color: line.checked ? ink.withValues(alpha: 0.55) : ink,
-                  height: 1.35,
-                  decoration: line.checked ? TextDecoration.lineThrough : null,
-                  decorationColor: ink.withValues(alpha: 0.55),
-                ),
               ),
             ),
           ),

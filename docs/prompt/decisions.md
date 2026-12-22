@@ -44,7 +44,7 @@ decisions they belong to.
   bullet, numbered line, image, video, file. They mix in one note, and each sits where it is
   put. Keep makes a note either all text or all checklist, turning one into the other
   flattens it, and it puts every picture at the top.
-- [ ] **7. Formatting, the same everywhere.** Bold, italic, underline, strikethrough, two
+- [x] **7. Formatting, the same everywhere.** Bold, italic, underline, strikethrough, two
   heading sizes, bullets, numbered lines and links, from a toolbar and from shortcuts
   (Ctrl+B and the rest), on the phone and on the web alike. What is typed is what shows: no
   visible marks. Keep's formatting came late and is not the same on every device.
@@ -70,7 +70,7 @@ decisions they belong to.
 - [x] **13. One place for a note.** A note lives in exactly one category and can be moved to
   another. There are no labels: the categories, as deep as wanted, do that work, and search
   finds the rest.
-- [ ] **14. Sort and view.** By hand, last edited, created, or title, chosen for each
+- [x] **14. Sort and view.** By hand, last edited, created, or title, chosen for each
   category, remembered. Grid or list, cards compact or roomy. A card shows when it was last
   edited. Keep orders by hand only.
 - [x] **24. Pages of 100.** A list of notes longer than 100 (a category, search results,

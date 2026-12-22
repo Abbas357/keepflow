@@ -62,7 +62,8 @@ conversations: everything it needs is in this folder and in `CLAUDE.md`. It cann
 running app, so it checks screens as pictures and in a headless browser, and you try each
 phase on your own computer (`rules.md`, "Looking at the app").
 
-Everything is built on `main`. Nothing is published until the release phase.
+Everything is built on `main` and pushed only to `main` (`rules.md`, 13), whatever branch the
+cloud session was given. Nothing is published until the release phase.
 
 ## Phases
 
@@ -75,10 +76,10 @@ that the user has not approved yet.
 | 1 The shell and categories | `phase-01-shell.md` | Done (2026-12-21) | |
 | 2 Notes | `phase-02-notes.md` | Done (2026-12-21) | |
 | 3 Checklists | `phase-03-checklists.md` | Done (2026-12-21) | |
-| 4 Formatting | `phase-04-formatting.md` | Next | Decision 7 |
-| 5 Order and many at once | `phase-05-order.md` | Not started | Decision 14 |
-| 6 Search | `phase-06-search.md` | Done (2026-12-22) | Replace keeping bold, with Phase 4 |
-| 7 Reminders | `phase-07-reminders.md` | Not started | Decision 17 |
+| 4 Formatting | `phase-04-formatting.md` | Done (2026-12-21) | |
+| 5 Order and many at once | `phase-05-order.md` | Done (2026-12-21) | |
+| 6 Search | `phase-06-search.md` | Done (2026-12-22) | |
+| 7 Reminders | `phase-07-reminders.md` | Next | Decision 17 |
 | 8 Images, video and files | `phase-08-files.md` | Not started | |
 | 9 History and undo | `phase-09-history.md` | Not started | Decision 16 |
 | 10 Working together | `phase-10-together.md` | Not started | Decision 19 |

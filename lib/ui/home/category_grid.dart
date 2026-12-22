@@ -16,6 +16,7 @@ import '../../state/app_controller.dart';
 import '../notes/note_actions.dart';
 import '../sharing/sharing_page.dart';
 import '../widgets/common.dart';
+import 'category_details.dart';
 import 'category_sheet.dart';
 
 class TileData {
@@ -341,7 +342,7 @@ class _MoreButton extends StatelessWidget {
   }
 }
 
-enum _TileAction { rename, look, share, delete }
+enum _TileAction { rename, look, move, share, details, delete }
 
 /// Only what this person may do: a viewer is never offered something that would fail.
 List<_TileAction> _actionsFor(BuildContext context, Place p) {
@@ -350,7 +351,9 @@ List<_TileAction> _actionsFor(BuildContext context, Place p) {
   final edit = p.isTop ? app.canManage(p.accountId!) : app.canEdit(p);
   return [
     if (edit) ...[_TileAction.rename, _TileAction.look],
+    if (edit && !p.isTop) _TileAction.move,
     if (cloud?.available ?? false) _TileAction.share,
+    _TileAction.details,
     if (edit) _TileAction.delete,
   ];
 }
@@ -362,7 +365,9 @@ Future<void> showTileMenu(BuildContext context, Place p, {Offset? at}) async {
   (IconData, String) look(_TileAction a) => switch (a) {
     _TileAction.rename => (Icons.edit_outlined, 'Rename'),
     _TileAction.look => (Icons.palette_outlined, 'Icon and colour'),
+    _TileAction.move => (Icons.drive_file_move_outline, 'Move to'),
     _TileAction.share => (Icons.group_add_outlined, 'Share'),
+    _TileAction.details => (Icons.info_outline_rounded, 'Details'),
     _TileAction.delete => (Icons.delete_outline_rounded, 'Delete'),
   };
 
@@ -406,8 +411,12 @@ Future<void> showTileMenu(BuildContext context, Place p, {Offset? at}) async {
   switch (chosen) {
     case _TileAction.rename || _TileAction.look:
       await showCategorySheet(context, parent: app.tree.parentOf(p), editing: p);
+    case _TileAction.move:
+      await moveCategoryTo(context, p);
     case _TileAction.share:
       await _share(context, p);
+    case _TileAction.details:
+      await showCategoryDetails(context, p);
     case _TileAction.delete:
       await deleteCategory(context, p);
   }

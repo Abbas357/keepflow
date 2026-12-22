@@ -75,8 +75,8 @@ Decision 25.
 - [x] Opening a result lands on the match, highlighted.
 - [x] A colour chip alone, with no words, lists the notes of that colour in the place the
       person is.
-- [ ] Replace all changes 12 matches in a note, keeps their bold, and one Undo puts all 12
-      back. (Done but for the bold: there is no formatting yet. Phase 4 finishes it.)
+- [x] Replace all changes 12 matches in a note, keeps their bold, and one Undo puts all 12
+      back.
 - [x] Turning off the network changes nothing about search.
 - [x] Tests cover the parser, matching in several scripts, where it looks, the order of
       results, the highlight ranges, replace, and the speed.

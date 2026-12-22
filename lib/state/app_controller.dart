@@ -6,6 +6,7 @@ import '../data/repositories/note_repository.dart';
 import 'category_tree.dart';
 import 'note_doc.dart';
 import 'search.dart';
+import 'note_order.dart';
 import 'settings_controller.dart';
 
 /// Why a name was refused, in words for the person.
@@ -16,6 +17,37 @@ class NameProblem implements Exception {
   @override
   String toString() => message;
 }
+
+/// Why a category cannot go where it was asked to, in words for the person.
+class MoveProblem implements Exception {
+  final String message;
+  const MoveProblem(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// What a category holds, for its Details: in it directly, and in it with everything under it.
+class CategoryDetails {
+  final int subCategories;
+  final int allSubCategories;
+  final int notes;
+  final int allNotes;
+  final DateTime? createdAt;
+  final List<AccountMember> members;
+
+  const CategoryDetails({
+    required this.subCategories,
+    required this.allSubCategories,
+    required this.notes,
+    required this.allNotes,
+    required this.createdAt,
+    required this.members,
+  });
+}
+
+/// Rows as they were before a change to many notes: one Undo puts all of them back.
+typedef ManyUndo = List<Map<String, Object?>>;
 
 /// A category in the trash as the Trash page lists it, with what would come back with it.
 class TrashedCategory {
@@ -105,8 +137,27 @@ class AppController extends ChangeNotifier {
   Future<void> _read() async {
     _accounts = await repo.accounts();
     _categories = await repo.categories();
+    await _breakLoops();
     tree = CategoryTree(_accounts, _categories);
     _counts = await notes.counts();
+  }
+
+  /// A loop of parents made by two devices offline is broken in the database too, where this person may write,
+  /// so the notes in it show everywhere and the change syncs. Every device that writes it writes the same.
+  Future<void> _breakLoops() async {
+    final writable = {
+      for (final a in _accounts)
+        if (a.canEdit) a.id,
+    };
+    final breaks = CategoryTree.loopBreaks(_categories);
+    if (breaks.isEmpty) return;
+    final mine = [
+      for (final c in _categories)
+        if (writable.contains(c.accountId) && breaks.contains(c.id)) c.id,
+    ];
+    if (mine.isEmpty) return;
+    await repo.categoriesToTop(mine);
+    _categories = await repo.categories();
   }
 
   Future<void> load() async {
@@ -246,6 +297,57 @@ class AppController extends ChangeNotifier {
     await _refresh();
   }
 
+  /// Moves sub-category [p], with everything in it, into [to]: another category of the same top category, or the
+  /// top category itself. It goes last there. Throws [MoveProblem].
+  Future<void> moveCategoryInto(Place p, Place to) async {
+    if (p.isHome || p.isTop || to.accountId != p.accountId || !tree.contains(p) || !tree.contains(to)) {
+      throw const MoveProblem('A category moves only inside its own top category');
+    }
+    if (to == p || tree.under(p).any((c) => c.id == to.categoryId)) {
+      throw const MoveProblem('A category cannot go inside itself, or inside one of its own');
+    }
+    if (tree.parentOf(p) == to) return;
+    final name = tree.name(p);
+    if (tree.nameTaken(to, name)) {
+      throw MoveProblem('There is already a category called "$name" in "${tree.name(to)}"');
+    }
+    final last = tree.children(to).lastOrNull?.position;
+    await repo.moveCategory(p.categoryId!, to.categoryId, CategoryTree.between(last, null));
+    await _refresh();
+  }
+
+  /// The places [p] may move into: its top category and every category in it, but not itself or one of its own.
+  List<Place> movesFor(Place p) {
+    if (p.isHome || p.isTop) return const [];
+    final own = {p.categoryId, for (final c in tree.under(p)) c.id};
+    final top = Place.top(p.accountId!);
+    return [
+      top,
+      for (final c in tree.under(top))
+        if (!own.contains(c.id)) Place.sub(c.accountId, c.id),
+    ];
+  }
+
+  /// The tiles of [p] in the order chosen for it on this device.
+  List<T> tilesInOrder<T>(Place p, List<T> tiles, String Function(T tile) name, String Function(T tile) id) {
+    if (settings.tileSort(p) != TileSort.name) return tiles;
+    return [...tiles]..sort((a, b) => compareNatural(name(a), name(b), id(a), id(b)));
+  }
+
+  Future<CategoryDetails> details(Place p) async {
+    final under = tree.under(p);
+    final account = tree.account(p.accountId);
+    final created = p.isTop ? account?.createdAt : tree.category(p.categoryId)?.createdAt;
+    return CategoryDetails(
+      subCategories: tree.children(p).length,
+      allSubCategories: under.length,
+      notes: p.isHome ? 0 : _counts[(p.accountId!, p.categoryId)] ?? 0,
+      allNotes: noteCount(p),
+      createdAt: created,
+      members: account == null ? const [] : await repo.members(account.id),
+    );
+  }
+
   /// How many sub-categories go with [p] if it is deleted.
   int countUnder(Place p) => tree.under(p).length;
 
@@ -366,6 +468,48 @@ class AppController extends ChangeNotifier {
 
   Future<void> deleteNoteForever(Note n) => _then(notes.purge(notes: [n.id]));
 
+  // ---------------------------------------------------------------- order and many at once
+
+  /// Just before or after [target], among the notes of its place pinned as it is.
+  Future<void> placeNote(Note n, Note target, {required bool after}) =>
+      _then(notes.placeNote(n.id, target.id, after: after));
+
+  /// First or last in its place, across every page.
+  Future<void> noteToEdge(Note n, {required bool top}) => _then(notes.moveToEdge(n.id, top: top));
+
+  /// The top categories this person may write in: a change to many notes touches only notes in them.
+  List<String> get _writable => [
+    for (final a in tree.tops)
+      if (a.canEdit) a.id,
+  ];
+
+  Future<ManyUndo> _many(List<String> ids, Map<String, Object?> values, {String? account}) async {
+    final writable = _writable;
+    final allowed = account == null ? writable : [if (writable.contains(account)) account];
+    final mine = await notes.within(ids, allowed);
+    final before = await notes.snapshot(mine, values.keys.toList());
+    await notes.setMany(mine, values);
+    // An open note among them takes the change in, as it does a sync.
+    await wroteOutside();
+    return before;
+  }
+
+  /// One Undo for a change to many notes.
+  Future<void> undoMany(ManyUndo rows) async {
+    await notes.putBack(rows);
+    await wroteOutside();
+  }
+
+  Future<ManyUndo> pinNotes(List<String> ids, bool pinned) => _many(ids, {'pinned': pinned ? 1 : 0});
+  Future<ManyUndo> colorNotes(List<String> ids, String? color) => _many(ids, {'color': color});
+
+  /// Only notes of [to]'s top category move: a note never leaves its top category.
+  Future<ManyUndo> moveNotes(List<String> ids, Place to) =>
+      _many(ids, {'category_id': to.categoryId}, account: to.accountId);
+  Future<ManyUndo> archiveNotes(List<String> ids, bool archived) =>
+      _many(ids, {'archived_at': archived ? isoNow() : null});
+  Future<ManyUndo> trashNotes(List<String> ids) => _many(ids, {'trashed_at': isoNow()});
+
   Future<void> _then(Future<void> write) async {
     await write;
     await notesChanged();
@@ -416,9 +560,11 @@ class AppController extends ChangeNotifier {
   Future<List<TrashedCategory>> trashedCategories() async {
     final kept = await notes.keptCounts();
     final rows = {for (final c in _categories) c.id: c};
+    final breaks = CategoryTree.loopBreaks(_categories);
+    String? parentOf(Category c) => breaks.contains(c.id) ? null : c.parentId;
     final children = <String?, List<Category>>{};
     for (final c in _categories) {
-      (children[c.parentId] ??= []).add(c);
+      (children[parentOf(c)] ??= []).add(c);
     }
     List<Category> below(String id) => [
       for (final c in children[id] ?? const <Category>[]) ...[c, ...below(c.id)],
@@ -448,12 +594,13 @@ class AppController extends ChangeNotifier {
       if (at == null || account == null) continue;
       // Under another category in the trash: it is part of that entry.
       var hidden = false;
-      for (var up = rows[c.parentId]; up != null && !hidden; up = rows[up.parentId]) {
+      for (var up = rows[parentOf(c)]; up != null && !hidden; up = rows[parentOf(up)]) {
         hidden = up.trashedAt != null;
       }
       if (hidden) continue;
       final inside = below(c.id);
-      final parent = c.parentId != null && rows.containsKey(c.parentId) ? Place.sub(c.accountId, c.parentId!) : Place.top(c.accountId);
+      final over = parentOf(c);
+      final parent = over != null && rows.containsKey(over) ? Place.sub(c.accountId, over) : Place.top(c.accountId);
       out.add(TrashedCategory(
         place: Place.sub(c.accountId, c.id),
         name: c.name,

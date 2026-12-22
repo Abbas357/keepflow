@@ -54,17 +54,17 @@ notes and on categories, and the choices of this phase are kept on the device.
 
 ## Acceptance criteria
 
-- [ ] Each order sorts as described across three pages, with pinned notes on top, and the
+- [x] Each order sorts as described across three pages, with pinned notes on top, and the
       choice for one category is kept apart from another's.
-- [ ] "Note 2" sorts before "Note 10".
-- [ ] A card dragged between two others stays there after a restart and on a second device.
-- [ ] "Move to top" on a note of page 3 puts it first on page 1.
-- [ ] Ten notes selected and deleted come back with one Undo. "Select all 340" and Move
+- [x] "Note 2" sorts before "Note 10".
+- [x] A card dragged between two others stays there after a restart and on a second device.
+- [x] "Move to top" on a note of page 3 puts it first on page 1.
+- [x] Ten notes selected and deleted come back with one Undo. "Select all 340" and Move
       moves all 340.
-- [ ] "Meetings" moved under "Projects" takes its sub-categories and notes with it. Moving
+- [x] "Meetings" moved under "Projects" takes its sub-categories and notes with it. Moving
       "A" under "A > B" is refused.
-- [ ] Two devices offline make a loop: after sync both show the same tree, and no category
+- [x] Two devices offline make a loop: after sync both show the same tree, and no category
       and no note is missing.
-- [ ] Tests cover every order across pages, the title key, the selection across pages,
+- [x] Tests cover every order across pages, the title key, the selection across pages,
       moving a category with what is under it, and the loop.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

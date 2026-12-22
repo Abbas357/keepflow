@@ -162,9 +162,16 @@ and columns, with these names.
     the code under it.
 13. **One branch: `main`.** Until the release phase nothing is published from it.
     - Commit each finished part, and push `main` to `origin` when the phase is done.
-    - A cloud session also pushes straight to `main`, not to a new `claude/` branch, and opens
-      no pull request. Only if that push is refused, push to `claude/keepflow-phase-NN` and
-      say so first in the hand-over, so the user can merge it before the next phase.
+    - **Push only to `main`, always** (the user's rule, 2026-12-22). A cloud session is often
+      given a `claude/` branch of its own: do not work on it, do not push to it, and open no
+      pull request. Phases 4 and 5 were left on such a branch, and Phase 6 was built without
+      them.
+    - Start by `git fetch origin`, then bring `main` up to date. If another branch on GitHub
+      holds work that `main` lacks (`git log origin/main..origin/<branch>`), tell the user
+      before building.
+    - If a push to `main` is refused because `main` has moved on, fetch, merge and push again.
+      If it is refused for any other reason, push nowhere else: say so first in the hand-over
+      and wait for the user.
     - Never force-push. Never turn on the Pages workflow's `push` trigger before the release
       phase.
     - Commit messages are plain: a short subject and, if needed, a few lines of why. No

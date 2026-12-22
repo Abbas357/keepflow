@@ -6,6 +6,7 @@ import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/settings_controller.dart';
+import 'package:keepflow/ui/home/category_grid.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -66,6 +67,9 @@ void main() {
   String location(WidgetTester tester) =>
       GoRouter.of(tester.element(find.byType(Navigator).first)).routerDelegate.currentConfiguration.uri.path;
 
+  // The tree in the menu names the same categories: these are the tiles.
+  Finder tile(String name) => find.descendant(of: find.byType(CategoryGrid), matching: find.text(name));
+
   testWidgets('a viewer opens every level but is offered nothing that would fail', (tester) async {
     final app = await open(tester, at: '/');
     final top = app.accounts.single;
@@ -74,15 +78,15 @@ void main() {
     // Home is their own: they may add a category of their own there.
     expect(find.byTooltip('Add category'), findsOneWidget);
 
-    await tester.tap(find.text('My notes'));
+    await tester.tap(tile('My notes'));
     await settle(tester);
     expect(location(tester), Routes.category(top.id));
     expect(find.byTooltip('Add sub-category'), findsNothing);
 
-    await tester.tap(find.text('Work'));
+    await tester.tap(tile('Work'));
     await settle(tester);
     expect(location(tester), Routes.category(top.id, work.id));
-    expect(find.text('Meetings'), findsOneWidget);
+    expect(tile('Meetings'), findsOneWidget);
     expect(find.byTooltip('Add sub-category'), findsNothing);
 
     // Their notes are there to read, with nothing that would change them.
@@ -102,16 +106,22 @@ void main() {
     await settle(tester);
     expect(find.text('Read only'), findsNothing);
     // Shown as a list, the card is still there, its own height.
-    await tester.tap(find.byTooltip('Show as a list'));
+    await tester.tap(find.byTooltip('View'));
+    await settle(tester);
+    await tester.tap(find.text('List'), warnIfMissed: false);
     await settle(tester);
     expect(find.text('Agenda'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // A tile's menu would hold only what fails for a viewer, so it does not open.
-    await tester.tap(find.text('Meetings'), buttons: kSecondaryButton);
+    // A tile's menu offers a viewer only its details.
+    await tester.tap(tile('Meetings'), buttons: kSecondaryButton);
     await settle(tester);
+    expect(find.text('Details'), findsOneWidget);
     expect(find.text('Rename'), findsNothing);
+    expect(find.text('Move to'), findsNothing);
     expect(find.text('Delete'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);

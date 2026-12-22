@@ -19,7 +19,7 @@ import '../notes/archive_page.dart';
 import '../notes/note_actions.dart';
 import '../notes/note_card.dart';
 import '../widgets/common.dart';
-import '../widgets/marked_text.dart';
+import '../widgets/found_text.dart';
 
 /// Where the search looks: "In Work > Meetings", and a tap widens it to everywhere or narrows it again.
 class ScopeChip extends StatelessWidget {
@@ -188,7 +188,8 @@ class SearchPanelState extends State<SearchPanel> {
     final app = widget.app;
     final hits = _hits;
     final pages = _pages(context);
-    final asList = context.select<SettingsController, bool>((s) => s.notesAsList);
+    final settings = context.watch<SettingsController>();
+    final asList = settings.notesAsList;
     final pad = context.isPhone ? 12.0 : 20.0;
     final trashed = widget.filter.trashed;
     final shown = _allTiles ? hits : hits.take(_fewTiles).toList();
@@ -246,7 +247,7 @@ class SearchPanelState extends State<SearchPanel> {
         // The same one while the sections above it come and go, so it keeps its page.
         key: const ValueKey('notes'),
         what: (_scope, widget.query, widget.filter, _page),
-        keep: true,
+        list: 'search',
         read: () => _read(_page),
         builder: (context, p) {
           if (p.total == 0) {
@@ -280,6 +281,8 @@ class SearchPanelState extends State<SearchPanel> {
                 NoteCards(
                   items: p.items,
                   asList: asList,
+                  compact: settings.cardsCompact,
+                  showEdited: settings.showEdited,
                   query: _query,
                   openId: widget.openId,
                   // Before the path, which may be cut short.
@@ -340,7 +343,7 @@ class _HitTile extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text.rich(
-                      markedSpan(tone, hit.name, query.ranges(hit.name)),
+                      foundSpan(tone, TextSpan(text: hit.name), query.ranges(hit.name)),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.titleSmall,

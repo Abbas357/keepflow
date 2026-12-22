@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/utils/responsive.dart';
 import '../../state/app_controller.dart';
+import '../notes/note_editor.dart';
 
 /// Puts the cursor in the search box of the place on screen, or in Home's from a page that has none.
 void openSearch(BuildContext context) {
@@ -59,6 +60,8 @@ class _SearchKeysState extends State<SearchKeys> {
     final find = chord && e.logicalKey == LogicalKeyboardKey.keyF;
     if (!slash && !find && !(chord && e.logicalKey == LogicalKeyboardKey.keyK)) return false;
     if (slash && _writing) return false;
+    // In a line of a note Ctrl+K is for a link.
+    if (e.logicalKey == LogicalKeyboardKey.keyK && NoteEditor.takes(e.logicalKey)) return false;
     // Not while a dialog or a sheet is over the page.
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     if (find) {

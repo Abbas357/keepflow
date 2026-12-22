@@ -5,7 +5,9 @@ import 'package:keepflow/data/db/app_database.dart';
 import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
+import 'package:keepflow/state/note_order.dart';
 import 'package:keepflow/state/search.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -85,14 +87,18 @@ void main() {
 
     test('a long line is cut to show its match, never in the middle of a character', () {
       final text = '${'lorem ipsum ' * 40}needle ${'dolor ' * 100}';
-      final cut = snippet(text, SearchQuery.parse('needle'));
+      final cut = snippet(MarkedText(text), SearchQuery.parse('needle')).text;
       expect(cut, startsWith('… '));
       expect(cut.indexOf('needle'), lessThan(70));
       expect(marked('needle', cut), ['needle']);
-      final joined = snippet('${'🎂' * 200}会议', SearchQuery.parse('会议'));
+      final joined = snippet(MarkedText('${'🎂' * 200}会议'), SearchQuery.parse('会议')).text;
       expect(joined.runes.any((r) => r >= 0xD800 && r <= 0xDFFF), isFalse);
       expect(marked('会议', joined), ['会议']);
-      expect(snippet('short needle', SearchQuery.parse('needle')), 'short needle');
+      expect(snippet(MarkedText('short needle'), SearchQuery.parse('needle')).text, 'short needle');
+      // Its formatting goes with its letters.
+      final at = text.indexOf('needle');
+      final bold = snippet(MarkedText(text).add(MarkKind.bold, at, at + 6), SearchQuery.parse('needle'));
+      expect(bold.marks.single, Mark(MarkKind.bold, bold.text.indexOf('needle'), bold.text.indexOf('needle') + 6));
     });
 
     test('Edited runs by whole days, the week from the day it starts on', () {
@@ -119,13 +125,14 @@ void main() {
     d.paste(0, 0, 0, [for (var i = 0; i < 5; i++) 'tea, Téa $i'].join('\n'));
     d.setKind(1, BlockKind.check);
     d.tick(1);
-    d.blocks[2].marks = 'as Phase 4 keeps them';
+    d.setMarked(2, d.blocks[2].marked.add(MarkKind.bold, 0, 3).add(MarkKind.link, 5, 8, 'https://tea.example'));
     List<(String, int, int)> found(String what) => [
       for (final (a, b) in findIn(d.title, what)) (NoteDoc.titleFocus, a, b),
       for (final x in d.blocks)
         for (final (a, b) in findIn(x.text, what)) (x.id, a, b),
     ];
     final before = [d.title, for (final b in d.blocks) b.text];
+    final marks = d.blocks[2].marks;
     final all = found('tea');
     expect(all, hasLength(12));
 
@@ -134,11 +141,15 @@ void main() {
     expect(d.blocks[4].text, 'coffee, coffee 4');
     expect(found('tea'), isEmpty);
     expect(d.blocks[1].checked, isTrue);
-    expect(d.blocks[2].marks, 'as Phase 4 keeps them');
+    expect(d.blocks[2].marked.marks, const [
+      Mark(MarkKind.bold, 0, 6),
+      Mark(MarkKind.link, 8, 14, 'https://tea.example'),
+    ]);
 
     // A line typed in since keeps what was typed.
     d.undoReplace(swaps);
     expect([d.title, for (final b in d.blocks) b.text], before);
+    expect(d.blocks[2].marks, marks);
     final again = d.replace(found('tea'), 'coffee');
     d.setText(0, 'something else');
     d.undoReplace(again);
@@ -149,6 +160,20 @@ void main() {
     final now = [for (final b in d.blocks) b.text];
     expect(() => d.replace(found('x'), 'yy'), throwsA(isA<LimitProblem>()));
     expect([for (final b in d.blocks) b.text], now);
+  });
+
+  test('what is put in takes the marks of the words it replaces, in any script', () {
+    MarkedText swap(MarkedText m, String what, String by) => m.replaceAll(findIn(m.text, what), by);
+    const bold = MarkKind.bold;
+    // Inside a longer bold run, and beside one.
+    expect(swap(MarkedText('🎂 buy tea now').add(bold, 0, 9), 'tea', 'milk'), MarkedText('🎂 buy milk now').add(bold, 0, 10));
+    expect(swap(MarkedText('tea now').add(bold, 4, 7), 'tea', 'milk'), MarkedText('milk now').add(bold, 5, 8));
+    // Bold on part of it only: the new words are plain.
+    expect(swap(MarkedText('tea').add(bold, 0, 1), 'tea', 'milk'), MarkedText('milk'));
+    expect(swap(MarkedText('a tea b').add(bold, 0, 7), 'tea ', ''), MarkedText('a b').add(bold, 0, 3));
+    expect(swap(MarkedText('اُردُو زبان').add(bold, 0, 4), 'اردو', 'نئی'), MarkedText('نئی زبان').add(bold, 0, 3));
+    // Half of a letter as it is seen: the other half stays.
+    expect(swap(MarkedText('कि x').add(bold, 2, 3), 'क', 'ग').text, 'गि x');
   });
 
   group('in the database', () {
@@ -301,7 +326,7 @@ void main() {
       final before = {for (final t in AppRepository.backupTables) t: await app.repo.db.query(t)};
       await app.repo.db.close();
       app = await open(path);
-      expect(await app.repo.db.getVersion(), 4);
+      expect(await app.repo.db.getVersion(), 5);
       for (final t in before.keys) {
         expect(await app.repo.db.query(t), before[t], reason: t);
       }
@@ -309,6 +334,41 @@ void main() {
       await app.repo.restore(before);
       await app.reload();
       expect(await found(home, 'resume'), ['Written in Phase 3']);
+    });
+
+    test('either kind of version 4, with search or with the orders, gets what it lacks', () async {
+      Future<void> check() async {
+        expect(await app.repo.db.getVersion(), 5);
+        final p = Place.top(app.accounts.single.id);
+        final page = await app.notes.inPlace(p, sort: NoteSort.title);
+        expect([for (final i in page.items) i.note.title], ['Note 2', 'Note 10']);
+        expect(await found(home, 'resume'), ['Note 10']);
+        final n = page.items.last.note;
+        final doc = NoteDoc.load(n, await app.notes.blocks(n.id), newId: AppRepository.newId)..setTitle('Note 1');
+        await app.saveDoc(doc.takeSave()!);
+        expect([for (final i in (await app.notes.inPlace(p, sort: NoteSort.title)).items) i.note.title], ['Note 1', 'Note 2']);
+        expect(await found(home, '"note 1"'), ['Note 1']);
+      }
+
+      for (final orders in [true, false]) {
+        await app.repo.db.close();
+        final path = '${folder.path}/four_$orders.db';
+        app = await open(path, upTo: orders ? 4 : AppDatabase.version);
+        final p = Place.top(app.accounts.single.id);
+        await write(p, 'Note 10', ['Résumé']);
+        await write(p, 'Note 2');
+        final db = app.repo.db;
+        if (!orders) {
+          for (final r in await db.query('sqlite_master', where: "name LIKE 'note_keys%' OR name LIKE 'idx_notes_%ed'")) {
+            if (r['type'] != 'table') await db.execute('DROP ${r['type']} ${r['name']}');
+          }
+          await db.execute('DROP TABLE note_keys');
+          await db.setVersion(4);
+        }
+        await db.close();
+        app = await open(path);
+        await check();
+      }
     });
 
     test('250 results are three pages; with 5,000 notes a new letter answers in under 100 ms', () async {

@@ -17,8 +17,11 @@ import 'package:keepflow/data/models/models.dart';
 import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/state/app_controller.dart';
+import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
+import 'package:keepflow/state/note_order.dart';
 import 'package:keepflow/state/settings_controller.dart';
+import 'package:keepflow/ui/home/category_grid.dart';
 import 'package:keepflow/ui/home/search_panel.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
 import 'package:keepflow/ui/parts.dart';
@@ -218,6 +221,60 @@ Future<Map<String, Object>> _lists(AppController app) async {
   return {'shop': shop, 'mixed': mixed, 'levels': levels, 'bottom': bottom};
 }
 
+/// Ideas holds a note with every kind of line and mark, beside a plain one and a list.
+Future<Map<String, Object>> _formatting(AppController app) async {
+  final work = Place.top(app.accounts.firstWhere((a) => a.name == 'Work').id);
+  final c = app.tree.children(work).firstWhere((c) => c.name == 'Ideas');
+  final ideas = Place.sub(c.accountId, c.id);
+  final doc = NoteDoc.fresh(
+    id: AppRepository.newId(),
+    accountId: ideas.accountId!,
+    categoryId: ideas.categoryId,
+    newId: AppRepository.newId,
+  )..setTitle('Launch plan');
+  final lines = [
+    (BlockKind.h1, 0, 'Goals'),
+    (BlockKind.text, 0, 'Ship the new app by the end of March, and keep it simple.'),
+    (BlockKind.h2, 0, 'Before we start'),
+    (BlockKind.text, 0, 'Read the brief, and the notes on www.example.com/launch first.'),
+    (BlockKind.bullet, 0, 'Design'),
+    (BlockKind.bullet, 1, 'Colours'),
+    (BlockKind.bullet, 1, 'Icons for every screen'),
+    (BlockKind.bullet, 0, 'Build'),
+    (BlockKind.number, 0, 'Write the plan'),
+    (BlockKind.number, 1, 'Ask Sara'),
+    (BlockKind.number, 1, 'Check the budget'),
+    (BlockKind.number, 0, 'Start work'),
+    (BlockKind.text, 0, 'Old idea: a paid plan. Underlined words stand out.'),
+    (BlockKind.check, 0, 'Call the printer'),
+    (BlockKind.check, 0, 'Book the room'),
+  ];
+  doc.paste(0, 0, 0, [for (final l in lines) l.$3].join('\n'));
+  for (final (k, l) in lines.indexed) {
+    doc.blocks[k]
+      ..kind = l.$1
+      ..indent = l.$2
+      ..checked = k == 14;
+  }
+  void mark(int k, String words, String kind, [String? url]) {
+    final m = doc.blocks[k].marked;
+    final at = m.text.indexOf(words);
+    doc.setMarked(k, m.add(kind, at, at + words.length, url));
+  }
+
+  mark(1, 'end of March', MarkKind.bold);
+  mark(1, 'keep it simple', MarkKind.italic);
+  mark(3, 'the brief', MarkKind.link, 'https://example.com/brief');
+  mark(12, 'a paid plan', MarkKind.strike);
+  mark(12, 'Underlined', MarkKind.underline);
+  mark(13, 'printer', MarkKind.bold);
+  await app.saveDoc(doc.takeSave()!);
+  final plan = (await app.notes.note(doc.id))!;
+  await app.pinNote(plan, true);
+  await _note(app, ideas, 'Plain one', ['A line with no marks', 'And another']);
+  return {'ideas': ideas, 'plan': plan};
+}
+
 /// Work holds notes of every kind; Reading holds 250, for the pages.
 Future<Map<String, Object>> _notes(AppController app) async {
   final work = Place.top(app.accounts.firstWhere((a) => a.name == 'Work').id);
@@ -306,6 +363,9 @@ Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? clo
     );
 
 /// With [settle] false the picture is taken mid-animation.
+/// A category's tile: the tree in the menu names the same categories.
+Finder _tile(String name) => find.descendant(of: find.byType(CategoryGrid), matching: find.text(name));
+
 Future<void> _shot(WidgetTester tester, String name, {bool settle = true}) async {
   for (var i = 0; i < 5 && settle; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
@@ -378,9 +438,9 @@ void main() {
 
     // A tile's menu: a long press on a phone, a right click on a computer.
     if (phone) {
-      await tester.longPress(find.text('Work'));
+      await tester.longPress(_tile('Work'));
     } else {
-      await tester.tap(find.text('Work'), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
+      await tester.tap(_tile('Work'), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
     }
     await _shot(tester, 'tile_menu_$tag');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -394,13 +454,13 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Work'));
+    await tester.tap(_tile('Work'));
     await _shot(tester, 'category_$tag');
-    await tester.tap(find.text('Meetings'));
+    await tester.tap(_tile('Meetings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Weekly'));
+    await tester.tap(_tile('Weekly'));
     await _shot(tester, 'category_deep_$tag');
-    await tester.tap(find.text('Monday standup'));
+    await tester.tap(_tile('Monday standup'));
     await _shot(tester, 'category_empty_$tag');
 
     go(tester, '/');
@@ -426,9 +486,9 @@ void main() {
     go(tester, '/');
     await tester.pumpAndSettle();
     if (phone) {
-      await tester.longPress(find.text('Family'));
+      await tester.longPress(_tile('Family'));
     } else {
-      await tester.tap(find.text('Family'), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
+      await tester.tap(_tile('Family'), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
     }
     await tester.pumpAndSettle();
     await tester.tap(find.text('Share'));
@@ -562,6 +622,196 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '');
     await _shot(tester, 'search_chip_$tag');
+  });
+
+  scene('formatting', (tester, tag, phone, dark) async {
+    final (s, a, made) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      return (s, a, await _formatting(a));
+    }))!;
+    final ideas = made['ideas']! as Place;
+    final plan = made['plan']! as Note;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(ideas)));
+    await _shot(tester, 'format_cards_$tag');
+
+    go(tester, Routes.place(ideas, note: plan.id));
+    await _shot(tester, 'format_note_$tag');
+
+    // The cursor inside the bold words: Bold shows as on.
+    final line = find.byWidgetPredicate((w) => w is TextField && (w.controller?.text.startsWith('Ship') ?? false));
+    final field = tester.widget<TextField>(line);
+    await tester.showKeyboard(line);
+    field.controller!.selection = const TextSelection.collapsed(offset: 33);
+    await _shot(tester, 'format_bold_on_$tag');
+
+    // Words selected, then Link.
+    field.controller!.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(RegExp('^Link')));
+    await _shot(tester, 'format_link_$tag');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('More'));
+    await _shot(tester, 'format_more_$tag');
+  });
+
+  scene('order', (tester, tag, phone, dark) async {
+    final (s, a, places) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      final places = await _notes(a);
+      final work = places['work']! as Place;
+      // Notes made and edited on different days, so each order differs.
+      final day = DateTime.now().toUtc();
+      var k = 0;
+      for (final r in await a.repo.db.query('notes', where: 'category_id IS NULL AND account_id = ?', whereArgs: [work.accountId])) {
+        k++;
+        await a.repo.db.update(
+          'notes',
+          {'edited_at': toIso(day.subtract(Duration(days: (k * 5) % 9, hours: k))), 'created_at': toIso(day.subtract(Duration(days: 20 + (k * 7) % 11)))},
+          where: 'id = ?',
+          whereArgs: [r['id']],
+        );
+      }
+      await _note(a, work, 'Note 10', ['Tenth'], color: 'amber');
+      await _note(a, work, 'Note 2', ['Second'], color: 'amber');
+      await a.notesChanged();
+      return (s, a, places);
+    }))!;
+    final work = places['work']! as Place;
+    final meetings = places['meetings']! as Place;
+    final reading = places['reading']! as Place;
+    // Lets the database answer what a tap asked of it.
+    Future<void> settle() async {
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(_app(s, a, at: Routes.place(work)));
+    await _shot(tester, 'order_hand_$tag');
+
+    await tester.tap(find.byTooltip('Order: By hand'));
+    await _shot(tester, 'order_menu_$tag');
+    await tester.tap(find.text('Title').last, warnIfMissed: false);
+    await _shot(tester, 'order_title_$tag');
+    for (final sort in [NoteSort.edited, NoteSort.created]) {
+      await tester.runAsync(() => s.setNoteSort(work, sort));
+      await _shot(tester, 'order_${sort.name}_$tag');
+    }
+    await tester.runAsync(() => s.setNoteSort(work, NoteSort.hand));
+
+    await tester.tap(find.byTooltip('View'));
+    await _shot(tester, 'view_menu_$tag');
+    await tester.tap(find.text('Compact cards'), warnIfMissed: false);
+    await _shot(tester, 'view_compact_$tag');
+    await tester.runAsync(() async {
+      await s.setNotesAsList(true);
+      await s.setShowEdited(true);
+    });
+    await _shot(tester, 'view_compact_list_$tag');
+    await tester.runAsync(() => s.setCardsCompact(false));
+    await _shot(tester, 'view_list_edited_$tag');
+    await tester.runAsync(() async {
+      await s.setNotesAsList(false);
+      await s.setShowEdited(false);
+    });
+    await settle();
+
+    await tester.tap(find.byTooltip('Only Amber'));
+    await _shot(tester, 'colour_filter_$tag');
+    await tester.tap(find.text('Show all'));
+    await settle();
+
+    // Many chosen: a long press on a phone, Ctrl+click on a computer, then plain taps.
+    await tester.ensureVisible(find.text('Lunch places'));
+    await tester.pumpAndSettle();
+    if (phone) {
+      await tester.longPress(find.text('Lunch places'));
+    } else {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tap(find.text('Lunch places'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Call back'));
+    await tester.tap(find.text('Desk'));
+    await _shot(tester, 'many_chosen_$tag');
+    await tester.tap(find.byTooltip('Clear the choice (Esc)'));
+    await tester.pumpAndSettle();
+
+    go(tester, Routes.place(reading));
+    await settle();
+    if (phone) {
+      await tester.longPress(find.text('Book 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select all on this page'));
+    } else {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tap(find.text('Book 1'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Select all on this page (Ctrl+A)'));
+    }
+    await _shot(tester, 'many_select_all_$tag');
+    await tester.tap(find.byTooltip('Clear the choice (Esc)'));
+    await tester.pumpAndSettle();
+
+    // A sub-category's menu: Move to and Details.
+    go(tester, Routes.place(work));
+    await settle();
+    if (phone) {
+      await tester.longPress(_tile('Meetings'));
+    } else {
+      await tester.tap(
+        _tile('Meetings'),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+    }
+    await _shot(tester, 'category_menu_$tag');
+    await tester.tap(find.text('Move to'));
+    await _shot(tester, 'category_move_$tag');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    go(tester, Routes.place(meetings));
+    await settle();
+    await tester.tap(find.byTooltip('Category options'));
+    await _shot(tester, 'category_options_$tag');
+    await tester.tap(find.text('Details'));
+    await _shot(tester, 'category_details_$tag');
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // The tree in the menu, open down to where the person is.
+    final weekly = a.tree.children(meetings).firstWhere((c) => c.name == 'Weekly');
+    go(tester, Routes.place(Place.sub(weekly.accountId, weekly.id)));
+    await tester.pumpAndSettle();
+    if (phone) {
+      tester.state<ScaffoldState>(find.byWidgetPredicate((w) => w is Scaffold && w.drawer != null)).openDrawer();
+      await tester.pumpAndSettle();
+    }
+    await _shot(tester, 'menu_tree_$tag');
+    if (phone) {
+      await tester.tap(find.byTooltip('Close menu'));
+      await tester.pumpAndSettle();
+    }
+
+    go(tester, Routes.home);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Order of categories'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Categories by name'), warnIfMissed: false);
+    await _shot(tester, 'home_by_name_$tag');
+
+    go(tester, Routes.archive);
+    await settle();
+    await tester.tap(find.byTooltip('Order: Last archived'));
+    await _shot(tester, 'archive_order_$tag');
   });
 
   scene('welcome', (tester, tag, phone, dark) async {
