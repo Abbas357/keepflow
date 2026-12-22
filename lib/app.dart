@@ -34,6 +34,8 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
     _updates.start();
     _cloud?.addListener(_offerPendingJoin);
     _cloud?.onOpenAccount = _openCategory;
+    _app.noticeOpened.addListener(_openFromNotice);
+    _openFromNotice();
     _router.routerDelegate.addListener(_queueWelcome);
     _queueWelcome();
   }
@@ -43,6 +45,7 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
     _updates.dispose();
     _cloud?.removeListener(_offerPendingJoin);
     _cloud?.onOpenAccount = null;
+    _app.noticeOpened.removeListener(_openFromNotice);
     _router.routerDelegate.removeListener(_queueWelcome);
     _router.dispose();
     super.dispose();
@@ -66,6 +69,15 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
       return;
     }
     if (Routes.isPlace(path)) showWelcome(context);
+  }
+
+  /// A tap on a reminder's notice: its note, at its line. The notice of many opens the Reminders page.
+  void _openFromNotice() {
+    final asked = _app.noticeOpened.value;
+    if (asked == null) return;
+    _app.noticeOpened.value = null;
+    final (note, line) = asked;
+    _router.go(note.isEmpty ? Routes.reminders : Routes.reminder(note, line));
   }
 
   void _openCategory(String id) => _router.go(Routes.category(id));

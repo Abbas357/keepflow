@@ -35,8 +35,8 @@ Flow's. Do these once, in order.
    safe (the app never needs it). The free tier is enough.
 2. **Run the migrations, in order.** SQL editor, New query: paste all of
    `supabase/migrations/0001_shell.sql` and Run, then the same with
-   `supabase/migrations/0002_notes.sql` and `supabase/migrations/0003_checklists.sql`. Each is
-   safe to run again. With the Supabase CLI
+   `supabase/migrations/0002_notes.sql`, `supabase/migrations/0003_checklists.sql` and
+   `supabase/migrations/0004_reminders.sql`. Each is safe to run again. With the Supabase CLI
    instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
    make a project for KeepFlow, then APIs and Services:
@@ -181,6 +181,20 @@ showing, so it is one value for everyone who opens the note.
   at once both keep their ticks.
 * **Before 0003 is run** a note whose ticked items move to the bottom or hide keeps that on
   its device and waits to upload it; its lines, and every other note, sync as before.
+
+## Reminders (`0004_reminders.sql`)
+
+A reminder is one row of `reminders`: its note, its line (`block_id`, empty for the whole
+note), whose it is (`user_id`, empty when it is for everyone who shares the category), the next
+time (`at`), the repeat as text, a last day, and when it was done or snoozed.
+
+* **Who may write.** Any member, a viewer too, their own. Only editors and the owner one for
+  everyone. Nobody else can read a person's own reminders, the owner included.
+* **Ringing is the device's work.** Each device sets its own notices from its rows; the cloud
+  sends none and never puts a note's words in one.
+* **Done** changes the row, so one for everyone is done for all once their devices sync. A
+  snooze of one for everyone is kept on the device that snoozed.
+* **Before 0004 is run** reminders work on each device and wait there; everything else syncs.
 
 ## Formatting (no migration)
 

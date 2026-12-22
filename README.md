@@ -3,9 +3,9 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 to 5 of 14 are done: the shell, its home screen of categories,
-notes, checklists, formatting, and order with many notes at once. Search that finds it comes
-with Phase 6.
+**Where it stands:** Phases 1 to 7 of 14 are done: the shell, its home screen of categories,
+notes, checklists, formatting, order with many notes at once, search, and reminders. Pictures
+and files come with Phase 8.
 
 ## What it does now
 
@@ -57,6 +57,11 @@ with Phase 6.
 - **Many notes at once.** A long press on a phone, Ctrl+click or Shift+click on a computer
   chooses notes; Ctrl+A takes the page, and then "Select all 340 in this category". Pin,
   Colour, Move to, Archive and Delete act on all of them, with one Undo.
+- **Reminders.** A note, or one item of a list, comes back at a time: once, or every day,
+  weekday, chosen days of the week, month, year, or every few days or weeks. One's own, or for
+  everyone who shares the category. Done, Snooze and a tap to the line from the notice; a
+  Reminders page with overdue, today, coming up and done. On Android they ring with the app
+  closed and offline; on the web while it is open.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
   30 days, then is gone for good on every device. Restore puts it back where it was, or in the
   nearest place above it that is still there.

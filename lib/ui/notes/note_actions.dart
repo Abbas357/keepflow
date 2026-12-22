@@ -9,6 +9,7 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/note_writers.dart';
 import '../home/category_sheet.dart';
+import '../reminders/reminder_actions.dart';
 import '../widgets/common.dart';
 
 /// The shortcuts of a note's actions, shown in their tooltips.
@@ -17,6 +18,7 @@ abstract final class NoteKeys {
   static const colour = 'Alt+C';
   static const move = 'Alt+M';
   static const archive = 'Alt+A';
+  static const remind = 'Alt+R';
   static const delete = 'Alt+Delete';
   static const close = 'Esc';
 }
@@ -195,7 +197,7 @@ Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) 
   if (context.mounted) toast(context, markdown ? 'Copied as Markdown' : 'Copied as plain text');
 }
 
-/// Pin, colour, move, archive and delete, from a card's menu, and copying it, which a viewer can do too. [byHand]:
+/// Pin, colour, move, archive and delete, from a card's menu, and its reminders and copying it, which a viewer has too. [byHand]:
 /// the list is in the order by hand, so the note can go to its top or bottom, across the pages.
 Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand = false}) async {
   final app = context.read<AppController>();
@@ -211,6 +213,7 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
         n.pinned ? 'Unpin' : 'Pin',
         () => app.pinNote(n, !n.pinned),
       ),
+    if (n.trashedAt == null) (Icons.notifications_none_rounded, 'Reminders', () => showReminders(context, n)),
     if (edit) ...[
       (Icons.palette_outlined, 'Colour', () => colourNote(context, n)),
       (Icons.drive_file_move_outline, 'Move to', () => moveNote(context, n)),

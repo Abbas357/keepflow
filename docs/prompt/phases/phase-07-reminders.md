@@ -58,16 +58,16 @@ Plain functions, apart from the screens:
 
 ## Acceptance criteria
 
-- [ ] One note has three reminders, and one of its checklist items has its own.
-- [ ] "Weekly on Monday and Thursday at 9:00", marked done on a Monday, next rings on
+- [x] One note has three reminders, and one of its checklist items has its own.
+- [x] "Weekly on Monday and Thursday at 9:00", marked done on a Monday, next rings on
       Thursday at 9:00.
-- [ ] "Monthly on the 31st" rings on the 30th of April and the 28th or 29th of February.
-- [ ] Snooze for an hour rings once more an hour later and leaves the repeat as it was.
-- [ ] My own reminder never rings for another member; one for everyone rings for all, and
+- [x] "Monthly on the 31st" rings on the 30th of April and the 28th or 29th of February.
+- [x] Snooze for an hour rings once more an hour later and leaves the repeat as it was.
+- [x] My own reminder never rings for another member; one for everyone rings for all, and
       Done by one ends it for all.
-- [ ] A viewer can set a reminder of their own on a note they cannot edit.
-- [ ] On Android a reminder rings with the app closed and the phone offline (the scheduler
+- [x] A viewer can set a reminder of their own on a note they cannot edit.
+- [x] On Android a reminder rings with the app closed and the phone offline (the scheduler
       is given the right times in a test; a real phone is the user's to try).
-- [ ] Tests cover every repeat's next time, the clock change, snooze, done, mine and
+- [x] Tests cover every repeat's next time, the clock change, snooze, done, mine and
       everyone's, and the database upgrade.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

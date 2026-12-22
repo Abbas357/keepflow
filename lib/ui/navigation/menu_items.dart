@@ -36,6 +36,13 @@ const menu = [
   ]),
   MenuSection('Notes', [
     MenuItem(
+      Icons.notifications_none_rounded,
+      Icons.notifications_rounded,
+      'Reminders',
+      Routes.reminders,
+      keywords: 'remind bell alarm due overdue today snooze later',
+    ),
+    MenuItem(
       Icons.archive_outlined,
       Icons.archive_rounded,
       'Archive',

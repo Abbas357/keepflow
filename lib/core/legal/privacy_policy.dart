@@ -40,6 +40,7 @@ const privacySections = <PolicySection>[
     bullets: [
       'Your categories and sub-categories, with the names, icons and colours you give them.',
       'Your notes: their titles and text, colours, which are pinned, archived or in the trash, and when each was written or changed.',
+      'Your reminders: which note or line each is about, when it rings, how it repeats, and when it was snoozed or done.',
       'A note you are typing that is not saved yet, kept with your settings so it is not lost if the app closes.',
       'Your name, if you enter it. If you sign in, it is shown to the people you share with, as described below.',
       'Your settings, such as the theme and the order of the tiles on your home screen.',
@@ -70,6 +71,7 @@ const privacySections = <PolicySection>[
       'From Google: your name, email address, profile photo and account ID. KeepFlow never sees your Google password.',
       'Your categories and sub-categories, with their names, icons, colours and order, and when each was made, changed or deleted.',
       'Your notes, line by line, with their titles, colours, pins, place, who began each one, and when each was made, changed, archived or deleted.',
+      'Your reminders: the note or line each is about, its time and repeat, who set it, and when it was done. A snooze of a reminder that is for everyone stays on your device.',
     ],
   ),
   PolicySection(
@@ -77,6 +79,7 @@ const privacySections = <PolicySection>[
     intro: 'Sharing happens only when you choose it:',
     bullets: [
       'People you share a category with can see it and everything in it.',
+      'A reminder you set is seen only by you, unless you set it for everyone who shares the category.',
       'When you invite someone by email, their address is stored so the invitation can reach them. An invitation can also be a QR code that you show them.',
       'Your name and email can be shown to the other members of a shared category.',
     ],
@@ -86,6 +89,7 @@ const privacySections = <PolicySection>[
     bullets: [
       'On Android, after you sign in, your phone registers a notification token with Google\'s Firebase Cloud Messaging. It is stored with your account and removed when you sign out or turn these notifications off in Settings.',
       'When someone makes changes in a shared category, the other members are told who made changes and in which category. Nothing you wrote is in the message. On Android it passes through Firebase.',
+      'Reminders are shown by your device itself. The words of your note in them never pass through a server or Firebase.',
       'On the web, your browser shows notifications itself while the page is open.',
     ],
   ),

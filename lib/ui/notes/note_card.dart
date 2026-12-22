@@ -15,6 +15,7 @@ import '../../state/app_controller.dart';
 import '../../state/marked_text.dart';
 import '../../state/note_selection.dart';
 import '../../state/search.dart';
+import '../reminders/reminder_chip.dart';
 import '../widgets/found_text.dart';
 import 'marked_field.dart';
 
@@ -164,6 +165,9 @@ class _NoteCardState extends State<NoteCard> {
       if (widget.showEdited) 'Edited ${Fmt.when(note.editedAt)}',
     ];
     final done = item.items > 0 ? '${item.ticked} of ${item.items}' : null;
+    final reminder = note.trashedAt == null ? item.reminder : null;
+    final more = item.reminders - 1;
+    final chip = reminder == null ? null : ReminderChip(reminder, more: more, ink: swatch?.ink);
     final selected = widget.selected ?? false;
     final select = widget.onSelect;
     void tap() {
@@ -215,7 +219,12 @@ class _NoteCardState extends State<NoteCard> {
                     child: OverflowBox(alignment: Alignment.topLeft, maxHeight: double.infinity, child: content),
                   ),
                 ),
-              if (labels.isNotEmpty || done != null) ...[
+              // A line of its own where the foot already says something else.
+              if (chip != null && (labels.isNotEmpty || done != null)) ...[
+                SizedBox(height: compact ? 5 : 7),
+                Align(alignment: AlignmentDirectional.centerStart, child: chip),
+              ],
+              if (labels.isNotEmpty || done != null || chip != null) ...[
                 SizedBox(height: compact ? 6 : 8),
                 Row(
                   children: [
@@ -230,16 +239,19 @@ class _NoteCardState extends State<NoteCard> {
                         done,
                         style: t.labelSmall?.copyWith(color: soft, fontWeight: FontWeight.w600),
                       ),
-                      if (labels.isNotEmpty) const SizedBox(width: 10),
+                      const SizedBox(width: 10),
                     ],
-                    Expanded(
-                      child: Text(
-                        labels.join('  ·  '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.labelSmall?.copyWith(color: soft),
+                    if (chip != null && labels.isEmpty && done == null)
+                      Flexible(child: chip)
+                    else
+                      Expanded(
+                        child: Text(
+                          labels.join('  ·  '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.labelSmall?.copyWith(color: soft),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ],
@@ -256,6 +268,7 @@ class _NoteCardState extends State<NoteCard> {
         if (note.pinned) 'Pinned',
         note.title.isEmpty ? 'Note' : note.title,
         if (done != null) '$done ticked',
+        if (reminder != null) ReminderChip.label(reminder, more: more),
         ...labels,
       ].join(', '),
       onLongPressHint: select != null ? 'Choose' : (widget.onMenu == null ? null : 'Options'),

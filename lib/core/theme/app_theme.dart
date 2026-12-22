@@ -125,6 +125,9 @@ class Tone extends ThemeExtension<Tone> {
 
   const Tone({required this.hairline, required this.muted, required this.canvas, required this.dark});
 
+  /// Red words on the page itself: [AppTheme.errorColor] is too dark for that in the dark theme.
+  Color get late => dark ? const Color(0xFFFF8A80) : AppTheme.errorColor;
+
   Swatch swatch(String? name) => TileColors.of(name, dark: dark);
 
   /// A match of a search, and the one the person is at: readable on every note colour.

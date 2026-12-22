@@ -19,6 +19,9 @@ class NoteFrame extends StatelessWidget {
 
   /// The search the note was opened from: it opens at its first match.
   final SearchQuery? find;
+
+  /// The line to open it at.
+  final String? line;
   final VoidCallback onClose;
   final ValueChanged<Place> onGo;
 
@@ -30,6 +33,7 @@ class NoteFrame extends StatelessWidget {
     required this.onGo,
     this.newIn,
     this.find,
+    this.line,
   });
 
   @override
@@ -94,6 +98,7 @@ class NoteFrame extends StatelessWidget {
                       noteId: id,
                       newIn: newIn,
                       find: find,
+                      line: line,
                       pane: wide,
                       onClose: onClose,
                       onGo: onGo,

@@ -20,11 +20,13 @@ import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/note_order.dart';
+import 'package:keepflow/state/reminder_times.dart';
 import 'package:keepflow/state/settings_controller.dart';
 import 'package:keepflow/ui/home/category_grid.dart';
 import 'package:keepflow/ui/home/search_panel.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
 import 'package:keepflow/ui/parts.dart';
+import 'package:keepflow/ui/reminders/reminder_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -219,6 +221,45 @@ Future<Map<String, Object>> _lists(AppController app) async {
   await _list(app, shop, 'For the party', ['Saturday at seven', '[x] Balloons', '[x] Candles', '[x] Cake']);
   await _note(app, shop, 'Gift ideas', ['A good pen for Sara', 'Tea set']);
   return {'shop': shop, 'mixed': mixed, 'levels': levels, 'bottom': bottom};
+}
+
+/// Family, shared with Sara, holds notes with reminders of every sort: missed, today, coming, for everyone, done.
+Future<Map<String, Object>> _reminders(AppController app) async {
+  final family = Place.top(app.accounts.firstWhere((a) => a.name == 'Family').id);
+  await app.repo.db.insert('account_members', {
+    'id': 'sara',
+    'account_id': family.accountId,
+    'user_id': 'sara',
+    'display_name': 'Sara Ahmed',
+    'role': 'editor',
+    'joined_at': isoNow(),
+  });
+  final now = DateTime.now();
+  DateTime on(int days, int hour) => DateTime(now.year, now.month, now.day + days, hour);
+  Future<void> remind(Note n, DateTime at, {Repeat? repeat, String? line, bool everyone = false}) => app.addReminder(
+    accountId: n.accountId,
+    noteId: n.id,
+    blockId: line,
+    time: ReminderTime(at, repeat: repeat),
+    everyone: everyone,
+  );
+  final trip = await _list(app, family, 'Trip to Lahore', ['[ ] Book the train', '[ ] Passports', '[x] Ask for leave'], color: 'harbor');
+  final line = (await app.notes.blocks(trip.id)).first.id;
+  await remind(trip, on(-1, 9));
+  await remind(trip, on(3, 18), everyone: true);
+  await remind(trip, on(6, 8), repeat: Repeat.monthly(on(6, 8).day));
+  await remind(trip, on(1, 8), line: line);
+  final bins = await _note(app, family, 'Bins out', ['Green one this week'], color: 'fern');
+  await remind(bins, on(-2, 20), repeat: Repeat.weekly([1, 4]), everyone: true);
+  final call = await _note(app, family, 'Call the school', ['Ask about the trip']);
+  await remind(call, now.add(const Duration(minutes: 1)));
+  final water = await _note(app, family, 'پودوں کو پانی', ['صحن اور چھت']);
+  await remind(water, on(2, 7), repeat: Repeat.daily);
+  final gift = await _note(app, family, 'Gift for Ahmed', ['A good pen']);
+  await remind(gift, on(-3, 9));
+  final done = (await app.reminders.ofNote(gift.id)).single.reminder;
+  await app.doneReminder(done.id);
+  return {'family': family, 'trip': trip, 'line': line};
 }
 
 /// Ideas holds a note with every kind of line and mark, beside a plain one and a list.
@@ -580,6 +621,36 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(RegExp('^New list')));
     await _shot(tester, 'list_new_$tag');
+  });
+
+  scene('reminders', (tester, tag, phone, dark) async {
+    final (s, a, made) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      return (s, a, await _reminders(a));
+    }))!;
+    final family = made['family']! as Place;
+    final trip = made['trip']! as Note;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(family)));
+    await _shot(tester, 'reminders_cards_$tag');
+    go(tester, Routes.reminders);
+    await _shot(tester, 'reminders_page_$tag');
+    // As a tap on a notice opens it: at its line.
+    go(tester, Routes.reminder(trip.id, made['line']! as String));
+    await tester.pump();
+    await _shot(tester, 'reminders_note_$tag');
+    await tester.tap(find.byTooltip('Reminders (Alt+R)'));
+    await _shot(tester, 'reminders_sheet_$tag');
+    await tester.scrollUntilVisible(
+      find.text('Date, time and repeat'),
+      120,
+      scrollable: find.descendant(of: find.byType(ReminderSheet), matching: find.byType(Scrollable)).first,
+    );
+    await tester.tap(find.text('Date, time and repeat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Does not repeat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Every week, on chosen days').last);
+    await _shot(tester, 'reminders_form_$tag');
   });
 
   scene('search', (tester, tag, phone, dark) async {

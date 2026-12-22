@@ -1,9 +1,11 @@
+import 'package:flutter/material.dart' show TimeOfDay;
 import 'package:flutter/widgets.dart';
 
 import '../data/models/models.dart';
 import 'help/help_page.dart' deferred as help;
 import 'help/how_to_use_page.dart' deferred as how_to;
 import 'legal/privacy_policy_page.dart' deferred as privacy;
+import 'reminders/reminder_sheet.dart' deferred as reminder_sheet;
 import 'sharing/invite_qr.dart' deferred as invite_qr;
 import 'sharing/invite_scan.dart' deferred as invite_scan;
 import 'widgets/part.dart';
@@ -24,7 +26,13 @@ Widget inviteQrDialog(Account account, AccountRole role) => invite_qr.InviteQrDi
 final inviteScanPart = Part(invite_scan.loadLibrary);
 Widget inviteScanPage() => invite_scan.InviteScanPage();
 
+final remindersPart = Part(reminder_sheet.loadLibrary);
+Future<void> openReminders(BuildContext context, Note note, {String? blockId, Reminder? edit}) =>
+    reminder_sheet.openReminderSheet(context, note, blockId: blockId, edit: edit);
+Future<DateTime?> chooseMoment(BuildContext context, DateTime initial) => reminder_sheet.pickMoment(context, initial);
+Future<TimeOfDay?> chooseClock(BuildContext context, TimeOfDay initial) => reminder_sheet.pickClock(context, initial);
+
 /// Phones and desktops have every part inside the app, so this takes no time there and nothing ever waits on a loader.
 Future<void> warmParts() => Future.wait([
-  for (final part in [helpPart, howToPart, privacyPart, inviteQrPart, inviteScanPart]) part.load(),
+  for (final part in [helpPart, howToPart, privacyPart, inviteQrPart, inviteScanPart, remindersPart]) part.load(),
 ]);

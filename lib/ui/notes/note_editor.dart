@@ -23,6 +23,8 @@ import '../../state/marked_text.dart';
 import '../../state/note_doc.dart';
 import '../../state/note_writers.dart';
 import '../../state/search.dart';
+import '../reminders/reminder_actions.dart';
+import '../reminders/reminder_chip.dart';
 import '../widgets/found_text.dart';
 import 'find_bar.dart';
 import 'marked_field.dart';
@@ -73,6 +75,9 @@ class NoteEditor extends StatefulWidget {
   /// The search it was opened from: it opens at the first match, every match marked.
   final SearchQuery? find;
 
+  /// The line it opens at, from a reminder about it.
+  final String? line;
+
   /// Beside a list, rather than a page of its own.
   final bool pane;
   final VoidCallback onClose;
@@ -85,6 +90,7 @@ class NoteEditor extends StatefulWidget {
     required this.onGo,
     this.newIn,
     this.find,
+    this.line,
     this.pane = false,
   });
 
@@ -158,6 +164,14 @@ class _NoteEditorState extends State<NoteEditor> {
   (String, bool)? _dropAt;
   final _sheetKey = GlobalKey();
 
+  /// Those not done, by the line they are about (null: the note), as they were at [_remindedAt].
+  Map<String?, List<Reminder>> _reminders = const {};
+  int _remindedAt = -1;
+
+  /// The line it was opened at, marked for a moment.
+  String? _shownLine;
+  Timer? _shownLineTimer;
+
   bool _finding = false;
   bool _replacing = false;
 
@@ -214,6 +228,7 @@ class _NoteEditorState extends State<NoteEditor> {
     super.didUpdateWidget(old);
     // Opened again from the results, by another search.
     if (widget.find != old.find && _doc != null) _findFromSearch();
+    if (widget.line != old.line && _doc != null) _showLine();
   }
 
   @override
@@ -230,6 +245,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _app.closedForTicks(_tickFromCard);
     _life.dispose();
     _hoverTimer?.cancel();
+    _shownLineTimer?.cancel();
     _hoverEntry?.remove();
     // Left without closing: by the path, the browser's back, or another note opened in its place.
     if (!_left) unawaited(_leave());
@@ -278,7 +294,9 @@ class _NoteEditorState extends State<NoteEditor> {
     _title.text = doc.title;
     setState(() => _doc = doc);
     _syncFields();
+    unawaited(_readReminders());
     _findFromSearch();
+    _showLine();
     if (!_readOnly) {
       _app.openForTicks(doc.id, _tickFromCard);
       if (note == null) {
@@ -573,9 +591,39 @@ class _NoteEditorState extends State<NoteEditor> {
   // ------------------------------------------------------------------ sync
 
   void _onApp() {
+    if (_app.revision != _remindedAt) unawaited(_readReminders());
     if (_app.arrivals == _arrivals) return;
     _arrivals = _app.arrivals;
     unawaited(_takeArrivals());
+  }
+
+  Future<void> _readReminders() async {
+    final asked = _remindedAt = _app.revision;
+    final all = (await _app.reminders.ofNotes([widget.noteId]))[widget.noteId] ?? const <Reminder>[];
+    if (!_alive || asked != _remindedAt || all.isEmpty && _reminders.isEmpty) return;
+    final by = <String?, List<Reminder>>{};
+    for (final r in all) {
+      (by[r.blockId] ??= []).add(r);
+    }
+    setState(() => _reminders = by);
+  }
+
+  /// Opened from a reminder about one line: the line on screen, marked for a moment.
+  void _showLine() {
+    final id = widget.line;
+    if (id == null || (_doc?.indexOf(id) ?? -1) < 0) return;
+    setState(() {
+      _folded.clear();
+      _shownLine = id;
+    });
+    _shownLineTimer?.cancel();
+    _shownLineTimer = Timer(const Duration(seconds: 3), () {
+      if (_alive) setState(() => _shownLine = null);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _alive ? _fields[id]?.key.currentContext : null;
+      if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.3));
+    });
   }
 
   Future<void> _takeArrivals() async {
@@ -1724,7 +1772,12 @@ class _NoteEditorState extends State<NoteEditor> {
       return KeyEventResult.handled;
     }
     // A note begun here has no row yet: each action writes it first (see _written).
-    if (!HardwareKeyboard.instance.isAltPressed || _ctrl || _readOnly) return KeyEventResult.ignored;
+    if (!HardwareKeyboard.instance.isAltPressed || _ctrl) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.keyR && _canRemind) {
+      unawaited(_remind());
+      return KeyEventResult.handled;
+    }
+    if (_readOnly) return KeyEventResult.ignored;
     final Future<void> Function()? action = switch (key) {
       LogicalKeyboardKey.keyP => _pin,
       LogicalKeyboardKey.keyC => _colour,
@@ -1763,6 +1816,32 @@ class _NoteEditorState extends State<NoteEditor> {
     await _app.pinNote(n, !n.pinned);
     await _refresh();
   }
+
+  /// A viewer sets reminders of their own on a note they cannot change.
+  bool get _canRemind => _doc != null && _note?.trashedAt == null;
+
+  /// The bell of the note, or of its line [blockId].
+  Future<void> _remind({String? blockId, Reminder? edit}) async {
+    final n = await _written();
+    if (n != null && mounted) await showReminders(context, n, blockId: blockId, edit: edit);
+  }
+
+  Widget _chips(List<Reminder> all, Color? ink) => Wrap(
+    spacing: 6,
+    runSpacing: 6,
+    children: [
+      for (final r in all)
+        ReminderChip(
+          r,
+          ink: ink,
+          // One that rang opens the list, with Done and Snooze.
+          onTap: () => _remind(
+            blockId: r.blockId,
+            edit: _app.canChangeReminder(r) && !r.overdue(DateTime.now()) ? r : null,
+          ),
+        ),
+    ],
+  );
 
   Future<void> _colour() async {
     final n = await _written();
@@ -1962,8 +2041,16 @@ class _NoteEditorState extends State<NoteEditor> {
     );
     // A phone has no room for every button.
     final narrow = context.isPhone && !_readOnly;
+    final small = narrow && context.width < 360;
+    final rings = _reminders.isNotEmpty;
     final actions = <Widget>[
       if (!narrow) find,
+      if (!trashed)
+        IconButton(
+          tooltip: 'Reminders (${NoteKeys.remind})',
+          onPressed: _remind,
+          icon: Icon(rings ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
+        ),
       if (trashed && (_app.tree.account(doc.accountId)?.canEdit ?? false)) ...[
         TextButton.icon(onPressed: _restore, icon: const Icon(Icons.restore_rounded), label: const Text('Restore')),
         IconButton(
@@ -1989,11 +2076,12 @@ class _NoteEditorState extends State<NoteEditor> {
             onPressed: _move,
             icon: const Icon(Icons.drive_file_move_outline),
           ),
-        IconButton(
-          tooltip: '${note?.archivedAt == null ? 'Archive' : 'Unarchive'} (${NoteKeys.archive})',
-          onPressed: _archive,
-          icon: Icon(note?.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined),
-        ),
+        if (!small)
+          IconButton(
+            tooltip: '${note?.archivedAt == null ? 'Archive' : 'Unarchive'} (${NoteKeys.archive})',
+            onPressed: _archive,
+            icon: Icon(note?.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined),
+          ),
         IconButton(
           tooltip: 'Delete (${NoteKeys.delete})',
           onPressed: _delete,
@@ -2011,6 +2099,12 @@ class _NoteEditorState extends State<NoteEditor> {
               (() => _askFind(replace: true), Icons.find_replace_rounded, 'Replace'),
               (() => unawaited(_move()), Icons.drive_file_move_outline, 'Move to'),
             ],
+            if (small)
+              (
+                () => unawaited(_archive()),
+                note?.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
+                note?.archivedAt == null ? 'Archive' : 'Unarchive',
+              ),
             (() => unawaited(_copyAs(markdown: true)), Icons.code_rounded, 'Copy as Markdown'),
             (() => unawaited(_copyAs(markdown: false)), Icons.short_text_rounded, 'Copy as plain text'),
           ])
@@ -2195,6 +2289,8 @@ class _NoteEditorState extends State<NoteEditor> {
         ink: swatch?.ink ?? scheme.primary,
         muted: hint,
         field: field,
+        reminders: _canRemind && (_reminders[b.id]?.isNotEmpty ?? false) ? _chips(_reminders[b.id]!, swatch?.ink) : null,
+        onRemind: _canRemind ? () => _remind(blockId: b.id) : null,
         onTick: () => _tick(doc.indexOf(b.id)),
         onRemove: () => _removeItem(doc.indexOf(b.id)),
         onDragUpdate: _dragScroll,
@@ -2212,8 +2308,8 @@ class _NoteEditorState extends State<NoteEditor> {
           onAcceptWithDetails: (d) => _drop(d.data),
           builder: (context, _, _) => Container(
             decoration: BoxDecoration(
-              color: chosen ? scheme.primary.withValues(alpha: 0.16) : null,
-              borderRadius: chosen ? BorderRadius.circular(6) : null,
+              color: chosen || _shownLine == b.id ? scheme.primary.withValues(alpha: 0.16) : null,
+              borderRadius: chosen || _shownLine == b.id ? BorderRadius.circular(6) : null,
               border: drop?.$1 == b.id
                   ? Border(
                       top: drop!.$2 ? BorderSide.none : BorderSide(color: scheme.primary, width: 2),
@@ -2265,7 +2361,16 @@ class _NoteEditorState extends State<NoteEditor> {
                 constraints: BoxConstraints(maxWidth: width),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [title, const SizedBox(height: 8), ...lines],
+                  children: [
+                    title,
+                    if (_canRemind && (_reminders[null]?.isNotEmpty ?? false))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: _chips(_reminders[null]!, swatch?.ink),
+                      ),
+                    const SizedBox(height: 8),
+                    ...lines,
+                  ],
                 ),
               ),
             ),
@@ -2582,6 +2687,12 @@ class _Line extends StatefulWidget {
   final Color ink;
   final Color muted;
   final Widget field;
+
+  /// When this line's own reminders ring, under it.
+  final Widget? reminders;
+
+  /// The line's own bell; null where none can be set.
+  final VoidCallback? onRemind;
   final VoidCallback onTick;
   final VoidCallback onRemove;
   final ValueChanged<Offset> onDragUpdate;
@@ -2600,6 +2711,8 @@ class _Line extends StatefulWidget {
     required this.ink,
     required this.muted,
     required this.field,
+    this.reminders,
+    this.onRemind,
     required this.onTick,
     required this.onRemove,
     required this.onDragUpdate,
@@ -2621,7 +2734,7 @@ class _LineState extends State<_Line> {
     final w = widget;
     if (!w.item) {
       final lead = w.lead;
-      if (lead == null) return w.field;
+      if (lead == null) return w.reminders == null ? w.field : _withReminders(w.field);
       // On the baseline of the line's first row of words, whatever the field's padding on this screen.
       return Padding(
         padding: EdgeInsetsDirectional.only(start: w.depth * _Line.step),
@@ -2633,7 +2746,7 @@ class _LineState extends State<_Line> {
               padding: const EdgeInsetsDirectional.only(end: 8),
               child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 20), child: lead),
             ),
-            Expanded(child: w.field),
+            Expanded(child: _withReminders(w.field)),
           ],
         ),
       );
@@ -2692,20 +2805,10 @@ class _LineState extends State<_Line> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Expanded(child: field!),
-                  if (!w.readOnly)
-                    Visibility(
-                      visible: near,
-                      maintainSize: true,
-                      maintainAnimation: true,
-                      maintainState: true,
-                      child: IconButton(
-                        tooltip: 'Remove item',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(Icons.close_rounded, size: 18, color: w.muted),
-                        onPressed: w.onRemove,
-                      ),
-                    ),
+                  Expanded(child: _withReminders(field!)),
+                  if (w.onRemind case final remind?)
+                    _button(near, 'Remind me of this item', Icons.notifications_none_rounded, remind),
+                  if (!w.readOnly) _button(near, 'Remove item', Icons.close_rounded, w.onRemove),
                 ],
               );
             },
@@ -2715,6 +2818,30 @@ class _LineState extends State<_Line> {
       ),
     );
   }
+
+  /// Its place is kept while it is hidden, so the words never move.
+  Widget _button(bool shown, String tooltip, IconData icon, VoidCallback onPressed) => Visibility(
+    visible: shown,
+    maintainSize: true,
+    maintainAnimation: true,
+    maintainState: true,
+    child: IconButton(
+      tooltip: tooltip,
+      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      padding: EdgeInsets.zero,
+      style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      icon: Icon(icon, size: 18, color: widget.muted),
+      onPressed: onPressed,
+    ),
+  );
+
+  Widget _withReminders(Widget field) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      field,
+      if (widget.reminders case final chips?) Padding(padding: const EdgeInsets.only(bottom: 6), child: chips),
+    ],
+  );
 
   void _ended() {
     if (mounted) setState(() => _dragging = false);

@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import 'days.dart';
+
 class Fmt {
   Fmt._();
 
@@ -21,6 +23,21 @@ class Fmt {
     final now = DateTime.now();
     if (local.year == now.year && local.month == now.month && local.day == now.day) return time(local);
     return local.year == now.year ? _dayMonth.format(local) : dayShort(local);
+  }
+
+  static final _dayNear = DateFormat('EEE, d MMM');
+
+  /// A moment to come or just gone, as a person would say it: "Tomorrow, 08:00 AM", "Thu, 24 Dec, 09:00 AM".
+  /// [short] leaves out the weekday, for a card.
+  static String due(DateTime d, {DateTime? now, bool short = false}) {
+    final today = now ?? DateTime.now();
+    final day = switch (daysBetween(today, d)) {
+      0 => 'Today',
+      1 => 'Tomorrow',
+      -1 => 'Yesterday',
+      _ => d.year == today.year ? (short ? _dayMonth : _dayNear).format(d) : dayShort(d),
+    };
+    return '$day, ${time(d)}';
   }
 
   static String relativeDay(DateTime d) {

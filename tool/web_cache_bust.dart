@@ -76,6 +76,26 @@ void main(List<String> args) {
   sw = edit(sw, "'__ENGINE_DIR__'", "'$canvasKit/'", 'sw.js');
   worker.writeAsStringSync(sw);
 
+  // The notices plugin's worker opens the site's root and wakes any page of the address, and never brings it to the
+  // front. Here it keeps to this app, which may be one of several under one address.
+  final notices = File('$dir/assets/packages/flutter_local_notifications_web/web/notifications_service_worker.js');
+  var nw = notices.readAsStringSync();
+  const home = "new URL('../../../../', self.registration.scope)";
+  nw = edit(
+    nw,
+    'let allClients = await allClientsPromise;',
+    'let allClients = (await allClientsPromise).filter((c) => c.url.startsWith($home.href));',
+    'notifications_service_worker.js',
+  );
+  nw = edit(nw, 'let url = `/?', 'let url = `\${$home.pathname}?', 'notifications_service_worker.js');
+  nw = edit(
+    nw,
+    'await client.postMessage(message);',
+    'await client.postMessage(message);\n    if (!message.action) await client.focus().catch(() => {});',
+    'notifications_service_worker.js',
+  );
+  notices.writeAsStringSync(nw);
+
   final index = File('$dir/index.html');
   var html = index.readAsStringSync();
   html = edit(html, 'src="flutter_bootstrap.js"', 'src="flutter_bootstrap.js?v=$id"', 'index.html');

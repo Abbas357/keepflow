@@ -11,6 +11,7 @@ import '../../ui/navigation/app_shell.dart';
 import '../../ui/notes/archive_page.dart';
 import '../../ui/notes/trash_page.dart';
 import '../../ui/parts.dart';
+import '../../ui/reminders/reminders_page.dart';
 import '../../ui/settings/delete_account_page.dart';
 import '../../ui/settings/settings_page.dart';
 import '../../ui/sharing/join_page.dart';
@@ -33,6 +34,7 @@ class Routes {
   static const privacyPolicy = '/privacy-policy';
   static const sharing = '/sharing';
   static const notifications = '/notifications';
+  static const reminders = '/reminders';
   static const archive = '/archive';
   static const trash = '/trash';
 
@@ -50,6 +52,10 @@ class Routes {
     final query = {if (page > 1) 'page': '$page', 'note': ?note};
     return query.isEmpty ? path : Uri(path: path, queryParameters: query).toString();
   }
+
+  /// A note opened from its reminder, at [line].
+  static String reminder(String note, [String? line]) =>
+      Uri(path: reminders, queryParameters: {'note': note, 'line': ?line}).toString();
 
   static int pageOf(GoRouterState state) => pageIn(state.uri);
   static int pageIn(Uri uri) => math.max(1, int.tryParse(uri.queryParameters['page'] ?? '') ?? 1);
@@ -156,6 +162,13 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
               later(Routes.privacyPolicy, privacyPart, privacyPolicyPage),
               page(Routes.sharing, () => const SharingHubPage()),
               page(Routes.notifications, () => const NotificationsPage()),
+              GoRoute(
+                path: Routes.reminders.substring(1),
+                pageBuilder: (_, state) => material(
+                  state,
+                  RemindersPage(noteId: Routes.noteOf(state), line: state.uri.queryParameters['line']),
+                ),
+              ),
               GoRoute(
                 path: Routes.archive.substring(1),
                 pageBuilder: (_, state) =>

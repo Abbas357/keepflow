@@ -62,10 +62,16 @@ class ReminderRepository {
     return all..sort((a, b) => _soonest(a.reminder, b.reminder));
   }
 
+  /// Those of one note, its lines' too, the soonest first.
+  Future<List<ReminderItem>> ofNote(String noteId) async {
+    final all = await _items('r.done_at IS NULL AND r.note_id = ?', [noteId]);
+    return all..sort((a, b) => _soonest(a.reminder, b.reminder));
+  }
+
   /// The last ones marked done.
   Future<List<ReminderItem>> lastDone() => _items('r.done_at IS NOT NULL ORDER BY r.done_at DESC, r.id LIMIT $doneShown');
 
-  Future<List<ReminderItem>> _items(String which) async {
+  Future<List<ReminderItem>> _items(String which, [List<Object?> more = const []]) async {
     final (cte, live, args) = NoteRepository.live();
     final rows = await base.db.rawQuery(
       '''$cte SELECT r.*, n.category_id AS category_id, substr(l.text, 1, 300) AS line,
@@ -75,7 +81,7 @@ class ReminderRepository {
            ) END AS note_title
          FROM reminders r JOIN notes n ON n.id = r.note_id LEFT JOIN note_blocks l ON l.id = r.block_id
          WHERE $live AND r.deleted_at IS NULL AND $_mine AND $_lineThere AND $which''',
-      [...args, base.actor.id],
+      [...args, base.actor.id, ...more],
     );
     return [
       for (final r in rows)

@@ -9,8 +9,12 @@ import '../../services/cloud_sync.dart';
 import '../../services/install_report.dart';
 import '../../services/notifier.dart';
 import '../../state/app_controller.dart';
+import '../../core/utils/formatters.dart';
+import '../../state/reminder_times.dart';
 import '../../state/settings_controller.dart';
+import '../parts.dart';
 import '../widgets/common.dart';
+import '../widgets/part.dart';
 import 'profile_page.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -93,6 +97,44 @@ class SettingsPage extends StatelessWidget {
                   onChanged: (v) => v == null ? null : s.setWeekStart(v),
                 ),
               ),
+            ],
+          ),
+          _Group(
+            title: 'Reminders',
+            children: [
+              for (final (icon, label, minutes, set) in <(IconData, String, int, DayTimes Function(int))>[
+                (
+                  Icons.wb_twilight_rounded,
+                  'Morning',
+                  s.dayTimes.morning,
+                  (m) => DayTimes(morning: m, afternoon: s.dayTimes.afternoon, evening: s.dayTimes.evening),
+                ),
+                (
+                  Icons.wb_sunny_outlined,
+                  'Afternoon',
+                  s.dayTimes.afternoon,
+                  (m) => DayTimes(morning: s.dayTimes.morning, afternoon: m, evening: s.dayTimes.evening),
+                ),
+                (
+                  Icons.nightlight_outlined,
+                  'Evening',
+                  s.dayTimes.evening,
+                  (m) => DayTimes(morning: s.dayTimes.morning, afternoon: s.dayTimes.afternoon, evening: m),
+                ),
+              ])
+                ListTile(
+                  leading: Icon(icon),
+                  title: Text(label),
+                  trailing: Text(
+                    Fmt.time(DateTime(2026, 1, 1, 0, minutes)),
+                    style: t.bodyMedium?.copyWith(color: context.tone.muted),
+                  ),
+                  onTap: () async {
+                    if (!await loadPart(context, remindersPart) || !context.mounted) return;
+                    final v = await chooseClock(context, TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60));
+                    if (v != null) await s.setDayTimes(set(v.hour * 60 + v.minute));
+                  },
+                ),
             ],
           ),
           if (Notifier.supported && signedIn)

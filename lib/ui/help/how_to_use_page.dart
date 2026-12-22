@@ -58,6 +58,17 @@ const helpTopics = [
     'Pin, Colour, Move to, Archive and Delete at the top then do all of them at once, and one Undo puts every one back. Delete does the same as the bin, and Esc lets the choice go.',
     'The Archive has its own order: last archived, last edited, date created or title.',
   ]),
+  HelpTopic(Icons.notifications_none_rounded, 'Reminders', [
+    'The bell at the top of an open note (Alt+R) sets a reminder: later today, tomorrow morning, next week, or any date and time. A note can have several. The sheet lists them, and each can be changed or removed.',
+    'An item in a list has a small bell of its own, beside the cross. Its notice names the item, and a tap on the notice opens the note at that line.',
+    'Date, time and repeat makes it come back: every day, every weekday, every week on the days you choose, every month, every year, or every few days or weeks, with a last day if you want one. Every month on the 31st rings on the last day of shorter months.',
+    'Done ends a reminder, or moves one that repeats to its next time. Snooze brings it back in 10 minutes, in an hour, this evening, tomorrow morning or at a time you pick, and leaves the repeat as it was.',
+    'A reminder is your own, even on a note you can only view. In a shared category, those who can edit may set one for everyone: it rings for each person, Done by one is done for all, and a snooze is only yours.',
+    'Reminders, in the menu, lists them all: overdue, today, coming up and done. The time also shows on the card and in the note, red when overdue. Nothing rings for a note in the trash.',
+    'On Android the phone rings by itself, with the app closed and with no internet. To save battery Android may show a notice a few minutes late. One missed while the phone was off shows when it starts again.',
+    'On the web, notices show only while KeepFlow is open in a tab, and only if you allow the browser to show them. What you missed is under Overdue.',
+    'Settings has the times that morning, afternoon and evening mean for you.',
+  ]),
   HelpTopic(Icons.delete_outline_rounded, 'Archive and trash', [
     'Archive puts a note away: it leaves its category and waits in Archive, in the menu. Unarchive puts it back.',
     'Delete puts a note in Trash, in the menu. Undo shows for a few seconds after an archive or a delete.',
