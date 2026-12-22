@@ -17,6 +17,7 @@ import '../../state/marked_text.dart';
 import '../../state/note_selection.dart';
 import '../../state/search.dart';
 import '../reminders/reminder_chip.dart';
+import '../widgets/common.dart' show NewsDot;
 import '../widgets/found_text.dart';
 import 'marked_field.dart';
 import 'note_actions.dart' show plural;
@@ -29,6 +30,9 @@ class NoteCard extends StatefulWidget {
 
   /// Where it lives, for lists that hold notes of many places.
   final String? path;
+
+  /// The colour of the top category it lives in, beside [path]: `(null,)` for one with no colour.
+  final (String?,)? top;
 
   /// Under the lines, as the trash's days left.
   final String? footer;
@@ -67,6 +71,7 @@ class NoteCard extends StatefulWidget {
     this.asList = false,
     this.open = false,
     this.path,
+    this.top,
     this.footer,
     this.onMenu,
     this.onTick,
@@ -198,7 +203,11 @@ class _NoteCardState extends State<NoteCard> {
       ],
     );
 
+    final app = context.read<AppController>();
+    final editor = app.editorOf(note);
+    final marked = widget.top != null && (widget.path?.isNotEmpty ?? false);
     final labels = [
+      if (item.moving) 'Moving',
       if (widget.path case final p? when p.isNotEmpty) p,
       ?widget.footer,
       if (widget.showEdited) 'Edited ${Fmt.when(note.editedAt)}',
@@ -265,14 +274,15 @@ class _NoteCardState extends State<NoteCard> {
                     ),
                   ),
                 // A line of its own where the foot already says something else.
-                if (chip != null && (labels.isNotEmpty || done != null || clip > 0)) ...[
+                if (chip != null && (labels.isNotEmpty || done != null || clip > 0 || editor != null)) ...[
                   SizedBox(height: compact ? 5 : 7),
                   Align(alignment: AlignmentDirectional.centerStart, child: chip),
                 ],
-                if (labels.isNotEmpty || done != null || clip > 0 || chip != null) ...[
+                if (labels.isNotEmpty || done != null || clip > 0 || chip != null || editor != null) ...[
                   SizedBox(height: compact ? 6 : 8),
                   Row(
                     children: [
+                      if (editor != null) ...[_Initial(editor, ink: ink), const SizedBox(width: 8)],
                       if (done != null) ...[
                         Icon(
                           item.ticked == item.items ? Icons.task_alt_rounded : Icons.checklist_rounded,
@@ -295,7 +305,11 @@ class _NoteCardState extends State<NoteCard> {
                         ),
                         const SizedBox(width: 10),
                       ],
-                      if (chip != null && labels.isEmpty && done == null && clip == 0)
+                      if (marked) ...[
+                        Icon(Icons.circle, size: 10, color: tone.swatch(widget.top!.$1).ink),
+                        const SizedBox(width: 5),
+                      ],
+                      if (chip != null && labels.isEmpty && done == null && clip == 0 && editor == null)
                         Flexible(child: chip)
                       else
                         Expanded(
@@ -320,6 +334,7 @@ class _NoteCardState extends State<NoteCard> {
       button: true,
       selected: widget.selected,
       label: [
+        if (item.isNew) 'Changed by ${editor?.name ?? 'someone else'}',
         if (note.pinned) 'Pinned',
         note.title.isEmpty ? 'Note' : note.title,
         if (done != null) '$done ticked',
@@ -347,6 +362,8 @@ class _NoteCardState extends State<NoteCard> {
                     ? _OnCover(child: const Icon(Icons.push_pin_rounded, size: 14, color: Colors.white))
                     : Icon(Icons.push_pin_rounded, size: 16, color: soft),
               ),
+            if (item.isNew && !(widget.selecting && widget.selected != null))
+              const PositionedDirectional(top: -4, start: -4, child: NewsDot(size: 14)),
             if (selected || (widget.selecting && widget.selected != null))
               PositionedDirectional(top: -9, start: -9, child: _Chosen(selected: selected)),
             if (!touch && _hovering && widget.onMenu != null && !widget.selecting)
@@ -370,6 +387,30 @@ class _NoteCardState extends State<NoteCard> {
       ),
     );
   }
+}
+
+/// Who edited it last, in a category that more than one person has.
+class _Initial extends StatelessWidget {
+  final ({String name, String initial}) who;
+  final Color ink;
+
+  const _Initial(this.who, {required this.ink});
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: who.name == 'You' ? 'Edited by you' : 'Edited by ${who.name}',
+    child: Container(
+      width: 20,
+      height: 20,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: ink.withValues(alpha: 0.14), shape: BoxShape.circle),
+      child: Text(
+        who.initial,
+        textScaler: TextScaler.noScaling,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: ink, fontWeight: FontWeight.w700, height: 1),
+      ),
+    ),
+  );
 }
 
 /// A small dark ground, so what is on a picture shows on any picture.
@@ -450,6 +491,7 @@ class NoteCards extends StatelessWidget {
   final bool sections;
   final String? openId;
   final String? Function(NoteItem item)? path;
+  final String? Function(NoteItem item)? top;
   final String? Function(NoteItem item)? footer;
   final ValueChanged<NoteItem> onOpen;
   final void Function(NoteItem item, Offset? at)? onMenu;
@@ -460,6 +502,9 @@ class NoteCards extends StatelessWidget {
 
   /// The notes chosen in this list, where notes can be chosen.
   final NoteSelection? selection;
+
+  /// Which of them can be; null for all.
+  final bool Function(NoteItem item)? canChoose;
 
   /// Dropped on [target], before it or after it: cards are dragged only where this is given (the order by hand).
   final void Function(NoteItem dragged, NoteItem target, bool after)? onReorder;
@@ -472,6 +517,7 @@ class NoteCards extends StatelessWidget {
     this.sections = false,
     this.openId,
     this.path,
+    this.top,
     this.footer,
     this.onMenu,
     this.onTick,
@@ -479,6 +525,7 @@ class NoteCards extends StatelessWidget {
     this.compact = false,
     this.showEdited = false,
     this.selection,
+    this.canChoose,
     this.onReorder,
   });
 
@@ -518,7 +565,11 @@ class NoteCards extends StatelessWidget {
     final selecting = s?.isNotEmpty ?? false;
     final touch = context.isPhone || !isDesktopLike;
     final reorder = selecting ? null : onReorder;
-    final page = [for (final i in items) (i.note.id, i.note.pinned)];
+    bool can(NoteItem i) => s != null && (canChoose?.call(i) ?? true);
+    final page = [
+      for (final i in items)
+        if (can(i)) (i.note.id, i.note.pinned),
+    ];
     void choose(NoteItem i, {bool range = false}) {
       if (range) {
         s!.range(page, i.note.id);
@@ -533,12 +584,13 @@ class NoteCards extends StatelessWidget {
       asList: asList,
       open: i.note.id == openId,
       path: path?.call(i),
+      top: top == null ? null : (top!(i),),
       footer: footer?.call(i),
       compact: compact,
       showEdited: showEdited,
-      selected: s?.contains(i.note.id),
+      selected: can(i) ? s!.contains(i.note.id) : null,
       selecting: selecting,
-      onSelect: s == null ? null : ({bool range = false}) => choose(i, range: range),
+      onSelect: !can(i) ? null : ({bool range = false}) => choose(i, range: range),
       held: reorder != null && touch,
       onOpen: () => onOpen(i),
       onMenu: onMenu == null ? null : (at) => onMenu!(i, at),

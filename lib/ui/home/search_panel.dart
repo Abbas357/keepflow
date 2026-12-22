@@ -291,6 +291,7 @@ class SearchPanelState extends State<SearchPanel> {
                     if (i.note.trashedAt != null) 'In trash',
                     notePath(app, i.note),
                   ].join('  ·  '),
+                  top: (i) => app.tree.account(i.note.accountId)?.color,
                   onOpen: (i) => widget.onOpenNote(i.note, _query),
                   onMenu: trashed ? null : (i, at) => showNoteMenu(context, i.note, at: at),
                   onTick: trashed ? null : (i, l) => app.tickItem(i.note.id, l.id),

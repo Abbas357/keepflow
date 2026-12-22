@@ -104,7 +104,7 @@ class _JoinPageState extends State<JoinPage> {
             Icons.group_add_outlined,
             'Join "${d.accountName}"?',
             '$who shared it with you. ${d.role.label}: '
-                '${d.role.canEdit ? 'you can add, change and delete what is in it.' : 'you can see everything in it, but not change it.'}',
+                '${d.role.canEdit ? 'you can write, change and delete the notes and sub-categories in it.' : 'you can read every note and sub-category in it, but not change them.'}',
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [

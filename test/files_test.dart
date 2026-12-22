@@ -21,6 +21,8 @@ import 'package:keepflow/state/upload_queue.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'settle.dart';
+
 /// Cloud storage in memory, which can be out of reach.
 class _Storage implements FileCloud {
   final held = <String, Uint8List>{};
@@ -50,6 +52,12 @@ class _Storage implements FileCloud {
     _reach();
     fetched.add(path);
     return held[path] ?? (throw const NotThere());
+  }
+
+  @override
+  Future<void> copy(String from, String to) async {
+    _reach();
+    held[to] = held[from] ?? (throw const NotThere());
   }
 
   @override
@@ -469,7 +477,7 @@ void main() {
       await open();
       expect(await app.repo.db.getVersion(), AppDatabase.version);
       for (final t in old) {
-        expect(await app.repo.db.query(t), before[t], reason: t);
+        expect(withoutLater(t, await app.repo.db.query(t)), withoutLater(t, before[t]!), reason: t);
       }
       final n = (await app.notes.note('n'))!;
       final f = await add(n, 'a.pdf', _noise(100, 7));

@@ -3,9 +3,9 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 to 8 of 14 are done: the shell, its home screen of categories,
-notes, checklists, formatting, order with many notes at once, search, reminders, and
-pictures, videos and files.
+**Where it stands:** Phases 1 to 10 of 14 are done: the shell, its home screen of categories,
+notes, checklists, formatting, order with many notes at once, search, reminders, pictures,
+videos and files, history and undo, and working together.
 
 ## What it does now
 
@@ -17,8 +17,8 @@ pictures, videos and files.
 - **A tile's menu** (long press on a phone, right click or the small button on a computer):
   Rename, Icon and colour, Share, Move to, Details, Delete. Tiles are dragged to a new place,
   or kept by name (the three dots at the top, for Home and for each category apart). Move to
-  puts a sub-category, with all that is under it, under another category of the same top
-  category, never under itself. Details counts what is in it and under it, and says when it
+  puts a sub-category, with all that is under it, under any other category the person may write
+  in, never under itself. Details counts what is in it and under it, and says when it
   was made and who shares it. Deleting asks first when there are sub-categories or notes,
   names how many, and Undo brings it all back. A top category that holds notes is deleted
   only after its owner types its name.
@@ -46,8 +46,9 @@ pictures, videos and files.
   computer, and pointing at it shows its address with Open, Copy and Remove. Copy and paste
   inside KeepFlow keeps the formatting; Copy as Markdown and Copy as plain text are in a
   note's menu and a card's. Cards show the formatting in small.
-- **A note's actions:** Pin, Colour, Move to (inside its top category), Archive and Delete,
-  with Undo for the last two. A tile shows how many notes are in it and under it.
+- **A note's actions:** Pin, Colour, Move to and Copy to (any category the person may write in,
+  other top categories too), Send (as plain text, to another app), Archive and Delete, with Undo
+  for a move, an archive and a delete. A tile shows how many notes are in it and under it.
 - **Order and view.** Notes go by hand, last edited, date created or title (Note 2 before
   Note 10, capitals ignored), chosen for each category and for the Archive, pinned ones always
   first. By hand, a card is dragged among the others (hold it on a phone), and Move to top
@@ -56,7 +57,9 @@ pictures, videos and files.
   colour.
 - **Many notes at once.** A long press on a phone, Ctrl+click or Shift+click on a computer
   chooses notes; Ctrl+A takes the page, and then "Select all 340 in this category". Pin,
-  Colour, Move to, Archive and Delete act on all of them, with one Undo.
+  Colour, Move to, Copy to, Archive and Delete act on all of them, with one Undo.
+- **All notes**, in the menu: every note from every category in one list, each card with its path
+  and its top category's colour.
 - **Reminders.** A note, or one item of a list, comes back at a time: once, or every day,
   weekday, chosen days of the week, month, year, or every few days or weeks. One's own, or for
   everyone who shares the category. Done, Snooze and a tap to the line from the notice; a
@@ -76,6 +79,12 @@ pictures, videos and files.
   marked, down to the words, and can be copied or put back. When two devices change the same
   line offline, the later one shows and the other is in History, marked Conflict. Up to 50
   versions a note: all of the last day, one a day for a month, one a week for a year.
+- **Working together.** In a shared category a card shows the initial of who edited it last, and
+  the open note says "Edited by Sara, 3:40 PM". A line another person changes is tinted for a
+  moment while the cursor stays where it is. A dot marks notes others changed until they are
+  opened, on the tiles above them too, up to Home. Notices of changes go on or off for each top
+  category. A viewer reads, searches, copies, sends and sets reminders of their own; anyone but
+  the owner can leave.
 - **Activity.** A shared category lists who made, changed, moved, archived, deleted or restored
   which note or sub-category, and when. Names and titles only, never a note's words.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for

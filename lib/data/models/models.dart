@@ -248,6 +248,9 @@ class Note {
   final DateTime? archivedAt;
   final DateTime? trashedAt;
   final String createdBy;
+
+  /// Who changed its words last; empty where that is not known.
+  final String editedBy;
   final DateTime createdAt;
 
   /// Where its ticked items show: a [CheckedMode].
@@ -269,6 +272,7 @@ class Note {
     this.archivedAt,
     this.trashedAt,
     this.createdBy = '',
+    this.editedBy = '',
     required this.createdAt,
     this.checkedMode = CheckedMode.stay,
     required this.updatedAt,
@@ -289,6 +293,7 @@ class Note {
     archivedAt: r['archived_at'] == null ? null : fromIso(r['archived_at'] as String),
     trashedAt: r['trashed_at'] == null ? null : fromIso(r['trashed_at'] as String),
     createdBy: r['created_by'] as String? ?? '',
+    editedBy: r['edited_by'] as String? ?? '',
     createdAt: fromIso(r['created_at'] as String),
     checkedMode: CheckedMode.known(r['checked_mode'] as String?),
     updatedAt: r['updated_at'] as String,
@@ -635,6 +640,12 @@ class NoteItem {
   final int pictures;
   final int attached;
 
+  /// Changed by another person since this one last had it open.
+  final bool isNew;
+
+  /// On its way to another top category: its files are still being copied.
+  final bool moving;
+
   const NoteItem(
     this.note,
     this.lines, {
@@ -645,6 +656,8 @@ class NoteItem {
     this.cover,
     this.pictures = 0,
     this.attached = 0,
+    this.isNew = false,
+    this.moving = false,
   });
 }
 

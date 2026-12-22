@@ -36,6 +36,13 @@ const menu = [
   ]),
   MenuSection('Notes', [
     MenuItem(
+      Icons.sticky_note_2_outlined,
+      Icons.sticky_note_2_rounded,
+      'All notes',
+      Routes.notes,
+      keywords: 'every note list everything recent',
+    ),
+    MenuItem(
       Icons.notifications_none_rounded,
       Icons.notifications_rounded,
       'Reminders',

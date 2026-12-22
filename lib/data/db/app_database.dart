@@ -5,7 +5,7 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 8;
+  static const version = 9;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
@@ -24,7 +24,12 @@ class AppDatabase {
   /// Columns added to a synced table after its first migration, with their defaults. A cloud that lacks one
   /// takes the rows that hold the default without it; the others wait in the outbox for its migration.
   static const laterColumns = {
-    'notes': {'checked_mode': 'stay'},
+    'notes': {'checked_mode': 'stay', 'edited_by': ''},
+  };
+
+  /// Those of [laterColumns] that hold nothing a person made: a cloud that lacks one takes every row without it.
+  static const looseColumns = {
+    'notes': {'edited_by'},
   };
 
   static Future<Database> open() async {
@@ -60,6 +65,7 @@ class AppDatabase {
     if (from < 6 && to >= 6) _reminders(batch);
     if (from < 7 && to >= 7) _files(batch);
     if (from < 8 && to >= 8) _history(batch);
+    if (from < 9 && to >= 9) _together(batch);
     await batch.commit(noResult: true);
   }
 
@@ -366,10 +372,62 @@ class AppDatabase {
     }
   }
 
+  /// Who edited a note last, and this device's own tables of Phase 10, never synced nor backed up. `moves`: what a
+  /// move to another top category wrote as new rows, until the cloud has it whole (`MoveRepository`); the notes a
+  /// move leaves keep their rows and words, marked gone, until then. `file_copies`: files whose bytes are still to
+  /// be copied from another one's. `note_seen`: up to which edit this person has seen a note.
+  static void _together(Batch batch) {
+    batch.execute("ALTER TABLE notes ADD COLUMN edited_by TEXT NOT NULL DEFAULT ''");
+    batch.execute('''
+      CREATE TABLE moves (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch TEXT NOT NULL,
+        act TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        old_id TEXT NOT NULL,
+        new_id TEXT NOT NULL,
+        note_id TEXT,
+        from_account TEXT NOT NULL,
+        to_account TEXT NOT NULL,
+        stamp TEXT NOT NULL,
+        new_stamp TEXT NOT NULL,
+        moved_at TEXT NOT NULL
+      )''');
+    batch.execute('CREATE INDEX idx_moves_batch ON moves(batch, kind)');
+    batch.execute('CREATE INDEX idx_moves_note ON moves(note_id, act)');
+    batch.execute('CREATE INDEX idx_moves_new ON moves(new_id)');
+    batch.execute('''
+      CREATE TABLE file_copies (
+        file_id TEXT PRIMARY KEY,
+        from_id TEXT NOT NULL,
+        path TEXT
+      )''');
+    batch.execute('''
+      CREATE TABLE note_seen (
+        note_id TEXT PRIMARY KEY,
+        seen_at TEXT NOT NULL
+      )''');
+    batch.execute('''
+      CREATE TRIGGER note_seen_gone AFTER DELETE ON notes
+      BEGIN
+        DELETE FROM note_seen WHERE note_id = OLD.id;
+      END''');
+  }
+
   static const _accountColumnsSynced =
       'name, owner_id, icon, color, is_shared, created_at, updated_at, trashed_at, deleted_at';
 
   static const _local = "NOT EXISTS (SELECT 1 FROM sync_meta WHERE key = 'applying')";
+
+  /// Tables that are this device's own and hold ids of notes: emptied with the notes.
+  static const ownTables = ['moves', 'file_copies', 'note_seen'];
+
+  /// Runs [work] with the outbox triggers off: rows from the cloud, or rows it never heard of.
+  static Future<void> quietly(Transaction txn, Future<void> Function() work) async {
+    await txn.insert('sync_meta', {'key': 'applying', 'value': '1'}, conflictAlgorithm: ConflictAlgorithm.replace);
+    await work();
+    await txn.delete('sync_meta', where: 'key = ?', whereArgs: ['applying']);
+  }
 
   static void _outboxTriggers(Batch batch, String table, {String? updateOf}) {
     for (final (event, row, op) in [

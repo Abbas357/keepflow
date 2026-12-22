@@ -34,6 +34,7 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
     _updates.start();
     _cloud?.addListener(_offerPendingJoin);
     _cloud?.onOpenAccount = _openCategory;
+    _app.moveFailed.addListener(_sayMoveFailed);
     _app.noticeOpened.addListener(_openFromNotice);
     _openFromNotice();
     _router.routerDelegate.addListener(_queueWelcome);
@@ -45,6 +46,7 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
     _updates.dispose();
     _cloud?.removeListener(_offerPendingJoin);
     _cloud?.onOpenAccount = null;
+    _app.moveFailed.removeListener(_sayMoveFailed);
     _app.noticeOpened.removeListener(_openFromNotice);
     _router.routerDelegate.removeListener(_queueWelcome);
     _router.dispose();
@@ -78,6 +80,13 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
     _app.noticeOpened.value = null;
     final (note, line) = asked;
     _router.go(note.isEmpty ? Routes.reminders : Routes.reminder(note, line));
+  }
+
+  void _sayMoveFailed() {
+    final what = _app.moveFailed.value;
+    if (what == null) return;
+    _app.moveFailed.value = null;
+    _messenger.currentState?.showSnackBar(SnackBar(content: Text(what), duration: const Duration(seconds: 8)));
   }
 
   void _openCategory(String id) => _router.go(Routes.category(id));

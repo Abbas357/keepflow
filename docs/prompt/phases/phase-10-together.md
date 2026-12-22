@@ -62,18 +62,18 @@ may be added.
 
 ## Acceptance criteria
 
-- [ ] "All notes" lists notes from three top categories, each with its path, and sort and
+- [x] "All notes" lists notes from three top categories, each with its path, and sort and
       pages work there.
-- [ ] A note with a list, a picture, a file and a reminder of my own, moved to another top
+- [x] A note with a list, a picture, a file and a reminder of my own, moved to another top
       category, arrives whole; the members of the first no longer have it and those of the
       second do.
-- [ ] A sub-category with two levels under it and 40 notes, moved to another top category,
+- [x] A sub-category with two levels under it and 40 notes, moved to another top category,
       arrives with the same tree and the same notes.
-- [ ] A move stopped halfway (the app closed) finishes on the next start, with each note in
+- [x] A move stopped halfway (the app closed) finishes on the next start, with each note in
       exactly one place.
-- [ ] A push for a change holds no title and no text of the note.
-- [ ] A change by another person tints the line and leaves my cursor where it was.
-- [ ] As a viewer, no screen offers an action that fails.
-- [ ] Tests cover the move and the copy (ids, order, the tree, reminders), the half done
+- [x] A push for a change holds no title and no text of the note.
+- [x] A change by another person tints the line and leaves my cursor where it was.
+- [x] As a viewer, no screen offers an action that fails.
+- [x] Tests cover the move and the copy (ids, order, the tree, reminders), the half done
       move, and what a push carries.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

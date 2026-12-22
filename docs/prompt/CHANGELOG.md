@@ -841,3 +841,78 @@ scene.
 - Notes changed before this phase have no history: the first version of each is kept at its
   first change from now on.
 
+
+## Phase 10: Working together (2026-12-22)
+
+Decision 19 was approved as written at its start.
+
+**Data.** Version 9. `notes.edited_by` (who edited last, for `0007_together.sql`; a cloud without
+it takes every note without it, `AppDatabase.looseColumns`). Three tables of this device alone,
+never synced (`AppDatabase.ownTables`): `moves` (the pairs of ids of a move to another top
+category until the cloud has it), `file_copies` (files whose bytes are still to be copied) and
+`note_seen` (which changes by others have been seen). A backup made during a move also holds
+`file_copies`. In the cloud `0007` adds `notice_mutes`.
+
+**A move to another top category** (`docs/SUPABASE_SYNC.md`, "Working together"). The note is
+written there as new rows and the old one is marked gone, in one transaction on the device. The
+cloud hears of both in one statement, once Undo is over (8 seconds), the files are copied and
+what others changed meanwhile is carried over. Until then nothing of it goes up. It goes on after
+a restart, and goes back if the person may no longer write there.
+
+**Code later phases can use.**
+- `MoveRepository` is `app.notes.moves`: `moveNotes`, `moveCategory`, `copyNotes`, `held` (rows
+  that wait for a move), `remindersLeft`, `takeBack`.
+- `AppController`: `moveNote`, `moveNotes` and `moveCategoryInto` return an `UndoMove`;
+  `copyNotes`; `writablePlaces({first})` (every place the person may write in, for a picker);
+  `movedTo`, `moveFailed`; `editorOf(note)`, `nameOf`, `newsIn(place)`, `sawNote`. An editor calls
+  `openForMoves`, so what is typed is written before a note goes elsewhere. Moves throw `MoveProblem`
+  with words for the person.
+- `NoteRepository`: `everywhere` and `idsEverywhere` (All notes), `news`, `see`, `seeAll`.
+- `CloudSync`: `leaveCategory`, `setMuted`. `FileCloud.copy(from, to)`.
+- `lib/ui/notes/note_actions.dart`: `moveNote`, `copyNotesTo`, `sendNote`, `offerUndoMove`.
+  `sendNote` sends plain text through `share_plus`, or copies it where the browser cannot share;
+  Phase 12 can add its PDF there.
+- `lib/ui/notes/all_notes_page.dart`, at `Routes.notes` (`/notes`), in the menu.
+- `supabase/functions/notify-changes/message.ts`: what a push says, apart from the sending.
+- `test/fake_cloud.dart`: the stand-in for the cloud, its bucket and a device (`FakeCloud`,
+  `Device`, `TestSync`), for every sync test.
+
+**Tests.** `together_test` (15: a note with a list, a picture, a file, a history and reminders
+moved between two people; a sub-category with two levels and 40 notes, and its Undo; a move
+stopped half way; one refused, of a note and of a sub-category; its category deleted meanwhile, a second move, a
+backup; a line both changed; files that cannot be copied; a connection lost after the download; a cloud
+without 0007; copies; what a push carries, muting, the dots, leaving; All notes; the upgrade from
+version 8 with a backup). `viewer_test` goes through All notes, a card's menu, the Archive and the
+Trash as a viewer. `screenshots_test` adds the `together` scene, which also checks that the cursor
+stays when another person's change arrives.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes (181, and the 52 pictures are made apart).
+- `0001` to `0007` on Postgres 16, `0007` twice, with Supabase's parts stubbed: as an owner, an
+  editor, a viewer and a stranger (a forged `edited_by`, a pin, an upload that lost, an app from
+  before 0007, muting for oneself and for someone else, a move in one statement, leaving,
+  deleting a person). Not the live project.
+- The words of a push with Node, from `message.ts`.
+- The `code-review` skill, twice: 18 findings, all mended. The second time, among others: the words of
+  both when two wrote in one line and one of them moved the note, a file never sent that held a move
+  up for ever, and a sub-category that showed empty where a refused move was going.
+- Pictures (`together` scene, phone and desktop, light and dark). In this cloud session texts
+  with no font of their own (page titles, buttons) show as boxes in the pictures; they were read
+  in the browser instead.
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 4,280,244 bytes, up from
+  4,199,769.
+- The release build in headless Chromium, desktop and phone width, no errors in the console: a
+  list moved to another top category, Undo, moved again and the page closed at once (there after
+  the reload, in one place), Copy to, Send (copied, as this browser cannot share), All notes.
+
+**Left open.**
+- Not tried against the live Supabase project, with two signed-in browsers, on an Android phone,
+  or with a real push.
+- A tick or a pin does not count as an edit: it makes no dot and does not change "Edited by".
+- After a move, "Edited by" is known only when it was the person who moved it, and so are the
+  authors of its earlier versions: the cloud takes nobody's word for someone else.
+- A note with a picture or file that is still only on another device cannot move to another top
+  category until it has arrived; the app says so.
+- The Undo of a move to another top category lasts 8 seconds, and no longer once the cloud has it.
+- On a computer, a note opened with a click hears Alt+M and the other keys only after a click
+  inside it. This is from before this phase.

@@ -276,27 +276,7 @@ class _PlacePageState extends State<PlacePage> {
         child: Scaffold(
           drawer: drawer ? const AppMenu() : null,
           floatingActionButton: canNew && context.isPhone && !_searching
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    FloatingActionButton(
-                      heroTag: 'new list',
-                      tooltip: 'New list',
-                      onPressed: _newList,
-                      backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-                      foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
-                      child: const Icon(Icons.checklist_rounded),
-                    ),
-                    const SizedBox(width: 12),
-                    FloatingActionButton.extended(
-                      heroTag: 'new note',
-                      tooltip: 'New note',
-                      onPressed: _newNote,
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('New note'),
-                    ),
-                  ],
-                )
+              ? NewNoteButtons(onNote: _newNote, onList: _newList)
               : null,
           appBar: _Bars(
             selection: _selection,
@@ -306,6 +286,7 @@ class _PlacePageState extends State<PlacePage> {
               onPin: () => pinChosen(context, _selection),
               onColour: () => colourChosen(context, _selection),
               onMove: () => moveChosen(context, _selection, from: place, before: _closeAmong),
+              onCopy: () => copyChosen(context, _selection),
               onArchive: () => archiveChosen(context, _selection, before: _closeAmong),
               onDelete: () => deleteChosen(context, _selection, before: _closeAmong),
               onMore: () => moreForChosen(context, _selection, _shown?.items ?? const [], byHand: _byHand),
@@ -739,7 +720,7 @@ class _Content extends StatelessWidget {
   Widget build(BuildContext context) {
     final tree = app.tree;
     TileData tile(Place p, String name, String? icon, String? color, {bool shared = false}) =>
-        TileData(p, name, icon, color, shared: shared, notes: app.noteCount(p));
+        TileData(p, name, icon, color, shared: shared, notes: app.noteCount(p), news: app.newsIn(p));
     final settings = context.watch<SettingsController>();
     final tiles = app.tilesInOrder(
       place,
@@ -751,7 +732,7 @@ class _Content extends StatelessWidget {
     );
     final canEdit = app.canEdit(place);
     final sort = settings.noteSort(place);
-    final takeNote = canNew && !context.isPhone ? _TakeANote(onTap: onNew, onList: onNewList) : null;
+    final takeNote = canNew && !context.isPhone ? TakeANote(onTap: onNew, onList: onNewList) : null;
 
     if (tiles.isEmpty && (place.isHome || app.noteCount(place) == 0)) {
       final empty = place.isHome
@@ -819,52 +800,6 @@ class _Content extends StatelessWidget {
       child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: child),
     ),
   );
-}
-
-/// The line above the cards that begins a note, on a wide screen.
-class _TakeANote extends StatelessWidget {
-  final VoidCallback onTap;
-  final VoidCallback onList;
-
-  const _TakeANote({required this.onTap, required this.onList});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final muted = context.tone.muted;
-    return Tooltip(
-      message: 'New note ($newNoteKey)',
-      child: Material(
-        color: scheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: context.tone.hairline),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-            child: Row(
-              children: [
-                Icon(Icons.edit_outlined, color: scheme.primary, size: 20),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text('Take a note', style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: muted)),
-                ),
-                IconButton(
-                  tooltip: 'New list ($newListKey)',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onList,
-                  icon: Icon(Icons.checklist_rounded, color: scheme.primary),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// A place's own notes: Pinned first, in the order chosen for it, grid or list, and the pages.

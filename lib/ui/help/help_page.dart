@@ -38,6 +38,11 @@ const _faq = [
         'They accept the invitation, then see it and every sub-category in it.',
   ),
   (
+    'I moved a note to another category. Who sees it now?',
+    'The people who have the top category it is in now. Those who only had the first one no longer see it. '
+        'To let both have it, use Copy to instead.',
+  ),
+  (
     'How do I delete my account?',
     'While signed in, open Settings and choose Delete account, or tap your name at the bottom of the menu. '
         'Your account, your categories, your notes and the Google details KeepFlow holds are removed from the cloud and this device for good.',

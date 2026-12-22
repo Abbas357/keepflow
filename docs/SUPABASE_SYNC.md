@@ -39,8 +39,8 @@ Flow's. Do these once, in order.
 2. **Run the migrations, in order.** SQL editor, New query: paste all of
    `supabase/migrations/0001_shell.sql` and Run, then the same with
    `supabase/migrations/0002_notes.sql`, `supabase/migrations/0003_checklists.sql`,
-   `supabase/migrations/0004_reminders.sql`, `supabase/migrations/0005_files.sql` and
-   `supabase/migrations/0006_history.sql`. `0005` also makes the storage bucket. Each is safe
+   `supabase/migrations/0004_reminders.sql`, `supabase/migrations/0005_files.sql`,
+   `supabase/migrations/0006_history.sql` and `supabase/migrations/0007_together.sql`. `0005` also makes the storage bucket. Each is safe
    to run again. With the Supabase CLI
    instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
@@ -152,7 +152,6 @@ and lines added on both appear on both, in the same order (ties broken by `id`).
 * **The open note.** A change that arrives while the person types in a line leaves that line
   alone until the cursor leaves it, unless they typed over it since. The person's own changes
   coming back down change nothing.
-* **No notices yet.** Changes to notes send no push to the others; that comes with Phase 10.
 * **Same top category.** `check_note_category` refuses a note whose category is in another
   top category, and `check_block_note` a line whose note is; one that arrives first is fine.
 * **Who may.** Members read; the owner and editors write; nobody deletes through the API.
@@ -255,6 +254,31 @@ a shared category: ids and a verb, never a title or a note's words.
 * **Before 0006 is run** versions and entries are kept on each device and wait there; everything
   else syncs, and conflicts are still found.
 
+## Working together (`0007_together.sql`)
+
+* **Who edited last.** `notes.edited_by` is the person signed in, whatever the device sent
+  (`say_who_edited`). It changes only when `edited_at` does, so a pin or a move inside the top
+  category names nobody. Empty means not known. A cloud without the column takes every note
+  without it (`AppDatabase.looseColumns`).
+* **Notices off.** `notice_mutes` holds a row for each top category a person chose about, which
+  only they can read or write. `notify-changes` skips those with `muted` set.
+* **What is new** to a person (the dots) is on the device alone, in `note_seen`.
+* **Moving to another top category** needs nothing of its own in the cloud. Access is per top
+  category, so the note is written there as new rows and the old ones are marked gone:
+  1. On the device, in one transaction. The pairs of ids are kept in `moves`, and the old rows
+     keep their words. For the person who moved it, it is done.
+  2. The files are copied in storage (`file_copies`); one that is only on this device is sent
+     from here. Undo can take the move back for eight seconds (`MoveRepository.undoFor`).
+     Until both are over nothing of the move goes up, so for the others nothing has changed.
+  3. What others changed in the old note meanwhile is carried over (`MoveRepository.carry`). Then
+     the lines, files and history of the new note go up, which nobody sees without their note.
+  4. One statement writes the new note's row and marks the old one gone (`CloudSync._settle`), so
+     it is never in both places or in neither. Then the old rows are blanked, as for a note
+     deleted forever.
+  Closing the app at any point leaves the pairs in `moves`, and the next sync goes on from there.
+  If the person may no longer write where the note was going, it goes back with what was written
+  in it since. If they may no longer write where it came from, it stays in both.
+
 ## Formatting (no migration)
 
 Formatting needs nothing new in Supabase. A line's kind (`h1`, `h2`, `bullet`, `number`, as
@@ -311,11 +335,13 @@ These rules are kept in the database (row level security), not only on screen.
 
 ## Notifications
 
-**Android, by Firebase push.** After uploading changes to a category shared with others (its
-name, look or sub-categories; changes to notes are told from Phase 10), the app calls the
-`notify-changes` function with the top categories they were in. It checks that
-the caller owns or edits each one, then pushes "Ali made changes in Work" to the other
-members' phones (`push_devices`). It never sends what was changed. Each phone registers its
+**Android, by Firebase push.** After uploading changes to a category shared with others, the app
+calls the `notify-changes` function with the top categories they were in, and those among them
+where a note was changed: at most once in ten minutes for each. It checks that the caller owns
+or edits each one, then pushes "Ali changed a note in Work", or "Ali made changes in Work" for
+its name, look or sub-categories, to the phones (`push_devices`) of the other members who have
+not turned its notices off. It never sends what was changed: no title and no word of a note is
+given to it. The words are in `message.ts`, beside `index.ts`; deploying takes both. Each phone registers its
 Firebase token after sign-in and removes it on sign-out or when Settings, Changes in shared
 categories is turned off.
 

@@ -12,6 +12,7 @@ import '../../state/versions.dart';
 import 'activity_repository.dart';
 import 'app_repository.dart';
 import 'file_repository.dart';
+import 'move_repository.dart';
 import 'reminder_repository.dart';
 import 'version_repository.dart';
 
@@ -23,6 +24,7 @@ class NoteRepository {
   late final FileRepository files = FileRepository(base);
   late final VersionRepository versions = VersionRepository(base);
   late final ActivityRepository activity = ActivityRepository(base);
+  late final MoveRepository moves = MoveRepository(base);
 
   NoteRepository(this.base, [ReminderRepository? reminders]) : reminders = reminders ?? ReminderRepository(base);
 
@@ -166,7 +168,12 @@ class NoteRepository {
     final lines = {...matching, for (final (i, n) in others.indexed) n.id: previews[i]};
     final tallies = await _tallies(notes);
     final ids = [for (final n in notes) n.id];
-    final (due, attached) = await (reminders.ofNotes(ids), files.ofNotes(ids)).wait;
+    final (due, attached, unseen, onTheirWay) = await (
+      reminders.ofNotes(ids),
+      files.ofNotes(ids),
+      newsIn(ids),
+      moves.moving(),
+    ).wait;
     return NotePage(
       [
         for (final n in notes)
@@ -180,6 +187,8 @@ class NoteRepository {
             cover: attached[n.id]?.cover,
             pictures: attached[n.id]?.pictures ?? 0,
             attached: attached[n.id]?.attached ?? 0,
+            isNew: unseen.contains(n.id),
+            moving: onTheirWay.contains(n.id),
           ),
       ],
       total,
@@ -311,10 +320,90 @@ class NoteRepository {
     );
   }
 
-  Future<List<(String, bool)>> idsArchived() async {
-    final (live, where, args) = _archive();
-    return _ids(await db.rawQuery('$live SELECT n.id, n.pinned FROM notes n WHERE $where', args));
+  static (String, String, List<Object?>) _everywhere((String?,)? colour) {
+    final (cte, where, args) = live();
+    return (
+      cte,
+      '$where AND n.archived_at IS NULL${colour == null ? '' : ' AND n.color IS ?'}',
+      [...args, if (colour != null) colour.$1],
+    );
   }
+
+  /// The notes of every category that shows, in one list: pinned first, then as [sort] says. By hand is a category's
+  /// own order, so here it is the last edited first.
+  Future<NotePage> everywhere({int page = 1, NoteSort sort = NoteSort.edited, (String?,)? colour}) async {
+    final (cte, where, args) = _everywhere(colour);
+    final (_, all, allArgs) = _everywhere(null);
+    final colours = [
+      for (final r in await db.rawQuery('$cte SELECT DISTINCT n.color FROM notes n WHERE $all', allArgs))
+        r['color'] as String?,
+    ];
+    final by = NoteSort.forAll.contains(sort) ? sort : NoteSort.edited;
+    return _page(
+      '$cte SELECT n.* FROM ${await _from(by)} WHERE $where ORDER BY ${_orderBy(by)}',
+      args,
+      '$cte SELECT COUNT(*) FROM notes n WHERE $where',
+      args,
+      page,
+      colours: colours,
+    );
+  }
+
+  /// Every note [everywhere] lists that is in one of [accounts]: those this person may change.
+  Future<List<(String, bool)>> idsEverywhere(List<String> accounts, {(String?,)? colour}) async {
+    if (accounts.isEmpty) return const [];
+    final (cte, where, args) = _everywhere(colour);
+    return _ids(
+      await db.rawQuery(
+        '$cte SELECT n.id, n.pinned FROM notes n WHERE $where AND n.account_id IN (${_marks(accounts.length)})',
+        [...args, ...accounts],
+      ),
+    );
+  }
+
+  Future<List<(String, bool)>> idsArchived([List<String>? accounts]) async {
+    final (live, where, args) = _archive();
+    final mine = accounts == null ? '' : ' AND n.account_id IN (${_marks(accounts.length)})';
+    return _ids(await db.rawQuery('$live SELECT n.id, n.pinned FROM notes n WHERE $where$mine', [...args, ...?accounts]));
+  }
+
+  // ---------------------------------------------------------------- seen
+
+  /// Changed by another person since this one last had it open. A note edited before the cloud said by whom has no
+  /// name on it, and counts as seen.
+  static const _news = '''n.edited_by <> '' AND n.edited_by <> ? AND NOT EXISTS (
+    SELECT 1 FROM note_seen s WHERE s.note_id = n.id AND s.seen_at >= n.edited_at)''';
+
+  /// How many such notes show directly in each place of the shared top categories.
+  Future<Map<(String, String?), int>> news() => _counts(
+    '$_shown AND $_news AND n.account_id IN (SELECT id FROM accounts WHERE is_shared = 1 OR role <> ?)',
+    [base.actor.id, AccountRole.owner.name],
+  );
+
+  /// Those of [ids] with such a change.
+  Future<Set<String>> newsIn(List<String> ids) async => {
+    for (final chunk in _chunks(ids))
+      for (final r in await db.rawQuery(
+        '''SELECT n.id FROM notes n WHERE n.id IN (${_marks(chunk.length)}) AND $_news
+             AND n.account_id IN (SELECT id FROM accounts WHERE is_shared = 1 OR role <> ?)''',
+        [...chunk, base.actor.id, AccountRole.owner.name],
+      ))
+        r['id'] as String,
+  };
+
+  /// True when there was something new to see.
+  Future<bool> see(String id) async => await db.rawInsert(
+        '''INSERT OR REPLACE INTO note_seen (note_id, seen_at) SELECT n.id, n.edited_at FROM notes n
+           WHERE n.id = ? AND $_news''',
+        [id, base.actor.id],
+      ) > 0;
+
+  /// Everything in [accounts] as it is now: a category that has just been shared with this person is not news.
+  static Future<void> seeAll(DatabaseExecutor ex, List<String> accounts) => ex.rawInsert(
+    '''INSERT OR REPLACE INTO note_seen (note_id, seen_at)
+       SELECT id, edited_at FROM notes WHERE account_id IN (${_marks(accounts.length)}) AND deleted_at IS NULL''',
+    accounts,
+  );
 
   /// The top categories [ids] are in.
   Future<Set<String>> accountsOf(List<String> ids) async => {
@@ -637,9 +726,10 @@ class NoteRepository {
   /// Notes that come back when a category in the trash is restored: all but those gone or in the trash on their own.
   Future<Map<(String, String?), int>> keptCounts() => _counts('n.deleted_at IS NULL AND n.trashed_at IS NULL');
 
-  Future<Map<(String, String?), int>> _counts(String where) async => {
+  Future<Map<(String, String?), int>> _counts(String where, [List<Object?>? args]) async => {
     for (final r in await db.rawQuery(
       'SELECT n.account_id, n.category_id, COUNT(*) AS n FROM notes n WHERE $where GROUP BY n.account_id, n.category_id',
+      args,
     ))
       (r['account_id'] as String, r['category_id'] as String?): (r['n'] as num).toInt(),
   };
@@ -696,6 +786,7 @@ class NoteRepository {
           'position': top == null ? 1 : top - 1,
           'edited_at': now,
           'created_by': base.actor.id,
+          'edited_by': base.actor.id,
           'created_at': now,
           'updated_at': noteStamp,
         });
@@ -717,7 +808,11 @@ class NoteRepository {
           noteStamp = stampAfter(noteStamp);
           await txn.update(
             'notes',
-            {'title': ?s.title, if (s.words) 'edited_at': now, 'updated_at': noteStamp},
+            {
+              'title': ?s.title,
+              if (s.words) ...{'edited_at': now, 'edited_by': base.actor.id},
+              'updated_at': noteStamp,
+            },
             where: 'id = ?',
             whereArgs: [s.noteId],
           );
@@ -792,24 +887,8 @@ class NoteRepository {
     final now = isoNow();
     await db.transaction((txn) async {
       Future<void> notesWhere(String where, List<Object?> args) async {
-        await txn.rawUpdate(
-          '''UPDATE note_blocks SET text = '', marks = NULL, deleted_at = COALESCE(deleted_at, ?), updated_at = $bump
-             WHERE note_id IN (SELECT id FROM notes WHERE $where) AND (deleted_at IS NULL OR text <> '' OR marks IS NOT NULL)''',
-          [now, now, now, ...args],
-        );
-        // Its path stays until the sweep has taken it out of the cloud.
-        await txn.rawUpdate(
-          '''UPDATE note_files SET name = '', deleted_at = ?, updated_at = $bump
-             WHERE note_id IN (SELECT id FROM notes WHERE $where) AND deleted_at IS NULL''',
-          [now, now, now, ...args],
-        );
-        // Other people's own are not on this device; with their note gone they show nowhere.
-        await txn.rawUpdate(
-          '''UPDATE reminders SET deleted_at = ?, updated_at = $bump
-             WHERE note_id IN (SELECT id FROM notes WHERE $where) AND deleted_at IS NULL''',
-          [now, now, now, ...args],
-        );
-        await VersionRepository.purge(txn, where, args, now);
+        // One that moved away and is not through yet keeps its words until it is: they may still go along.
+        await clearChildren(txn, "($where) AND id NOT IN (SELECT old_id FROM moves WHERE kind = 'note')", args, now);
         await txn.rawUpdate(
           "UPDATE notes SET title = '', deleted_at = ?, updated_at = $bump WHERE ($where) AND deleted_at IS NULL",
           [now, now, now, ...args],
@@ -839,5 +918,27 @@ class NoteRepository {
         );
       }
     });
+  }
+
+  /// All that the notes [where] finds hold goes for good: only empty rows stay, so other devices learn of it.
+  static Future<void> clearChildren(DatabaseExecutor ex, String where, List<Object?> args, String now) async {
+    await ex.rawUpdate(
+      '''UPDATE note_blocks SET text = '', marks = NULL, deleted_at = COALESCE(deleted_at, ?), updated_at = $bump
+         WHERE note_id IN (SELECT id FROM notes WHERE $where) AND (deleted_at IS NULL OR text <> '' OR marks IS NOT NULL)''',
+      [now, now, now, ...args],
+    );
+    // Its path stays until the sweep has taken it out of the cloud.
+    await ex.rawUpdate(
+      '''UPDATE note_files SET name = '', deleted_at = ?, updated_at = $bump
+         WHERE note_id IN (SELECT id FROM notes WHERE $where) AND deleted_at IS NULL''',
+      [now, now, now, ...args],
+    );
+    // Other people's own are not on this device; with their note gone they show nowhere.
+    await ex.rawUpdate(
+      '''UPDATE reminders SET deleted_at = ?, updated_at = $bump
+         WHERE note_id IN (SELECT id FROM notes WHERE $where) AND deleted_at IS NULL''',
+      [now, now, now, ...args],
+    );
+    await VersionRepository.purge(ex, where, args, now);
   }
 }

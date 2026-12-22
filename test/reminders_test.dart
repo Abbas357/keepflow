@@ -16,6 +16,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'settle.dart';
+
 Reminder _reminder(
   DateTime at, {
   Repeat? repeat,
@@ -385,7 +387,7 @@ void main() {
       app = await open();
       expect(await app.repo.db.getVersion(), AppDatabase.version);
       for (final t in old) {
-        expect(await app.repo.db.query(t), before[t], reason: t);
+        expect(withoutLater(t, await app.repo.db.query(t)), withoutLater(t, before[t]!), reason: t);
       }
       top = Place.top(account.id);
       await remind('n1', soon, repeat: Repeat.daily);

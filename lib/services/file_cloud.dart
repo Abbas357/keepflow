@@ -32,6 +32,10 @@ abstract class FileCloud {
   /// Throws [NotThere] when it is not there, or not whole.
   Future<Uint8List> get(String path, {required int bytes, void Function(double part)? onProgress});
 
+  /// A copy of the file at [from], made in the cloud, at [to]; one that is there already is this one. Throws
+  /// [NotThere] when there is none at [from].
+  Future<void> copy(String from, String to);
+
   /// Those that are not there are no error.
   Future<void> remove(List<String> paths);
 }
@@ -182,6 +186,18 @@ class SupabaseFiles implements FileCloud {
     }
     if (got.length != bytes) throw const NotThere();
     return got.takeBytes();
+  }
+
+  @override
+  Future<void> copy(String from, String to) async {
+    try {
+      await _bucket.copy(from, to).timeout(_partTime);
+    } on StorageException catch (e) {
+      if (_isThere(e)) return;
+      // Only when it is surely not there: a refusal for any other reason is tried again, or the file would be lost.
+      if (e.statusCode == '404' || e.error == 'not_found') throw const NotThere();
+      rethrow;
+    }
   }
 
   @override

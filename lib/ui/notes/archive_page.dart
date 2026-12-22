@@ -48,9 +48,32 @@ class _ArchivePageState extends State<ArchivePage> {
     if (identical(page, _shown)) return;
     _shown = page;
     if (_selection.isEmpty) return;
-    context.read<AppController>().notes.idsArchived().then((all) {
-      if (mounted) _selection.keepOnly({for (final (id, _) in all) id});
+    _all().then((all) {
+      if (!(mounted)) return;
+      if (_most != null) setState(() => _most = all.length);
+      _selection.keepOnly({for (final (id, _) in all) id});
     });
+  }
+
+  /// Those this person may change: only they can be chosen.
+  bool _can(NoteItem i) => context.read<AppController>().tree.account(i.note.accountId)?.canEdit ?? false;
+
+  Future<List<(String, bool)>> _all() {
+    final app = context.read<AppController>();
+    return app.notes.idsArchived([
+      for (final a in app.tree.tops)
+        if (a.canEdit) a.id,
+    ]);
+  }
+
+  /// How many can be chosen, once that was asked for.
+  int? _most;
+
+  Future<void> _selectAll() async {
+    final all = await _all();
+    if (!mounted) return;
+    setState(() => _most = all.length);
+    _selection.add(all);
   }
 
   void _closeAmong(List<String> ids) {
@@ -59,7 +82,11 @@ class _ArchivePageState extends State<ArchivePage> {
 
   void _selectPage() {
     final page = _shown;
-    if (page != null) _selection.add([for (final i in page.items) (i.note.id, i.note.pinned)]);
+    if (page == null) return;
+    _selection.add([
+      for (final i in page.items)
+        if (_can(i)) (i.note.id, i.note.pinned),
+    ]);
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
@@ -96,6 +123,7 @@ class _ArchivePageState extends State<ArchivePage> {
       onPin: () {},
       onColour: () => colourChosen(context, _selection),
       onMove: () => moveChosen(context, _selection, before: _closeAmong),
+      onCopy: () => copyChosen(context, _selection),
       onArchive: () => archiveChosen(context, _selection, archive: false, before: _closeAmong),
       onDelete: () => deleteChosen(context, _selection, before: _closeAmong),
       onMore: () => moreForChosen(context, _selection, _shown?.items ?? const []),
@@ -131,7 +159,9 @@ class _ArchivePageState extends State<ArchivePage> {
                     selection: _selection,
                     page: p,
                     where: 'in the archive',
-                    onAll: () async => _selection.add(await app.notes.idsArchived()),
+                    can: _can,
+                    total: _most,
+                    onAll: _selectAll,
                   ),
                 const SizedBox(height: 8),
                 NoteCards(
@@ -141,7 +171,9 @@ class _ArchivePageState extends State<ArchivePage> {
                   showEdited: settings.showEdited,
                   openId: widget.noteId,
                   selection: writes ? _selection : null,
+                  canChoose: _can,
                   path: (i) => notePath(app, i.note),
+                  top: (i) => app.tree.account(i.note.accountId)?.color,
                   onOpen: (i) => _go(note: i.note.id),
                   onMenu: (i, at) => showNoteMenu(context, i.note, at: at),
                   onTick: (i, l) => app.tickItem(i.note.id, l.id),

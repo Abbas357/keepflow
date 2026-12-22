@@ -12,6 +12,8 @@ import 'package:keepflow/state/versions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'settle.dart';
+
 void main() {
   sqfliteFfiInit();
 
@@ -514,7 +516,7 @@ void main() {
       top = Place.top(account.id);
       expect(await app.repo.db.getVersion(), AppDatabase.version);
       for (final t in old) {
-        expect(await app.repo.db.query(t), before[t], reason: t);
+        expect(withoutLater(t, await app.repo.db.query(t)), withoutLater(t, before[t]!), reason: t);
       }
       await sit('n1', (d) => d.setText(0, 'دوسری سطر'));
       await sit('n1', (d) => d.setText(0, 'تیسری سطر'));

@@ -6,6 +6,7 @@ import '../../data/models/models.dart';
 import '../../services/cloud_sync.dart';
 import '../../services/notifier.dart';
 import '../../state/app_controller.dart';
+import '../../state/settings_controller.dart';
 import '../navigation/profile_footer.dart';
 import 'invite_widgets.dart';
 import '../widgets/common.dart';
@@ -33,7 +34,7 @@ Future<void> openSharing(BuildContext context, Account account) async {
               Text(
                 'Your categories are saved only on this device. To share '
                 '"${account.name}", sign in with Google. Your categories are then saved online, '
-                'so they are not lost, and the people you share with see everything in it.',
+                'so they are not lost, and the people you share with see every sub-category and note in it.',
                 style: t.bodyMedium,
               ),
               if (cloud != null) ...[
@@ -136,11 +137,36 @@ class _SharingPageState extends State<SharingPage> {
     await _load();
   }
 
+  Future<void> _leave(CloudSync cloud) async {
+    final name = widget.account.name;
+    final ok = await confirm(
+      context,
+      title: 'Leave "$name"?',
+      message:
+          'It, its sub-categories and its notes go from your devices. What you added stays for the others. '
+          'To come back you need a new invitation.',
+      confirmLabel: 'Leave',
+    );
+    if (!ok || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      await cloud.leaveCategory(widget.account.id);
+      if (mounted) navigator.pop();
+      messenger.showSnackBar(SnackBar(content: Text('You left "$name"')));
+    } on Object {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not leave. Check the connection and try again.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final c = context.tone;
+    final settings = context.watch<SettingsController>();
     final cloud = context.watch<CloudSync?>();
     final signedIn = cloud?.signedIn ?? false;
     final canManage = widget.account.role.canManage;
@@ -151,7 +177,7 @@ class _SharingPageState extends State<SharingPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Share category'),
+            Text(canManage ? 'Share category' : 'People in this category'),
             Text(widget.account.name, style: t.labelSmall),
           ],
         ),
@@ -173,7 +199,7 @@ class _SharingPageState extends State<SharingPage> {
                       children: [
                         Text(
                           'Sign in with Google to share this category. The people you share it '
-                          'with sign in too, and see everything in it on their phone or the web. '
+                          'with sign in too, and see every sub-category and note in it on their phone or the web. '
                           'Your categories are also saved online, so they are not lost.',
                           style: t.bodyMedium,
                         ),
@@ -250,18 +276,46 @@ class _SharingPageState extends State<SharingPage> {
                     ],
                   ),
                 ),
+                if (signedIn && members.length > 1) ...[
+                  const SizedBox(height: 20),
+                  Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: SwitchListTile(
+                      secondary: const Icon(Icons.campaign_outlined),
+                      title: const Text('Notices of changes'),
+                      subtitle: const Text('On your phone, when someone else changes something in this category.'),
+                      value: !settings.isMuted(widget.account.id),
+                      onChanged: (on) => cloud!.setMuted(widget.account.id, !on),
+                    ),
+                  ),
+                ],
+                if (signedIn && widget.account.role != AccountRole.owner) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: () => _leave(cloud!),
+                      style: TextButton.styleFrom(foregroundColor: AppTheme.errorColor),
+                      icon: const Icon(Icons.logout_rounded),
+                      label: const Text('Leave this category'),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 Text('What each role can do', style: t.titleSmall),
                 const SizedBox(height: 8),
                 const _RoleHelp(
                   icon: Icons.edit_outlined,
                   title: 'Can edit',
-                  text: 'Add, rename, arrange and delete sub-categories, and everything in them.',
+                  text:
+                      'Write, move and delete notes, and add, rename, arrange and delete sub-categories. '
+                      'Only the owner renames or deletes the category itself, or invites people.',
                 ),
                 const _RoleHelp(
                   icon: Icons.visibility_outlined,
                   title: 'View only',
-                  text: 'Open everything in the category, but change nothing.',
+                  text:
+                      'Read, search, copy and send every note in it, and set reminders of their own, but change nothing.',
                 ),
               ],
             ),

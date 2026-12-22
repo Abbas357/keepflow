@@ -14,6 +14,8 @@ import 'package:keepflow/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'settle.dart';
+
 void main() {
   sqfliteFfiInit();
 
@@ -273,7 +275,7 @@ void main() {
       expect((await app.notes.inPlace(work)).total, 0);
       expect((await app.notes.inPlace(archive)).total, 340);
       expect(app.noteCount(work), 340);
-      await app.undoMany(moving);
+      expect(await moving(), isTrue);
       expect((await app.notes.inPlace(work)).total, 340);
 
       // Pinned, coloured and archived as one.
@@ -286,7 +288,7 @@ void main() {
       expect((await app.notes.idsArchived()).length, 3);
     });
 
-    test('nothing moves out of its top category, and a viewer changes nothing', () async {
+    test('notes of two top categories move together, and a viewer changes nothing', () async {
       final work = await app.addCategory(home, name: 'Work');
       final family = await app.addCategory(home, name: 'Family');
       final w = await fill(work, 2);
@@ -296,9 +298,14 @@ void main() {
         where: 'id = ?',
         whereArgs: [w[1]],
       );
-      await app.moveNotes([w[0], 'f1'], await app.addCategory(work, name: 'Ideas'));
-      expect((await app.notes.note('f1'))!.accountId, family.accountId);
-      expect((await app.notes.note('f1'))!.categoryId, isNull);
+      await app.reload();
+      final ideas = await app.addCategory(work, name: 'Ideas');
+      final back = await app.moveNotes([w[0], 'f1'], ideas);
+      expect((await app.notes.inPlace(ideas)).total, 2);
+      expect((await app.notes.inPlace(family)).total, 0);
+      expect(await back(), isTrue);
+      expect((await app.notes.inPlace(ideas)).total, 0);
+      expect((await app.notes.inPlace(family)).items.single.note.id, 'f1');
 
       await app.repo.db.update('accounts', {'role': 'viewer'}, where: 'id = ?', whereArgs: [family.accountId]);
       await app.reload();
@@ -323,7 +330,7 @@ void main() {
       )..setTitle('Standup');
       await app.saveDoc(d.takeSave()!);
 
-      expect(app.movesFor(meetings), [work, projects]);
+      expect(app.movesFor(meetings).take(2), [work, projects]);
       await app.moveCategoryInto(meetings, projects);
       expect([for (final c in app.tree.path(weekly)) c.name], ['Work', 'Projects', 'Meetings', 'Weekly']);
       expect(app.noteCount(projects), 4);
@@ -336,7 +343,8 @@ void main() {
       final again = await app.addCategory(work, name: 'meetings');
       await expectLater(app.moveCategoryInto(again, projects), throwsA(isA<MoveProblem>()));
       final family = await app.addCategory(home, name: 'Family');
-      await expectLater(app.moveCategoryInto(weekly, family), throwsA(isA<MoveProblem>()));
+      await expectLater(app.moveCategoryInto(family, work), throwsA(isA<MoveProblem>()));
+      expect(app.movesFor(weekly), containsAll([work, projects, family]));
 
       // Back to the top category, last there, once the name is free.
       await expectLater(app.moveCategoryInto(meetings, work), throwsA(isA<MoveProblem>()));
@@ -420,14 +428,14 @@ void main() {
     final d = NoteDoc.fresh(id: AppRepository.newId(), accountId: place.accountId!, newId: AppRepository.newId)
       ..setTitle('Written in Phase 4');
     d.paste(0, 0, 0, 'first\nلکھا ہوا');
-    await app.saveDoc(d.takeSave()!);
+    await writingOld(app.repo.db, () => app.saveDoc(d.takeSave()!));
     final before = {for (final t in AppRepository.backupTables) if (!const {'reminders', 'note_files', 'note_versions', 'activity'}.contains(t)) t: await app.repo.db.query(t)};
     await app.repo.db.close();
 
     app = await open();
     expect(await app.repo.db.getVersion(), AppDatabase.version);
     for (final t in before.keys) {
-      expect(await app.repo.db.query(t), before[t], reason: t);
+      expect(withoutLater(t, await app.repo.db.query(t)), withoutLater(t, before[t]!), reason: t);
     }
     expect((await app.notes.inPlace(place, sort: NoteSort.title)).items.single.note.title, 'Written in Phase 4');
     expect(await app.repo.db.query('note_keys'), hasLength(1));

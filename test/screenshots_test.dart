@@ -562,6 +562,36 @@ Future<(Place, Note)> _history(AppController app) async {
   return (family, note);
 }
 
+/// Family is shared with Sara, who changed two of its notes; Club is Sara's, to look at only.
+Future<Map<String, Object>> _together(AppController app) async {
+  final made = await _reminders(app);
+  final family = made['family']! as Place;
+  final c = app.tree.children(family).single;
+  final school = Place.sub(c.accountId, c.id);
+  final play = await _note(app, school, 'School play', ['Costume by Friday', 'Bring the green hat', 'Hall opens at six'], color: 'olive');
+  final club = await app.addCategory(const Place.home(), name: 'Book club', icon: 'book', color: 'iris');
+  final deep = await app.addCategory(club, name: 'Next books', icon: 'list', color: 'amber');
+  final read = await _list(app, club, 'March meeting', ['Chapters one to five', '[ ] Bring tea', '[x] Book the room']);
+  await _note(app, deep, 'Ideas for April', ['A short one this time']);
+  final work = Place.top(app.accounts.firstWhere((a) => a.name == 'Work').id);
+  await _note(app, work, 'Budget', ['Ask for the new numbers'], pinned: true);
+  final db = app.repo.db;
+  await db.insert('account_members', {
+    'id': 'sara2',
+    'account_id': club.accountId,
+    'user_id': 'sara',
+    'display_name': 'Sara Ahmed',
+    'role': 'owner',
+    'joined_at': isoNow(),
+  });
+  await db.update('accounts', {'role': 'viewer', 'owner_id': 'sara'}, where: 'id = ?', whereArgs: [club.accountId]);
+  for (final n in [play, read, made['trip']! as Note]) {
+    await db.update('notes', {'edited_by': 'sara', 'edited_at': isoNow()}, where: 'id = ?', whereArgs: [n.id]);
+  }
+  await app.reload();
+  return {...made, 'school': school, 'play': play, 'club': club, 'read': read, 'work': work};
+}
+
 final _frame = GlobalKey();
 
 Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? cloud, Files? files, String at = '/'}) =>
@@ -1166,6 +1196,104 @@ void main() {
     await settle();
     await tester.tap(find.byTooltip('Order: Last archived'));
     await _shot(tester, 'archive_order_$tag');
+  });
+
+  scene('together', (tester, tag, phone, dark) async {
+    final (s, a, made) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      return (s, a, await _together(a));
+    }))!;
+    final family = made['family']! as Place;
+    final club = made['club']! as Place;
+    final trip = made['trip']! as Note;
+    Future<void> shown() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      }
+    }
+
+    Future<void> menuOf(Finder f) => phone
+        ? tester.longPress(f)
+        : tester.tap(f, buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
+
+    await tester.pumpWidget(_app(s, a, cloud: _SignedIn(a, s)));
+    await _shot(tester, 'together_home_$tag');
+    go(tester, Routes.notes);
+    await _shot(tester, 'together_all_$tag');
+    if (phone) {
+      go(tester, '/');
+      await shown();
+      await tester.tap(find.byTooltip('Menu'));
+      await _shot(tester, 'together_menu_$tag');
+      await tester.tap(find.byTooltip('Close menu'));
+      await shown();
+    }
+    go(tester, Routes.place(family));
+    await _shot(tester, 'together_cards_$tag');
+
+    // Sara changes a line while the note is open, with the cursor in another.
+    go(tester, Routes.place(family, note: trip.id));
+    await shown();
+    final line = find.widgetWithText(TextField, 'Book the train').last;
+    await tester.tap(line);
+    await shown();
+    final field = tester.widget<TextField>(line);
+    field.controller!.selection = const TextSelection.collapsed(offset: 4);
+    await shown();
+    await tester.runAsync(() async {
+      final db = a.repo.db;
+      final stamp = toIso(DateTime.now().add(const Duration(seconds: 1)));
+      await db.update('note_blocks', {'text': 'Passports and tickets', 'updated_at': stamp}, where: "text = 'Passports'");
+      await db.update('notes', {'edited_at': stamp, 'updated_at': stamp}, where: 'id = ?', whereArgs: [trip.id]);
+      await a.syncArrived();
+    });
+    await shown();
+    await _shot(tester, 'together_tint_$tag', settle: false);
+    expect(tester.widget<TextField>(line).focusNode!.hasFocus, isTrue);
+    expect(tester.widget<TextField>(line).controller!.selection, const TextSelection.collapsed(offset: 4));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.tap(find.byTooltip(phone ? 'More' : RegExp('^Move to')));
+    await shown();
+    if (phone) {
+      await _shot(tester, 'together_note_menu_$tag');
+      await tester.tap(find.text('Move to'));
+    }
+    await _shot(tester, 'together_move_$tag');
+    await tester.tap(find.text('Work').last);
+    await _shot(tester, 'together_warn_$tag');
+    await tester.tap(find.widgetWithText(FilledButton, 'Move'));
+    await shown();
+    await _shot(tester, 'together_moved_$tag', settle: false);
+
+    // As a viewer.
+    go(tester, Routes.place(club));
+    await _shot(tester, 'together_viewer_$tag');
+    await menuOf(find.text('March meeting'));
+    await _shot(tester, 'together_viewer_card_$tag');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    go(tester, Routes.place(club, note: (made['read']! as Note).id));
+    await _shot(tester, 'together_viewer_note_$tag');
+    go(tester, Routes.place(club));
+    await shown();
+    await tester.tap(find.byTooltip('Category options'));
+    await _shot(tester, 'together_viewer_options_$tag');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    for (final (name, shot) in [('Book club', 'together_viewer_sharing'), ('Family', 'together_sharing')]) {
+      go(tester, '/');
+      await shown();
+      await tester.ensureVisible(_tile(name));
+      await shown();
+      await menuOf(_tile(name));
+      await shown();
+      if (name != 'Family') await _shot(tester, 'together_viewer_tile_$tag');
+      await tester.tap(find.text(name == 'Family' ? 'Share' : 'People'));
+      await _shot(tester, '${shot}_$tag');
+      Navigator.of(tester.element(find.text('What each role can do'))).pop();
+      await tester.pumpAndSettle();
+    }
   });
 
   scene('welcome', (tester, tag, phone, dark) async {

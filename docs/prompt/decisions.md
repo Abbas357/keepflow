@@ -100,7 +100,7 @@ decisions they belong to.
   later when there is no connection. Nothing is kept as a data URL or inside a table row:
   that makes every file about a third bigger and slows sync and backup. One file is at most
   50 MB. Drawings and recording sound inside the app are not in this round.
-- [ ] **19. Sharing.** By top category, with roles (decision 1). A note can also be sent as
+- [x] **19. Sharing.** By top category, with roles (decision 1). A note can also be sent as
   text, or as a PDF, to any app. A public link to a note is not built.
 - [ ] **20. Lock.** The app can ask for the phone's fingerprint, face or PIN when opened, and
   a note can be marked private: its card shows the title only, and it opens after the same

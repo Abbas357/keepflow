@@ -9,10 +9,11 @@ import '../../state/app_controller.dart';
 import '../notes/note_actions.dart';
 import '../widgets/common.dart';
 
-/// Sub-category [p], with everything in it, into another category of its top category or into the top itself.
+/// Sub-category [p], with everything in it, into any place this person may write in, their other top categories too.
 /// It cannot go into itself or into one of its own: those are not offered.
 Future<void> moveCategoryTo(BuildContext context, Place p) async {
   final app = context.read<AppController>();
+  final messenger = ScaffoldMessenger.of(context);
   final name = app.tree.name(p);
   final to = await pickPlace(
     context,
@@ -21,9 +22,11 @@ Future<void> moveCategoryTo(BuildContext context, Place p) async {
     current: app.tree.parentOf(p),
   );
   if (to == null || !context.mounted) return;
+  final left = await app.remindersLeft(to, category: p);
+  if (!context.mounted || !await mayLeaveReminders(context, left)) return;
   try {
-    await app.moveCategoryInto(p, to);
-    if (context.mounted) toast(context, '"$name" is in "${app.tree.name(to)}" now');
+    final undo = await app.moveCategoryInto(p, to);
+    offerUndoMove(messenger, '"$name" is in "${app.tree.name(to)}" now', undo);
   } on MoveProblem catch (e) {
     if (context.mounted) toast(context, e.message);
   }

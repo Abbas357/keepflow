@@ -141,12 +141,17 @@ class _TrashPageState extends State<TrashPage> {
           what: ('trash', widget.page),
           read: () => app.notes.trashed(page: widget.page),
           builder: (context, p) {
+            // For what this person may delete: a viewer empties nothing.
+            final mine =
+                categories.any((c) => c.canChange) ||
+                p.items.any((i) => app.tree.account(i.note.accountId)?.canEdit ?? false) ||
+                p.pages > 1 && app.tree.tops.any((a) => a.canEdit);
             final nothing = categories.isEmpty && p.total == 0 && (snap.data?.isEmpty ?? false);
             return Scaffold(
               appBar: AppBar(
                 title: const Text('Trash'),
                 actions: [
-                  if (!nothing)
+                  if (mine)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: TextButton.icon(

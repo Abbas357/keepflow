@@ -1,10 +1,11 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/routing/app_router.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 
@@ -16,12 +17,13 @@ const newListKey = kIsWeb ? 'Alt+L' : 'Ctrl+L';
 
 /// Opens a new note in [place], or, from Home or a place this person cannot write in, in the category last
 /// written in. [page] is the page of notes the person was on, kept for when the note closes. [list]: its first
-/// line is a checklist item.
-void startNote(BuildContext context, Place place, {int page = 1, bool list = false}) {
+/// line is a checklist item. [over]: the list it opens over, where that is not a place.
+void startNote(BuildContext context, Place place, {int page = 1, bool list = false, String? over}) {
   final app = context.read<AppController>();
   final here = !place.isHome && app.canWriteNotes(place);
   if (!here && app.newNotePlace == null) return;
   final id = app.startNote(list: list);
+  if (over != null) return context.go(Routes.withNotes(over, page: page, note: id));
   context.go(Routes.place(here ? place : const Place.home(), page: here ? page : 1, note: id));
 }
 
@@ -61,10 +63,96 @@ class _NewNoteKeysState extends State<NewNoteKeys> {
     final place = parts.length >= 2 && parts.first == 'c'
         ? (parts.length == 2 ? Place.top(parts[1]) : Place.sub(parts[1], parts[2]))
         : const Place.home();
-    startNote(context, place, page: int.tryParse(uri.queryParameters['page'] ?? '') ?? 1, list: list);
+    startNote(
+      context,
+      place,
+      page: Routes.pageIn(uri),
+      list: list,
+      over: uri.path == Routes.notes ? Routes.notes : null,
+    );
     return true;
   }
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// New note and New list, at the foot of a list on a phone.
+class NewNoteButtons extends StatelessWidget {
+  final VoidCallback onNote;
+  final VoidCallback onList;
+
+  const NewNoteButtons({super.key, required this.onNote, required this.onList});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FloatingActionButton(
+          heroTag: 'new list',
+          tooltip: 'New list',
+          onPressed: onList,
+          backgroundColor: scheme.secondaryContainer,
+          foregroundColor: scheme.onSecondaryContainer,
+          child: const Icon(Icons.checklist_rounded),
+        ),
+        const SizedBox(width: 12),
+        FloatingActionButton.extended(
+          heroTag: 'new note',
+          tooltip: 'New note',
+          onPressed: onNote,
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('New note'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The line above the cards that begins a note, on a wide screen.
+class TakeANote extends StatelessWidget {
+  final VoidCallback onTap;
+  final VoidCallback onList;
+
+  const TakeANote({super.key, required this.onTap, required this.onList});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = context.tone.muted;
+    return Tooltip(
+      message: 'New note ($newNoteKey)',
+      child: Material(
+        color: scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: context.tone.hairline),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+            child: Row(
+              children: [
+                Icon(Icons.edit_outlined, color: scheme.primary, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text('Take a note', style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: muted)),
+                ),
+                IconButton(
+                  tooltip: 'New list ($newListKey)',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onList,
+                  icon: Icon(Icons.checklist_rounded, color: scheme.primary),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

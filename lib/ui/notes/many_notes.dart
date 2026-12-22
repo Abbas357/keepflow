@@ -8,7 +8,6 @@ import '../../state/app_controller.dart';
 import '../../state/note_order.dart';
 import '../../state/note_selection.dart';
 import '../../state/settings_controller.dart';
-import '../widgets/common.dart';
 import 'note_actions.dart';
 
 /// The line above a list's cards: how many notes there are, their order and how the cards look.
@@ -195,20 +194,33 @@ class SelectAllOffer extends StatelessWidget {
   final String where;
   final VoidCallback onAll;
 
+  /// Those that can be chosen; null for every note of the list, as where each may be changed.
+  final bool Function(NoteItem item)? can;
+
+  /// How many can be chosen in all, where that is not every note and it is known.
+  final int? total;
+
   const SelectAllOffer({
     super.key,
     required this.selection,
     required this.page,
     required this.where,
     required this.onAll,
+    this.can,
+    this.total,
   });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: selection,
     builder: (context, _) {
-      final wholePage = page.items.isNotEmpty && page.items.every((i) => selection.contains(i.note.id));
-      if (!wholePage || selection.count >= page.total) return const SizedBox.shrink();
+      final here = [
+        for (final i in page.items)
+          if (can?.call(i) ?? true) i,
+      ];
+      final wholePage = here.isNotEmpty && here.every((i) => selection.contains(i.note.id));
+      final all = total ?? page.total;
+      if (!wholePage || selection.count >= all) return const SizedBox.shrink();
       final scheme = Theme.of(context).colorScheme;
       return Padding(
         padding: const EdgeInsets.only(top: 8),
@@ -222,7 +234,7 @@ class SelectAllOffer extends StatelessWidget {
               spacing: 8,
               children: [
                 Text('${plural(selection.count, 'note')} on this page chosen.'),
-                TextButton(onPressed: onAll, child: Text('Select all ${page.total} $where')),
+                TextButton(onPressed: onAll, child: Text('Select all $all $where')),
               ],
             ),
           ),
@@ -242,6 +254,7 @@ class SelectionBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onPin;
   final VoidCallback onColour;
   final VoidCallback onMove;
+  final VoidCallback onCopy;
   final VoidCallback onArchive;
   final VoidCallback onDelete;
 
@@ -255,6 +268,7 @@ class SelectionBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onPin,
     required this.onColour,
     required this.onMove,
+    required this.onCopy,
     required this.onArchive,
     required this.onDelete,
     this.onMore,
@@ -278,6 +292,7 @@ class SelectionBar extends StatelessWidget implements PreferredSizeWidget {
       if (!archive) (pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, pinned ? 'Unpin' : 'Pin', onPin),
       (Icons.palette_outlined, 'Colour', onColour),
       (Icons.drive_file_move_outline, 'Move to', onMove),
+      if (!phone) (Icons.copy_all_outlined, 'Copy to', onCopy),
       if (archive)
         (Icons.unarchive_outlined, 'Unarchive', onArchive)
       else
@@ -299,9 +314,14 @@ class SelectionBar extends StatelessWidget implements PreferredSizeWidget {
         if (phone || one)
           PopupMenuButton<int>(
             tooltip: 'More actions',
-            onSelected: (v) => v == 0 ? onSelectPage() : onMore?.call(),
+            onSelected: (v) => switch (v) {
+              0 => onSelectPage(),
+              1 => onMore?.call(),
+              _ => onCopy(),
+            },
             itemBuilder: (_) => [
               if (phone) const PopupMenuItem(value: 0, child: Text('Select all on this page')),
+              if (phone) const PopupMenuItem(value: 2, child: Text('Copy to')),
               if (one) const PopupMenuItem(value: 1, child: Text('More for this note')),
             ],
           ),
@@ -340,7 +360,7 @@ Future<void> actOnChosen(
     );
 }
 
-/// The chosen notes into one place of their top category. Notes of several top categories cannot go together.
+/// The chosen notes, from wherever they are, into one place.
 Future<void> moveChosen(
   BuildContext context,
   NoteSelection selection, {
@@ -348,29 +368,32 @@ Future<void> moveChosen(
   void Function(List<String> ids)? before,
 }) async {
   final app = context.read<AppController>();
+  final messenger = ScaffoldMessenger.of(context);
   final accounts = await app.notes.accountsOf(selection.ids);
   if (!context.mounted) return;
-  if (accounts.length != 1) {
-    toast(context, 'Notes of different top categories cannot move together');
-    return;
-  }
-  final top = Place.top(accounts.single);
-  final places = [top, for (final c in app.tree.under(top)) Place.sub(c.accountId, c.id)];
   final to = await pickPlace(
     context,
     title: 'Move ${plural(selection.count, 'note')} to',
-    places: places,
+    places: app.writablePlaces(first: accounts.firstOrNull),
     current: from,
   );
   if (to == null || !context.mounted) return;
-  await actOnChosen(
-    context,
-    selection,
-    (n) => '${plural(n, 'note')} moved to "${app.tree.name(to)}"',
-    (ids) => app.moveNotes(ids, to),
-    before: before,
-  );
+  final left = await app.remindersLeft(to, notes: selection.ids);
+  if (!context.mounted || !await mayLeaveReminders(context, left)) return;
+  final ids = selection.ids;
+  if (ids.isEmpty) return;
+  selection.clear();
+  before?.call(ids);
+  try {
+    final undo = await app.moveNotes(ids, to);
+    offerUndoMove(messenger, '${plural(ids.length, 'note')} moved to "${app.tree.name(to)}"', undo);
+  } on MoveProblem catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(e.message)));
+  }
 }
+
+Future<void> copyChosen(BuildContext context, NoteSelection selection) =>
+    copyNotesTo(context, selection.ids, chosen: selection.clear);
 
 Future<void> colourChosen(BuildContext context, NoteSelection selection) async {
   final app = context.read<AppController>();

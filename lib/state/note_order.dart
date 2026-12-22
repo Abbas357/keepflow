@@ -17,6 +17,7 @@ enum NoteSort {
   /// The orders a category offers, and the Archive's: a hand order means nothing across categories.
   static const forPlace = [hand, edited, created, title];
   static const forArchive = [archived, edited, created, title];
+  static const forAll = [edited, created, title];
 
   /// A name this version does not know reads as [fallback].
   static NoteSort parse(String? name, NoteSort fallback) => values.where((s) => s.name == name).firstOrNull ?? fallback;

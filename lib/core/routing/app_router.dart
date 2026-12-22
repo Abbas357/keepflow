@@ -8,6 +8,7 @@ import '../../state/app_controller.dart';
 import '../../ui/backup/backup_page.dart';
 import '../../ui/home/place_page.dart';
 import '../../ui/navigation/app_shell.dart';
+import '../../ui/notes/all_notes_page.dart';
 import '../../ui/notes/archive_page.dart';
 import '../../ui/notes/trash_page.dart';
 import '../../ui/parts.dart';
@@ -36,6 +37,7 @@ class Routes {
   static const sharing = '/sharing';
   static const notifications = '/notifications';
   static const reminders = '/reminders';
+  static const notes = '/notes';
   static const archive = '/archive';
   static const trash = '/trash';
 
@@ -176,6 +178,11 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
                   state,
                   RemindersPage(noteId: Routes.noteOf(state), line: state.uri.queryParameters['line']),
                 ),
+              ),
+              GoRoute(
+                path: Routes.notes.substring(1),
+                pageBuilder: (_, state) =>
+                    material(state, AllNotesPage(page: Routes.pageOf(state), noteId: Routes.noteOf(state))),
               ),
               GoRoute(
                 path: Routes.archive.substring(1),

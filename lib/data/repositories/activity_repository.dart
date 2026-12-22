@@ -15,7 +15,13 @@ abstract final class Verb {
   static const purged = 'purged';
   static const putBack = 'put_back';
 
-  static const _all = {made, changed, moved, archived, unarchived, deleted, restored, purged, putBack};
+  /// Moved to another top category, and from one: neither side is told which.
+  static const movedOut = 'moved_out';
+  static const movedIn = 'moved_in';
+
+  static const _all = {
+    made, changed, moved, archived, unarchived, deleted, restored, purged, putBack, movedOut, movedIn, //
+  };
 
   static String known(String? verb) => _all.contains(verb) ? verb! : changed;
 }

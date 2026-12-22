@@ -50,6 +50,10 @@ class VersionLine {
   VersionLine withFile(String? file) =>
       VersionLine(id: id, kind: kind, text: text, marks: marks, checked: checked, indent: indent, file: file);
 
+  /// The same line of a note that was written anew, under its ids there.
+  VersionLine moved(String? id, String? file) =>
+      VersionLine(id: id, kind: kind, text: text, marks: marks, checked: checked, indent: indent, file: file);
+
   /// As a block of [noteId], to show it or write it out; [position] is its place among the lines.
   Block toBlock(String accountId, String noteId, int position) => Block(
     id: id ?? 'line-$position',

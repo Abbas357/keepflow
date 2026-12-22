@@ -101,7 +101,11 @@ class InvitationCard extends StatelessWidget {
                       TextSpan(text: who, style: const TextStyle(fontWeight: FontWeight.w600)),
                       const TextSpan(text: ' shared '),
                       TextSpan(text: i.accountName, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      TextSpan(text: ' with you. ${i.role.label}.'),
+                      TextSpan(
+                        text:
+                            ' with you, with every sub-category and note in it. '
+                            '${i.role.canEdit ? 'You can read and change them.' : 'You can read them, but not change them.'}',
+                      ),
                     ],
                   ),
                   style: t.bodyMedium,

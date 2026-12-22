@@ -2,8 +2,10 @@
 // push through Firebase Cloud Messaging (HTTP v1).
 //
 // The app calls this after it uploads changes, with the top categories they were in:
-// { "account_ids": [...] }. Only a category the caller owns or edits counts. The push names the
-// person and the category, never what was changed: no words of a note leave this function.
+// { "account_ids": [...], "note_account_ids": [...] }, the second being those of the first where
+// a note was changed. Only a category the caller owns or edits counts, and a member who turned
+// its notices off is not told. The push names the person and the category, never what was
+// changed: no title and no words of a note reach this function or leave it.
 //
 // Needs one secret, FIREBASE_SERVICE_ACCOUNT: the JSON key of a Firebase service account
 // (Firebase console, Project settings, Service accounts, Generate new private key). Without
@@ -11,6 +13,8 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { importPKCS8, SignJWT } from 'npm:jose@5';
+
+import { ids, listeners, message } from './message.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -32,9 +36,10 @@ Deno.serve(async (req) => {
   const serviceAccount = Deno.env.get('FIREBASE_SERVICE_ACCOUNT');
   if (!serviceAccount) return json({ sent: 0, reason: 'FIREBASE_SERVICE_ACCOUNT is not set' });
 
-  const { account_ids: asked } = await req.json().catch(() => ({ account_ids: [] }));
-  if (!Array.isArray(asked) || asked.length === 0) return json({ sent: 0 });
-  const wanted = [...new Set(asked.filter((x): x is string => typeof x === 'string'))].slice(0, 50);
+  const asked = await req.json().catch(() => null);
+  const wanted = ids(asked?.account_ids);
+  if (wanted.length === 0) return json({ sent: 0 });
+  const withNotes = new Set(ids(asked?.note_account_ids));
 
   // Only where the caller may write: a viewer changes nothing, so has nothing to tell.
   const { data: mine } = await db
@@ -47,7 +52,8 @@ Deno.serve(async (req) => {
   const accountIds = (mine ?? []).map((m) => m.account_id as string);
   if (accountIds.length === 0) return json({ sent: 0 });
 
-  const [{ data: accounts }, { data: members }, { data: profile }] = await Promise.all([
+  // Without 0007_together.sql there is no notice_mutes: nobody has muted anything.
+  const [{ data: accounts }, { data: members }, { data: profile }, { data: mutes }] = await Promise.all([
     db.from('accounts').select('id, name').in('id', accountIds).is('deleted_at', null).is('trashed_at', null),
     db.from('account_members')
       .select('account_id, user_id')
@@ -55,8 +61,10 @@ Deno.serve(async (req) => {
       .eq('status', 'active')
       .neq('user_id', me.id),
     db.from('profiles').select('display_name').eq('id', me.id).maybeSingle(),
+    db.from('notice_mutes').select('account_id, user_id').in('account_id', accountIds).eq('muted', true),
   ]);
-  const people = [...new Set((members ?? []).map((m) => m.user_id as string))];
+  const to = listeners(members ?? [], mutes ?? []);
+  const people = [...new Set([...to.values()].flatMap((s) => [...s]))];
   if (people.length === 0 || !accounts?.length) return json({ sent: 0 });
 
   const { data: devices } = await db.from('push_devices').select('token, user_id').in('user_id', people);
@@ -70,22 +78,19 @@ Deno.serve(async (req) => {
   let sent = 0;
   const dead: string[] = [];
   for (const account of accounts) {
-    const others = new Set((members ?? []).filter((m) => m.account_id === account.id).map((m) => m.user_id));
-    for (const device of devices.filter((d) => others.has(d.user_id))) {
+    const others = to.get(account.id);
+    for (const device of devices.filter((d) => others?.has(d.user_id))) {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: {
+          message: message({
             token: device.token,
-            notification: { title: account.name, body: `${name} made changes in ${account.name}` },
-            data: { type: 'change', account_id: account.id },
-            android: {
-              priority: 'HIGH',
-              // One notification per category: a newer one replaces it.
-              notification: { channel_id: 'shared_changes', tag: account.id },
-            },
-          },
+            accountId: account.id,
+            category: account.name,
+            person: name,
+            aNote: withNotes.has(account.id),
+          }),
         }),
       });
       if (res.ok) {

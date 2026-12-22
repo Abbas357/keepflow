@@ -79,8 +79,9 @@ class Files extends ChangeNotifier {
   /// How much of a file on its way here has come, from 0 to 1; null when it is not on its way.
   double? arriving(String id) => _arriving.containsKey(id) ? _arrived[id] ?? 0 : null;
 
-  /// Files that signing out would lose.
-  int get waiting => _tied ? _queue.waiting.length : 0;
+  /// Files that signing out would lose, and those whose move it would stop.
+  int get waiting => _tied ? _queue.waiting.length + _toCopy : 0;
+  int _toCopy = 0;
 
   /// Safe to call again; everything here waits for it.
   Future<void> open() => _opening ??= () async {
@@ -100,12 +101,17 @@ class Files extends ChangeNotifier {
 
   Future<void> start() async {
     _seenRevision = app.revision;
+    app.fileIsHere = (id) => !ready || isHere(id);
     app.addListener(_onApp);
     try {
       await open();
       await _tidy();
+      await _copyAll();
       await _enqueue();
-      if (!_tied) await _sweep(null);
+      if (!_tied) {
+        await app.finishMoves();
+        await _sweep(null);
+      }
     } on Object catch (e) {
       debugPrint('KeepFlow: files were not made ready (${e.runtimeType})');
     }
@@ -135,6 +141,7 @@ class Files extends ChangeNotifier {
 
   Future<void> _enqueueSoon() async {
     try {
+      await _copyAll();
       await _enqueue();
     } on Object catch (e) {
       debugPrint('KeepFlow: files wait (${e.runtimeType})');
@@ -276,6 +283,7 @@ class Files extends ChangeNotifier {
       if (_cutOff) _queue.wake();
       _cutOff = false;
       await _tidy();
+      await _copyAll(cloud: cloud);
       await _enqueue();
       unawaited(_send());
       await _fetchAll();
@@ -347,6 +355,7 @@ class Files extends ChangeNotifier {
           );
           if (era != _era) return;
           await _repo.setUploaded([f.id], DateTime.now());
+          await _repo.copied(f.id);
         }
         _queue.done(next.id);
         await _repo.dropUpload(next.id);
@@ -444,6 +453,77 @@ class Files extends ChangeNotifier {
       _tell();
     }
   }();
+
+  // ---------------------------------------------------------------- copies, for a note that moved or was copied
+
+  Future<void>? _copying;
+
+  /// Gives each file of a note that was written anew its bytes: from the file it was, on this device at once, and in
+  /// the cloud when there is one to ask. A copy that is not finished now is taken up again.
+  Future<void> _copyAll({FileCloud? cloud}) async {
+    // One round at a time: the next one starts from what this one left.
+    while (_copying != null) {
+      await _copying;
+    }
+    final done = _copying = _copyRound(cloud);
+    try {
+      await done;
+    } finally {
+      _copying = null;
+    }
+  }
+
+  Future<void> _copyRound(FileCloud? cloud) async {
+    if (!ready) return;
+    final era = _era;
+    final all = await _repo.copies();
+    _toCopy = all.length;
+    if (all.isEmpty) return;
+    var finished = 0;
+    for (final (:id, :file, :fromId, :path, :removed) in all) {
+      if (_disposed || era != _era) return;
+      try {
+        if (file != null && !isHere(id) && isHere(fromId)) {
+          for (final small in [false, true]) {
+            final bytes = await _store!.read(fromId, small: small);
+            if (era != _era) return;
+            if (bytes != null) await _store!.write(id, bytes, small: small);
+          }
+          _kept[id] = _kept[fromId] ?? file.bytes;
+        }
+        final whole = file == null || file.inCloud || !_tied;
+        if (!whole && cloud != null && path != null && fromId != id) {
+          try {
+            await cloud.copy(path, file.path);
+            if (era != _era) return;
+            await _repo.setUploaded([id], DateTime.now());
+          } on NotThere {
+            // Sent from here if it is here. If it is nowhere, there is nothing to wait for.
+            if (isHere(id)) {
+              await _repo.copyFromHere(id);
+              continue;
+            }
+          }
+        } else if (!whole && !(removed && path == null)) {
+          // On its way up from here, or still to come from the device it was added on. One taken out of its note
+          // is never sent, so nothing waits for it.
+          continue;
+        }
+        await _repo.copied(id);
+        finished++;
+      } on Object catch (e) {
+        debugPrint('KeepFlow: a file is still to be copied (${e.runtimeType})');
+      }
+    }
+    if (era != _era || _disposed) return;
+    _toCopy = all.length - finished;
+    // Counted as a change: the move it belongs to may be finished now.
+    if (finished > 0) {
+      await app.notesChanged();
+      await app.finishMoves();
+    }
+    _tell();
+  }
 
   // ---------------------------------------------------------------- room
 

@@ -79,6 +79,8 @@ class _ActivityPageState extends State<ActivityPage> {
     Verb.deleted => ('deleted', ''),
     Verb.restored => ('restored', ''),
     Verb.purged => ('deleted', ' forever'),
+    Verb.movedOut => ('moved', ' to another top category'),
+    Verb.movedIn => ('brought', ' in from another top category'),
     Verb.putBack => ('put back an earlier version of', ''),
     _ => ('changed', ''),
   };

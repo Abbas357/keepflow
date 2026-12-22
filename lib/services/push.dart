@@ -30,7 +30,7 @@ class Push {
   bool get active => _subscriptions.isNotEmpty;
 
   Future<void> start({
-    required void Function(String title, String body) onArrived,
+    required void Function(String title, String body, String? accountId) onArrived,
     required void Function(String accountId) onOpened,
   }) async {
     if (!_available || active) return;
@@ -44,7 +44,7 @@ class Push {
         ..add(
           FirebaseMessaging.onMessage.listen((m) {
             final n = m.notification;
-            if (n != null) onArrived(n.title ?? '', n.body ?? '');
+            if (n != null) onArrived(n.title ?? '', n.body ?? '', m.data['account_id'] as String?);
           }),
         )
         ..add(

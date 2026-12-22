@@ -249,6 +249,27 @@ class PageBody extends StatelessWidget {
 /// The height of a row in a three dot menu: shorter than a list tile, still easy to tap.
 const menuRowHeight = 44.0;
 
+/// Another person changed something here that this one has not seen yet.
+class NewsDot extends StatelessWidget {
+  final double size;
+
+  const NewsDot({super.key, this.size = 12});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: scheme.primary,
+        shape: BoxShape.circle,
+        border: Border.all(color: scheme.surface, width: 2),
+      ),
+    );
+  }
+}
+
 /// An icon and a label, the one look of a row in every three dot menu.
 class MoreRow extends StatelessWidget {
   final Widget? leading;

@@ -79,6 +79,8 @@ class SettingsController extends ChangeNotifier {
   /// After signing out: a fresh local id for whatever is written next.
   Future<void> forgetCloudUser() async {
     await _prefs.remove(_kCloudUser);
+    await _prefs.remove(_kMuted);
+    await _prefs.remove(_kUnsentMutes);
     await _set(_prefs.setString(_kUserId, const Uuid().v4()));
   }
 
@@ -90,6 +92,38 @@ class SettingsController extends ChangeNotifier {
 
   bool get notifyChanges => _prefs.getBool(_kNotifyChanges) ?? true;
   Future<void> setNotifyChanges(bool v) => _set(_prefs.setBool(_kNotifyChanges, v));
+
+  static const _kMuted = 'muted_categories';
+  static const _kUnsentMutes = 'muted_unsent';
+
+  /// Top categories whose changes send this person no notice.
+  bool isMuted(String? accountId) => _prefs.getStringList(_kMuted)?.contains(accountId) ?? false;
+
+  /// Those chosen on this device that the cloud has not heard of yet.
+  List<String> get unsentMutes => _prefs.getStringList(_kUnsentMutes) ?? const [];
+
+  Future<void> setMuted(String accountId, bool muted) async {
+    await _prefs.setStringList(_kUnsentMutes, {...unsentMutes, accountId}.toList());
+    await _set(
+      _prefs.setStringList(_kMuted, [
+        for (final id in _prefs.getStringList(_kMuted) ?? const <String>[])
+          if (id != accountId) id,
+        if (muted) accountId,
+      ]),
+    );
+  }
+
+  /// The cloud has [sent], and knows of [muted]. One chosen again meanwhile stays as it was chosen here.
+  Future<void> mutesSynced(List<String> sent, Set<String> muted) async {
+    final waiting = unsentMutes.where((id) => !sent.contains(id) || isMuted(id) != muted.contains(id)).toList();
+    await _prefs.setStringList(_kUnsentMutes, waiting);
+    final had = {...?_prefs.getStringList(_kMuted)};
+    final now = {
+      ...muted.where((id) => !waiting.contains(id)),
+      ...had.where(waiting.contains),
+    };
+    if (now.length != had.length || !now.containsAll(had)) await _set(_prefs.setStringList(_kMuted, now.toList()));
+  }
 
   static const _kRemindersSaid = 'reminders_said';
 
@@ -227,6 +261,9 @@ class SettingsController extends ChangeNotifier {
 
   NoteSort get archiveSort => NoteSort.parse(_prefs.getString('${_kSort}archive'), NoteSort.archived);
   Future<void> setArchiveSort(NoteSort sort) => _set(_prefs.setString('${_kSort}archive', sort.name));
+
+  NoteSort get allNotesSort => NoteSort.parse(_prefs.getString('${_kSort}all'), NoteSort.edited);
+  Future<void> setAllNotesSort(NoteSort sort) => _set(_prefs.setString('${_kSort}all', sort.name));
 
   /// The order of the tiles in [p]: Home and each category choose apart.
   TileSort tileSort(Place p) => TileSort.parse(_prefs.getString('$_kTileSort$p'));

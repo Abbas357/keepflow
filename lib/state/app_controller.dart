@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../data/models/models.dart';
 import '../data/repositories/activity_repository.dart';
 import '../data/repositories/app_repository.dart';
+import '../data/repositories/move_repository.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/reminder_repository.dart';
 import '../data/repositories/version_repository.dart';
@@ -53,6 +56,9 @@ class CategoryDetails {
 
 /// Rows as they were before a change to many notes: one Undo puts all of them back.
 typedef ManyUndo = List<Map<String, Object?>>;
+
+/// Takes a move back; false when it has gone too far for that.
+typedef UndoMove = Future<bool> Function();
 
 /// A category in the trash as the Trash page lists it, with what would come back with it.
 class TrashedCategory {
@@ -108,6 +114,9 @@ class AppController extends ChangeNotifier {
   /// Bumped on every write so pages that load their own data know to reload.
   int revision = 0;
 
+  /// Bumped by a sync that brought something: what came may be another person's.
+  int synced = 0;
+
   /// Bumped when rows are written outside the open note, by sync or by a tick on a card: it takes them in then.
   int arrivals = 0;
 
@@ -119,6 +128,11 @@ class AppController extends ChangeNotifier {
   final noticeOpened = ValueNotifier<(String, String?)?>(null);
 
   Map<(String, String?), int> _counts = const {};
+  Map<(String, String?), int> _news = const {};
+  Map<String, String> _names = const {};
+
+  /// A move that could not be finished, in words for the person; null once it was said.
+  final moveFailed = ValueNotifier<String?>(null);
 
   /// The top categories that show, in Home's order.
   List<Account> get accounts => tree.tops;
@@ -134,6 +148,8 @@ class AppController extends ChangeNotifier {
     searchAsked.dispose();
     findAsked.dispose();
     noticeOpened.dispose();
+    moveFailed.dispose();
+    _finishing?.cancel();
     super.dispose();
   }
 
@@ -149,7 +165,16 @@ class AppController extends ChangeNotifier {
     _categories = await repo.categories();
     await _breakLoops();
     tree = CategoryTree(_accounts, _categories);
+    _names = {
+      for (final m in await repo.allMembers())
+        if (m.label.isNotEmpty) m.userId: m.label,
+    };
+    await _count();
+  }
+
+  Future<void> _count() async {
     _counts = await notes.counts();
+    _news = _accounts.any((a) => a.sharedLook) ? await notes.news() : const {};
   }
 
   /// A loop of parents made by two devices offline is broken in the database too, where this person may write,
@@ -217,14 +242,22 @@ class AppController extends ChangeNotifier {
     await _starter();
     await _read();
     await purgeExpired();
+    await _bringHome();
     revision++;
     arrivals++;
+    synced++;
     notifyListeners();
+  }
+
+  /// A note or a sub-category written offline into a category that is gone for good since would show nowhere: it goes
+  /// directly into its top category. Not at once, for its own end may still be on the way.
+  Future<void> _bringHome() async {
+    if (await repo.bringHome(_writable, DateTime.now().subtract(const Duration(hours: 1)))) await _read();
   }
 
   /// After a note changed: the counts are read again and lists reload.
   Future<void> notesChanged() async {
-    _counts = await notes.counts();
+    await _count();
     revision++;
     notifyListeners();
   }
@@ -319,36 +352,212 @@ class AppController extends ChangeNotifier {
     await _refresh();
   }
 
-  /// Moves sub-category [p], with everything in it, into [to]: another category of the same top category, or the
-  /// top category itself. It goes last there. Throws [MoveProblem].
-  Future<void> moveCategoryInto(Place p, Place to) async {
-    if (p.isHome || p.isTop || to.accountId != p.accountId || !tree.contains(p) || !tree.contains(to)) {
-      throw const MoveProblem('A category moves only inside its own top category');
+  /// Moves sub-category [p], with everything in it, into [to]: another category of the same top category, that
+  /// category itself, or a place in another one, where it is written anew (`MoveRepository`). It goes last there.
+  /// Throws [MoveProblem].
+  Future<UndoMove> moveCategoryInto(Place p, Place to) async {
+    if (p.isHome || p.isTop || to.isHome || !tree.contains(p) || !tree.contains(to)) {
+      throw const MoveProblem('This category cannot go there');
     }
+    if (!canWriteNotes(p) || !canWriteNotes(to)) throw const MoveProblem('You can only look at this category');
     if (to == p || tree.under(p).any((c) => c.id == to.categoryId)) {
       throw const MoveProblem('A category cannot go inside itself, or inside one of its own');
     }
-    if (tree.parentOf(p) == to) return;
+    final before = tree.parentOf(p);
+    if (before == to) return () async => true;
     final name = tree.name(p);
     if (tree.nameTaken(to, name)) {
       throw MoveProblem('There is already a category called "$name" in "${tree.name(to)}"');
     }
+    if (to.accountId != p.accountId) {
+      await _writeAll();
+      await _filesCanGo(await notes.moves.filesNotSent(categories: _withBelow([p.categoryId!])));
+      return _movedAway(await notes.moves.moveCategory(p.categoryId!, p.accountId!, to, logs: _logs));
+    }
+    final at = tree.category(p.categoryId)!.position;
     final last = tree.children(to).lastOrNull?.position;
     await repo.moveCategory(p.categoryId!, to.categoryId, CategoryTree.between(last, null));
     await _log(p.accountId!, Verb.moved, category: p.categoryId);
     await _refresh();
+    return () async {
+      if (!tree.contains(p) || !tree.contains(before)) return false;
+      await repo.moveCategory(p.categoryId!, before.categoryId, at);
+      await _log(p.accountId!, Verb.moved, category: p.categoryId);
+      await _refresh();
+      return true;
+    };
   }
 
-  /// The places [p] may move into: its top category and every category in it, but not itself or one of its own.
+  /// Every place this person may write in: each top category they may edit, with its tree. [first]: the top
+  /// category that comes first.
+  List<Place> writablePlaces({String? first}) => [
+    for (final a in [
+      ...tree.tops.where((a) => a.id == first),
+      ...tree.tops.where((a) => a.id != first),
+    ])
+      if (a.canEdit) ...[
+        Place.top(a.id),
+        for (final c in tree.under(Place.top(a.id))) Place.sub(c.accountId, c.id),
+      ],
+  ];
+
+  /// The places [p] may move into, its own top category's first: not itself or one of its own.
   List<Place> movesFor(Place p) {
-    if (p.isHome || p.isTop) return const [];
+    if (p.isHome || p.isTop || !canEdit(p)) return const [];
     final own = {p.categoryId, for (final c in tree.under(p)) c.id};
-    final top = Place.top(p.accountId!);
     return [
-      top,
-      for (final c in tree.under(top))
-        if (!own.contains(c.id)) Place.sub(c.accountId, c.id),
+      for (final to in writablePlaces(first: p.accountId))
+        if (!own.contains(to.categoryId)) to,
     ];
+  }
+
+  // ---------------------------------------------------------------- to another top category
+
+  Timer? _finishing;
+  final _writers = <Future<void> Function()>{};
+
+  /// An open editor, or one still writing as it closes, writes what is typed in it before a note goes elsewhere.
+  void openForMoves(Future<void> Function() write) => _writers.add(write);
+
+  void closedForMoves(Future<void> Function() write) => _writers.remove(write);
+
+  Future<void> _writeAll() async {
+    for (final write in [..._writers]) {
+      await write();
+    }
+  }
+
+  /// Whether the bytes of a file are on this device (`Files`).
+  bool Function(String id)? fileIsHere;
+
+  /// A file only on the device it was added on cannot be copied from here: the move would never be finished.
+  Future<void> _filesCanGo(List<String> notSent) async {
+    if (settings.cloudUserId == null || notSent.every((id) => fileIsHere?.call(id) ?? true)) return;
+    throw const MoveProblem(
+      'A picture or a file in it is still on its way from another device. Move it once that has arrived.',
+    );
+  }
+
+  /// Notes that moved away since the app started, old id to new: an editor still open on one closes quietly.
+  final movedTo = <String, String>{};
+
+  Future<UndoMove> _movedAway(Moved m) async {
+    movedTo.addAll(m.notes);
+    await _carrySaid(m.reminders);
+    // The cloud hears of it later (`CloudSync`); with none, it is done once there is no taking it back.
+    _finishing?.cancel();
+    if (settings.cloudUserId == null) _finishing = Timer(MoveRepository.undoFor * 1.2, () => unawaited(finishMoves()));
+    arrivals++;
+    await _refresh();
+    return () async {
+      await _writeAll();
+      if (!await notes.moves.undo(m.act)) return false;
+      m.notes.forEach((old, now) {
+        movedTo.remove(old);
+        movedTo[now] = old;
+      });
+      await _carrySaid({for (final e in m.reminders.entries) e.value: e.key});
+      arrivals++;
+      await _refresh();
+      return true;
+    };
+  }
+
+  /// Moves that could not be finished: an editor open on one of the notes closes, and the one that is back opens.
+  Future<void> movesTakenBack(TakenBack back) async {
+    back.ids.forEach((now, old) {
+      movedTo.remove(old);
+      movedTo[now] = old;
+    });
+    // One moved twice went back all the way.
+    back.ids.values.where((id) => !back.ids.containsKey(id)).forEach(movedTo.remove);
+    await _carrySaid(back.reminders);
+    String some(int n, String one, String many) => n == 1 ? one : '$n $many';
+    final TakenBack(:notes, :categories, :copies) = back;
+    moveFailed.value = categories > 0
+        ? '${some(categories, 'A category', 'categories')} could not be moved: '
+              '${categories == 1 ? 'it is back where it was' : 'they are back where they were'}.'
+        : notes > 0
+        ? '${some(notes, 'A note', 'notes')} could not be moved: '
+              '${notes == 1 ? 'it is back where it was' : 'they are back where they were'}.'
+        : 'What you moved is in both places: you can no longer take it out of the first.';
+  }
+
+  /// A reminder that rang on this device does not ring again under its new id.
+  Future<void> _carrySaid(Map<String, String> ids) async {
+    if (ids.isEmpty) return;
+    final said = settings.remindersSaid;
+    final more = {
+      for (final key in said)
+        if (ids[key.split('|').first] case final id?) '$id${key.substring(key.indexOf('|'))}',
+    };
+    if (more.isNotEmpty) await settings.setRemindersSaid({...said, ...more});
+  }
+
+  /// On a device that never signed in, moves whose files are copied are done with.
+  Future<void> finishMoves() async {
+    if (settings.cloudUserId != null) return;
+    try {
+      if ((await notes.moves.ready()).isEmpty) return;
+      await notes.moves.finishHere();
+      await notesChanged();
+    } on Object catch (e) {
+      debugPrint('KeepFlow: a move is still to be finished (${e.runtimeType})');
+    }
+  }
+
+  /// Reminders for everyone on these that would be left behind by a move to [to]'s top category.
+  Future<int> remindersLeft(Place to, {List<String> notes = const [], Place? category}) async {
+    if (category != null) {
+      if (category.accountId == to.accountId) return 0;
+      return this.notes.moves.remindersLeft(categories: _withBelow([category.categoryId!]));
+    }
+    final accounts = await this.notes.accountOf(notes);
+    return this.notes.moves.remindersLeft(
+      notes: [
+        for (final id in notes)
+          if (accounts[id] != to.accountId) id,
+      ],
+    );
+  }
+
+  /// This person's own copies of [ids], in [to]. Gives their ids.
+  Future<List<String>> copyNotes(List<String> ids, Place to) async {
+    if (!canWriteNotes(to) || !tree.contains(to)) return const [];
+    await _writeAll();
+    final made = await notes.moves.copyNotes(ids, to, logs: _logs);
+    await notesChanged();
+    return made;
+  }
+
+  // ---------------------------------------------------------------- other people
+
+  /// A person's name as [accountId]'s members know them: "You" for this one, null when it is not known.
+  String? nameOf(String userId) => userId.isEmpty ? null : (userId == settings.userId ? 'You' : _names[userId]);
+
+  /// Who edited [n] last, where more than one person can: their name, and the letter that stands for them.
+  ({String name, String initial})? editorOf(Note n) {
+    if (!_logs(n.accountId)) return null;
+    final name = nameOf(n.editedBy);
+    if (name == null) return null;
+    final written = n.editedBy == settings.userId ? settings.displayName : name;
+    return (name: name, initial: written.characters.first.toUpperCase());
+  }
+
+  /// Notes in [p] and everything under it that others changed since this person last had them open.
+  int newsIn(Place p) {
+    if (_news.isEmpty) return 0;
+    if (p.isHome) return _news.values.fold(0, (n, x) => n + x);
+    var n = _news[(p.accountId!, p.categoryId)] ?? 0;
+    for (final c in tree.under(p)) {
+      n += _news[(c.accountId, c.id)] ?? 0;
+    }
+    return n;
+  }
+
+  /// The note is open in front of this person: its dot goes.
+  Future<void> sawNote(String id) async {
+    if (await notes.see(id)) await notesChanged();
   }
 
   /// The tiles of [p] in the order chosen for it on this device.
@@ -556,7 +765,6 @@ class AppController extends ChangeNotifier {
     await notesChanged();
   }
 
-  Future<void> moveNote(Note n, Place to) => _did(n, Verb.moved, notes.moveTo(n.id, to.categoryId), to: to.categoryId);
   Future<void> archiveNote(Note n, bool archived) =>
       _did(n, archived ? Verb.archived : Verb.unarchived, notes.setArchived(n.id, archived ? DateTime.now() : null));
   Future<void> trashNote(Note n) => _did(n, Verb.deleted, notes.setTrashed(n.id, DateTime.now()));
@@ -635,9 +843,33 @@ class AppController extends ChangeNotifier {
   Future<ManyUndo> pinNotes(List<String> ids, bool pinned) => _many(ids, {'pinned': pinned ? 1 : 0});
   Future<ManyUndo> colorNotes(List<String> ids, String? color) => _many(ids, {'color': color});
 
-  /// Only notes of [to]'s top category move: a note never leaves its top category.
-  Future<ManyUndo> moveNotes(List<String> ids, Place to) =>
-      _many(ids, {'category_id': to.categoryId}, account: to.accountId);
+  Future<UndoMove> moveNote(Note n, Place to) => moveNotes([n.id], to);
+
+  /// Into [to], wherever it is: a note of another top category is written anew there (`MoveRepository`). Only notes
+  /// this person may change move.
+  /// Throws [MoveProblem].
+  Future<UndoMove> moveNotes(List<String> ids, Place to) async {
+    if (!canWriteNotes(to) || !tree.contains(to)) return () async => false;
+    await _writeAll();
+    final mine = await notes.within(ids, _writable);
+    final accounts = await notes.accountOf(mine);
+    final near = [
+      for (final id in mine)
+        if (accounts[id] == to.accountId) id,
+    ];
+    final far = [
+      for (final id in mine)
+        if (accounts[id] != to.accountId) id,
+    ];
+    await _filesCanGo(await notes.moves.filesNotSent(notes: far));
+    final before = near.isEmpty ? null : await _many(near, {'category_id': to.categoryId}, account: to.accountId);
+    final back = far.isEmpty ? null : await _movedAway(await notes.moves.moveNotes(far, to, logs: _logs));
+    return () async {
+      final done = await back?.call() ?? true;
+      if (before != null) await undoMany(before);
+      return done;
+    };
+  }
   Future<ManyUndo> archiveNotes(List<String> ids, bool archived) =>
       _many(ids, {'archived_at': archived ? isoNow() : null});
   Future<ManyUndo> trashNotes(List<String> ids) => _many(ids, {'trashed_at': isoNow()});

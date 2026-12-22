@@ -103,15 +103,20 @@ class FileRepository {
       NoteFile.fromRow(r),
   ];
 
-  /// Ids of the files still to go up, where this person may write.
+  /// Ids of the files still to go up, where this person may write: not those the cloud itself is to copy, nor those
+  /// of a note that is leaving for another top category.
   Future<List<String>> notUploaded() async => [
     for (final r in await _db.rawQuery('''SELECT f.id FROM note_files f JOIN accounts a ON a.id = f.account_id
-         WHERE f.uploaded_at IS NULL AND a.role <> 'viewer' AND $_inNote ORDER BY f.created_at, f.id'''))
+         WHERE f.uploaded_at IS NULL AND a.role <> 'viewer' AND $_inNote
+           AND f.id NOT IN (SELECT file_id FROM file_copies WHERE path IS NOT NULL)
+           AND f.note_id NOT IN (SELECT id FROM notes WHERE deleted_at IS NOT NULL) ORDER BY f.created_at, f.id'''))
       r['id'] as String,
   ];
 
-  /// Every file a note may still show, those of removed blocks too: what this device may keep.
+  /// Every file a note may still show, those of removed blocks too: what this device may keep. And those another is
+  /// still to be copied from.
   Future<Set<String>> known() async => {
+    for (final r in await _db.query('file_copies', columns: ['from_id'])) r['from_id'] as String,
     for (final r in await _db.query('note_files', columns: ['id'], where: 'deleted_at IS NULL')) r['id'] as String,
   };
 
@@ -123,7 +128,8 @@ class FileRepository {
       for (final r in await _db.rawQuery(
         '''SELECT f.* FROM note_files f JOIN accounts a ON a.id = f.account_id
            LEFT JOIN note_blocks b ON b.id = f.block_id LEFT JOIN notes n ON n.id = f.note_id
-           WHERE a.role <> 'viewer' AND (f.deleted_at IS NOT NULL AND f.path <> '' OR f.deleted_at IS NULL AND (
+           WHERE a.role <> 'viewer' AND f.id NOT IN (SELECT from_id FROM file_copies)
+             AND f.note_id NOT IN (SELECT old_id FROM moves WHERE kind = 'note') AND (f.deleted_at IS NOT NULL AND f.path <> '' OR f.deleted_at IS NULL AND (
              n.deleted_at IS NOT NULL OR b.deleted_at < ? OR b.id IS NULL AND f.created_at < ?))''',
         [old, old],
       ))
@@ -147,10 +153,37 @@ class FileRepository {
     for (final r in await _db.rawQuery(
       '''SELECT f.*, CASE WHEN trim(n.title) <> '' THEN n.title ELSE '' END AS note_title
          FROM note_files f LEFT JOIN notes n ON n.id = f.note_id
-         WHERE f.deleted_at IS NULL ORDER BY f.bytes DESC, f.id''',
+         WHERE f.deleted_at IS NULL AND f.note_id NOT IN (SELECT old_id FROM moves WHERE kind = 'note') ORDER BY f.bytes DESC, f.id''',
     ))
       (file: NoteFile.fromRow(r), noteTitle: r['note_title'] as String? ?? ''),
   ];
+
+  // ---------------------------------------------------------------- copies
+
+  /// Files whose bytes are still to be copied, each with the one they are copied from, and where that is in the
+  /// cloud: not known until the device it was added on has sent it. One whose row is gone comes with none.
+  /// [removed]: its line is gone from the note, and only the history may show it.
+  Future<List<({String id, NoteFile? file, String fromId, String? path, bool removed})>> copies() async => [
+    for (final c in await _db.rawQuery(
+      '''SELECT c.file_id, c.from_id, COALESCE(c.path, CASE WHEN s.uploaded_at IS NOT NULL AND s.path <> '' THEN s.path END) AS path,
+           EXISTS (SELECT 1 FROM note_files f JOIN note_blocks b ON b.id = f.block_id
+                   WHERE f.id = c.file_id AND b.deleted_at IS NOT NULL) AS removed
+         FROM file_copies c LEFT JOIN note_files s ON s.id = c.from_id''',
+    ))
+      (
+        id: c['file_id'] as String,
+        file: await find(c['file_id'] as String),
+        fromId: c['from_id'] as String,
+        path: c['path'] as String?,
+        removed: c['removed'] == 1,
+      ),
+  ];
+
+  /// The cloud does not have the one it comes from: this device sends its own copy instead.
+  Future<void> copyFromHere(String id) =>
+      _db.update('file_copies', {'path': null, 'from_id': id}, where: 'file_id = ?', whereArgs: [id]);
+
+  Future<void> copied(String id) => _db.delete('file_copies', where: 'file_id = ?', whereArgs: [id]);
 
   // ---------------------------------------------------------------- this device's own
 
@@ -183,5 +216,6 @@ class FileRepository {
   Future<void> forgetDevice() async {
     await _db.delete('file_uploads');
     await _db.delete('files_let_go');
+    await _db.delete('file_copies');
   }
 }

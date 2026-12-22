@@ -13,6 +13,8 @@ import 'package:keepflow/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'settle.dart';
+
 void main() {
   sqfliteFfiInit();
 
@@ -322,13 +324,13 @@ void main() {
       final path = '${folder.path}/old.db';
       app = await open(path, upTo: 3);
       final p = Place.top(app.accounts.single.id);
-      await write(p, 'Written in Phase 3', ['Résumé', '[x] لکھا ہوا']);
+      await writingOld(app.repo.db, () => write(p, 'Written in Phase 3', ['Résumé', '[x] لکھا ہوا']));
       final before = {for (final t in AppRepository.backupTables) if (!const {'reminders', 'note_files', 'note_versions', 'activity'}.contains(t)) t: await app.repo.db.query(t)};
       await app.repo.db.close();
       app = await open(path);
       expect(await app.repo.db.getVersion(), AppDatabase.version);
       for (final t in before.keys) {
-        expect(await app.repo.db.query(t), before[t], reason: t);
+        expect(withoutLater(t, await app.repo.db.query(t)), withoutLater(t, before[t]!), reason: t);
       }
       expect(await found(home, 'resume لکھا'), ['Written in Phase 3']);
       await app.repo.restore(before);
@@ -355,8 +357,10 @@ void main() {
         final path = '${folder.path}/four_$orders.db';
         app = await open(path, upTo: orders ? 4 : 5);
         final p = Place.top(app.accounts.single.id);
-        await write(p, 'Note 10', ['Résumé']);
-        await write(p, 'Note 2');
+        await writingOld(app.repo.db, () async {
+          await write(p, 'Note 10', ['Résumé']);
+          await write(p, 'Note 2');
+        });
         final db = app.repo.db;
         if (!orders) {
           for (final r in await db.query('sqlite_master', where: "name LIKE 'note_keys%' OR name LIKE 'idx_notes_%ed'")) {

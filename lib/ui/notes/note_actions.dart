@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
 import '../../core/category_icons.dart';
 import '../../core/routing/app_router.dart';
@@ -13,6 +14,7 @@ import '../../state/note_writers.dart';
 import '../home/category_sheet.dart';
 import '../reminders/reminder_actions.dart';
 import '../widgets/common.dart';
+import 'file_actions.dart' show canSendFiles;
 
 /// The shortcuts of a note's actions, shown in their tooltips.
 abstract final class NoteKeys {
@@ -27,8 +29,11 @@ abstract final class NoteKeys {
   static const close = 'Esc';
 }
 
-void _undoable(BuildContext context, String message, Future<void> Function() undo) {
-  ScaffoldMessenger.of(context)
+void _undoable(BuildContext context, String message, Future<void> Function() undo) =>
+    showUndo(ScaffoldMessenger.of(context), message, undo);
+
+void showUndo(ScaffoldMessengerState messenger, String message, Future<void> Function() undo) {
+  messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
@@ -182,15 +187,100 @@ Future<Place?> pickPlace(BuildContext context, {required String title, required 
   );
 }
 
-/// The note's top category and everything in it: a note moves inside its top category only.
+/// Says what was moved, with Undo: a move to another top category can be taken back for some seconds only.
+void offerUndoMove(ScaffoldMessengerState messenger, String message, UndoMove undo) =>
+    showUndo(messenger, message, () async {
+      if (await undo()) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('It is too late to undo this. Move it back instead.')));
+    });
+
+/// Reminders for everyone stay behind when notes go to another top category: the person hears of it first.
+Future<bool> mayLeaveReminders(BuildContext context, int left) async {
+  if (left == 0) return true;
+  return confirm(
+    context,
+    title: 'Move without ${left == 1 ? 'a reminder' : '$left reminders'} for everyone?',
+    message:
+        'In another top category, it is shared with other people or with nobody. Your own reminders go with it. '
+        '${left == 1 ? 'The one' : 'Those'} set for everyone ${left == 1 ? 'is' : 'are'} deleted.',
+    confirmLabel: 'Move',
+  );
+}
+
+/// Into any place this person may write in, their other top categories too.
 Future<void> moveNote(BuildContext context, Note n) async {
   final app = context.read<AppController>();
-  final top = Place.top(n.accountId);
-  final places = [top, for (final c in app.tree.under(top)) Place.sub(c.accountId, c.id)];
-  final to = await pickPlace(context, title: 'Move to', places: places, current: app.nearest(n.place));
+  final messenger = ScaffoldMessenger.of(context);
+  final to = await pickPlace(
+    context,
+    title: 'Move to',
+    places: app.writablePlaces(first: n.accountId),
+    current: app.nearest(n.place),
+  );
   if (to == null || !context.mounted) return;
-  await app.moveNote(n, to);
-  if (context.mounted) toast(context, 'Moved to "${app.tree.name(to)}"');
+  final left = await app.remindersLeft(to, notes: [n.id]);
+  if (!context.mounted || !await mayLeaveReminders(context, left)) return;
+  try {
+    final undo = await app.moveNote(n, to);
+    offerUndoMove(messenger, 'Moved to "${app.tree.name(to)}"', undo);
+  } on MoveProblem catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(e.message)));
+  }
+}
+
+/// Copies of notes in any place this person may write in; from a category they can only look at, too.
+Future<void> copyNotesTo(BuildContext context, List<String> ids, {String? first, VoidCallback? chosen}) async {
+  final app = context.read<AppController>();
+  final messenger = ScaffoldMessenger.of(context);
+  final to = await pickPlace(
+    context,
+    title: ids.length == 1 ? 'Copy to' : 'Copy ${plural(ids.length, 'note')} to',
+    places: app.writablePlaces(first: first),
+  );
+  if (to == null) return;
+  chosen?.call();
+  final made = await app.copyNotes(ids, to);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          made.isEmpty
+              ? 'Nothing was copied'
+              : '${made.length == 1 ? 'Copied' : '${made.length} notes copied'} to "${app.tree.name(to)}"',
+        ),
+      ),
+    );
+}
+
+/// The note as plain text to another app; the clipboard where there is no share sheet to ask.
+Future<void> sendNote(BuildContext context, Note n) async {
+  final notes = context.read<AppController>().notes;
+  final blocks = await notes.blocks(n.id);
+  final text = noteToPlainText(n.title, blocks, await notes.files.ofNote(n.id));
+  if (!context.mounted) return;
+  if (text.trim().isEmpty) return toast(context, 'There are no words in this note to send');
+  if (canSendFiles) {
+    final box = context.findRenderObject();
+    final from = box is RenderBox && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: text,
+          subject: n.title.trim().isEmpty ? null : n.title.trim(),
+          sharePositionOrigin: from,
+          mailToFallbackEnabled: false,
+        ),
+      );
+      return;
+    } on Object catch (e) {
+      debugPrint('KeepFlow: nothing to share with here (${e.runtimeType})');
+    }
+  }
+  await Clipboard.setData(ClipboardData(text: text));
+  if (context.mounted) toast(context, 'Copied as plain text, to paste where you want it');
 }
 
 /// The note as Markdown or as plain text, on the clipboard.
@@ -212,6 +302,8 @@ Future<bool> showHistory(BuildContext context, Note n) async =>
 Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand = false}) async {
   final app = context.read<AppController>();
   final edit = app.tree.account(n.accountId)?.canEdit ?? false;
+  final writes = app.tree.tops.any((a) => a.canEdit);
+  final copy = (Icons.copy_all_outlined, 'Copy to', () => copyNotesTo(context, [n.id], first: n.accountId));
   final actions = <(IconData, String, Future<void> Function())>[
     if (edit && byHand && n.archivedAt == null && n.trashedAt == null) ...[
       (Icons.vertical_align_top_rounded, 'Move to top', () => app.noteToEdge(n, top: true)),
@@ -227,6 +319,7 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
     if (edit) ...[
       (Icons.palette_outlined, 'Colour', () => colourNote(context, n)),
       (Icons.drive_file_move_outline, 'Move to', () => moveNote(context, n)),
+      copy,
       (
         n.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
         n.archivedAt == null ? 'Archive' : 'Unarchive',
@@ -234,6 +327,8 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
       ),
       (Icons.delete_outline_rounded, 'Delete', () => trashNote(context, n)),
     ],
+    if (!edit && writes) copy,
+    (Icons.send_outlined, 'Send', () => sendNote(context, n)),
     (Icons.history_rounded, 'History', () => showHistory(context, n)),
     (Icons.code_rounded, 'Copy as Markdown', () => copyNoteAs(context, n, markdown: true)),
     (Icons.short_text_rounded, 'Copy as plain text', () => copyNoteAs(context, n, markdown: false)),
@@ -244,14 +339,18 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
     chosen = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (i, a) in actions.indexed)
-              ListTile(leading: Icon(a.$1), title: Text(a.$2), onTap: () => Navigator.of(ctx).pop(i)),
-            const SizedBox(height: 8),
-          ],
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final (i, a) in actions.indexed)
+                ListTile(leading: Icon(a.$1), title: Text(a.$2), onTap: () => Navigator.of(ctx).pop(i)),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );

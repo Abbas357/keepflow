@@ -197,6 +197,14 @@ class _NoteEditorState extends State<NoteEditor> {
   String? _shownLine;
   Timer? _shownLineTimer;
 
+  /// Lines another person has just changed, tinted for a moment.
+  Set<String> _tinted = const {};
+  Timer? _tintTimer;
+  int _synced = 0;
+
+  /// On its way to another top category: its files are still being copied.
+  bool _moving = false;
+
   bool _finding = false;
   bool _replacing = false;
 
@@ -247,7 +255,9 @@ class _NoteEditorState extends State<NoteEditor> {
   void initState() {
     super.initState();
     _arrivals = _app.arrivals;
+    _synced = _app.synced;
     _app.addListener(_onApp);
+    _app.openForMoves(_writeNow);
     _app.findAsked.addListener(_askFind);
     _life = AppLifecycleListener(
       onStateChange: (s) {
@@ -295,9 +305,12 @@ class _NoteEditorState extends State<NoteEditor> {
     _life.dispose();
     _hoverTimer?.cancel();
     _shownLineTimer?.cancel();
+    _tintTimer?.cancel();
     _hoverEntry?.remove();
-    // Left without closing: by the path, the browser's back, or another note opened in its place.
-    if (!_left) unawaited(_leave());
+    // Left without closing: by the path, the browser's back, or another note opened in its place. A move waits for
+    // what is still being written.
+    final leaving = _left ? _saving ?? Future<void>.value() : _leave();
+    unawaited(leaving.whenComplete(() => _app.closedForMoves(_writeNow)));
     _title.dispose();
     _findText.dispose();
     _byText.dispose();
@@ -347,6 +360,8 @@ class _NoteEditorState extends State<NoteEditor> {
     unawaited(_readReminders());
     unawaited(_readFiles());
     unawaited(_takeLost());
+    unawaited(_see());
+    unawaited(_readMoving());
     _findFromSearch();
     _showLine();
     if (!_readOnly) {
@@ -638,6 +653,12 @@ class _NoteEditorState extends State<NoteEditor> {
     unawaited(_app.settings.setNoteDraft(doc.id, all?.toJson()));
   }
 
+  /// Before a note goes to another top category: what is typed goes with it.
+  Future<void> _writeNow() async {
+    await _addingAll;
+    await _save();
+  }
+
   Future<void> _save() {
     _timer?.cancel();
     return _saving ??= _saveAll().whenComplete(() {
@@ -709,11 +730,51 @@ class _NoteEditorState extends State<NoteEditor> {
   // ------------------------------------------------------------------ sync
 
   void _onApp() {
-    if (_app.revision != _remindedAt) unawaited(_readReminders());
+    if (_app.revision != _remindedAt) {
+      unawaited(_readReminders());
+      unawaited(_readMoving());
+    }
     if (_app.revision != _attachedAt) unawaited(_readFiles());
     if (_app.arrivals == _arrivals) return;
     _arrivals = _app.arrivals;
     unawaited(_takeArrivals());
+  }
+
+  Future<void> _readMoving() async {
+    final moving = (await _app.notes.moves.moving()).contains(widget.noteId);
+    if (_alive && moving != _moving) setState(() => _moving = moving);
+  }
+
+  /// Open in front of this person, so what others changed in it is seen.
+  Future<void> _see() async {
+    if (_app.settings.userId.isNotEmpty && _note != null) await _app.sawNote(widget.noteId);
+  }
+
+  /// How each line looks to a reader, to tell which ones a change from elsewhere touched.
+  Map<String, (String, String?, String, bool)> _looks() => {
+    if (_doc case final doc?) ...{
+      NoteDoc.titleFocus: (doc.title, null, '', false),
+      for (final b in doc.blocks) b.id: (b.text, b.marks, b.kind, b.checked),
+    },
+  };
+
+  /// Tints what differs from [before], where another person may have written it.
+  void _tint(Map<String, (String, String?, String, bool)> before) {
+    final note = _note;
+    if (note == null || !(_app.tree.account(note.accountId)?.sharedLook ?? false)) return;
+    final now = _looks();
+    final changed = {
+      for (final e in now.entries)
+        if (before[e.key] != e.value) e.key,
+    };
+    // Words this person wrote on another device of theirs are no news. A tick does not say whose it is.
+    if (note.editedBy == _app.settings.userId) changed.removeWhere((id) => before[id]?.$1 != now[id]!.$1);
+    if (changed.isEmpty) return;
+    setState(() => _tinted = {..._tinted, ...changed});
+    _tintTimer?.cancel();
+    _tintTimer = Timer(const Duration(seconds: 3), () {
+      if (_alive) setState(() => _tinted = const {});
+    });
   }
 
   Future<void> _readReminders() async {
@@ -748,8 +809,18 @@ class _NoteEditorState extends State<NoteEditor> {
   Future<void> _takeArrivals() async {
     final doc = _doc;
     if (doc == null) return;
+    final synced = _app.synced != _synced;
+    _synced = _app.synced;
     final note = await _app.notes.note(doc.id);
-    if (note == null || !mounted) return;
+    if (!mounted) return;
+    // Moved to another top category, from here or from the list: it is another note now.
+    if (_app.movedTo.containsKey(doc.id)) {
+      _left = true;
+      _timer?.cancel();
+      widget.onClose();
+      return;
+    }
+    if (note == null) return;
     if (note.deletedAt != null || (note.trashedAt != null && _note?.trashedAt == null)) {
       _left = true;
       _timer?.cancel();
@@ -761,11 +832,21 @@ class _NoteEditorState extends State<NoteEditor> {
     if (!mounted) return;
     final place = _cursorPlace;
     _record();
+    final before = _looks();
     final merged = doc.merge(note, rows, focused: _focused);
     _merged();
     _note = note;
     _edited = note.editedAt;
     _apply(merged);
+    if (synced) {
+      _tint(before);
+      unawaited(_see());
+    }
+    if (!_readOnly && !(_app.tree.account(doc.accountId)?.canEdit ?? false)) {
+      // Made a viewer while it was open.
+      _app.closedForTicks(_tickFromCard);
+      setState(() => _readOnly = true);
+    }
     _keepCursorShown(place);
   }
 
@@ -790,11 +871,13 @@ class _NoteEditorState extends State<NoteEditor> {
     final doc = _doc;
     if (doc == null) return;
     _record();
+    final before = _looks();
     final m = doc.leave(id);
     _merged();
     if (m.any) {
       if (m.title) _title.text = doc.title;
       _syncFields();
+      if (_alive) _tint(before);
     }
   }
 
@@ -2203,7 +2286,18 @@ class _NoteEditorState extends State<NoteEditor> {
     final n = await _written();
     if (n == null || !mounted) return;
     await moveNote(context, n);
-    await _refresh();
+    // Into another top category it is a note of its own there, and this one closes (see _takeArrivals).
+    if (!_app.movedTo.containsKey(n.id)) await _refresh();
+  }
+
+  Future<void> _copyTo() async {
+    final n = await _written();
+    if (n != null && mounted) await copyNotesTo(context, [n.id], first: n.accountId);
+  }
+
+  Future<void> _send() async {
+    final n = await _written();
+    if (n != null && mounted) await sendNote(context, n);
   }
 
   Future<void> _archive() async {
@@ -2266,13 +2360,7 @@ class _NoteEditorState extends State<NoteEditor> {
   Future<void> _choosePlace() async {
     final doc = _doc;
     if (doc == null || doc.exists || !doc.isEmpty) return;
-    final places = [
-      for (final a in _app.tree.tops)
-        if (a.canEdit) ...[
-          Place.top(a.id),
-          for (final c in _app.tree.under(Place.top(a.id))) Place.sub(c.accountId, c.id),
-        ],
-    ];
+    final places = _app.writablePlaces();
     final here = doc.categoryId == null ? Place.top(doc.accountId) : Place.sub(doc.accountId, doc.categoryId!);
     final to = await pickPlace(context, title: 'Put the note in', places: places, current: here);
     if (to == null || !mounted || doc.exists || !doc.isEmpty) return;
@@ -2454,6 +2542,9 @@ class _NoteEditorState extends State<NoteEditor> {
                 note?.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
                 note?.archivedAt == null ? 'Archive' : 'Unarchive',
               ),
+            if (!trashed && _app.tree.tops.any((a) => a.canEdit))
+              (() => unawaited(_copyTo()), Icons.copy_all_outlined, 'Copy to'),
+            (() => unawaited(_send()), Icons.send_outlined, 'Send'),
             (() => unawaited(_history()), Icons.history_rounded, 'History${narrow ? '' : ' (${NoteKeys.history})'}'),
             (() => unawaited(_copyAs(markdown: true)), Icons.code_rounded, 'Copy as Markdown'),
             (() => unawaited(_copyAs(markdown: false)), Icons.short_text_rounded, 'Copy as plain text'),
@@ -2493,6 +2584,11 @@ class _NoteEditorState extends State<NoteEditor> {
             )
           else if (note?.archivedAt != null)
             _Banner(text: 'Archived', style: t.bodySmall),
+          if (_moving)
+            _Banner(
+              text: 'Moving: its files are still being copied. You can go on writing.',
+              style: t.bodySmall,
+            ),
         ],
       ),
     );
@@ -2677,6 +2773,7 @@ class _NoteEditorState extends State<NoteEditor> {
               onDragEnd: () => setState(() => _dropAt = null),
             );
       final drop = _dropAt;
+      final marked = chosen || _shownLine == b.id || _tinted.contains(b.id);
       lines.add(
         DragTarget<String>(
           key: ValueKey('drop ${b.id}'),
@@ -2688,8 +2785,8 @@ class _NoteEditorState extends State<NoteEditor> {
           onAcceptWithDetails: (d) => _drop(d.data),
           builder: (context, _, _) => Container(
             decoration: BoxDecoration(
-              color: chosen || _shownLine == b.id ? scheme.primary.withValues(alpha: 0.16) : null,
-              borderRadius: chosen || _shownLine == b.id ? BorderRadius.circular(6) : null,
+              color: marked ? scheme.primary.withValues(alpha: 0.16) : null,
+              borderRadius: marked ? BorderRadius.circular(6) : null,
               border: drop?.$1 == b.id
                   ? Border(
                       top: drop!.$2 ? BorderSide.none : BorderSide(color: scheme.primary, width: 2),
@@ -2744,7 +2841,13 @@ class _NoteEditorState extends State<NoteEditor> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    title,
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: _tinted.contains(NoteDoc.titleFocus) ? scheme.primary.withValues(alpha: 0.16) : null,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: title,
+                    ),
                     if (_canRemind && (_reminders[null]?.isNotEmpty ?? false))
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -2978,8 +3081,11 @@ class _NoteEditorState extends State<NoteEditor> {
     final account = _app.tree.account(doc.accountId);
     final note = _note;
     final shared = account?.sharedLook ?? false;
+    // What is typed and not written yet is this person's.
+    final by = !shared || note == null || (_doc?.peekSave()?.words ?? false) ? null : _app.nameOf(note.editedBy);
     final parts = [
-      if (edited != null) 'Edited ${Fmt.when(edited)}',
+      if (edited != null)
+        by == null ? 'Edited ${Fmt.when(edited)}' : 'Edited by ${by == 'You' ? 'you' : by}, ${Fmt.when(edited)}',
       if (_readOnly && note?.trashedAt == null) 'Read only',
     ];
     if (parts.isEmpty && !(shared && note != null)) return const SizedBox(height: 8);

@@ -10,6 +10,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/config/cloud_config.dart';
 import '../data/db/app_database.dart';
 import '../data/models/models.dart';
+import '../data/repositories/move_repository.dart';
+import '../data/repositories/note_repository.dart';
 import '../data/repositories/version_repository.dart';
 import '../state/app_controller.dart';
 import '../state/settings_controller.dart';
@@ -52,8 +54,12 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   /// as changed_at and has its own updated_at to page by (see 0002_notes.sql).
   static const _changeStamped = {'notes', 'note_blocks', 'reminders', 'note_files'};
 
-  /// Changes that tell no one: members are told by their invitation, and notices of note edits come with Phase 10.
-  static const _quiet = {'account_members', 'notes', 'note_blocks', 'reminders', 'note_files', 'note_versions', 'activity'};
+  /// Changes that tell no one: members are told by their invitation, and the others come with a change that tells.
+  static const _quiet = {'account_members', 'reminders', 'note_files', 'note_versions', 'activity'};
+
+  /// Someone who writes for an hour is one piece of news, not a hundred.
+  static const _tellAgainAfter = Duration(minutes: 10);
+  final _told = <String, DateTime>{};
 
   /// Columns that hold a moment without `_at` at the end of their name.
   static const _moments = {'at', 'snoozed_until'};
@@ -116,6 +122,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   bool _deleting = false;
   bool _showingArrivals = false;
   bool _again = false;
+  bool _leaving = false;
 
   Database get _db => app.repo.db;
   SupabaseClient get _client => Supabase.instance.client;
@@ -259,9 +266,14 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
+    // No Undo is left to wait for.
+    _leaving = true;
     try {
       await sync();
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _leaving = false;
+    }
     await _leave(settings.forgetCloudUser);
   }
 
@@ -334,6 +346,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     _uid = u?.id;
     _cloudLacks.clear();
     _held.clear();
+    _told.clear();
     if (u == null) {
       unawaited(_pushes.stop());
       _periodic?.cancel();
@@ -357,8 +370,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     if (signedIn && settings.notifyChanges) {
       await _pushes.start(
         // Android shows nothing for a push while the app is open.
-        onArrived: (title, body) {
-          unawaited(Notifier.show(title, body));
+        onArrived: (title, body, accountId) {
+          if (!settings.isMuted(accountId)) unawaited(Notifier.show(title, body));
           _schedule(Duration.zero);
         },
         onOpened: _openFromPush,
@@ -379,6 +392,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       await txn.rawUpdate('UPDATE accounts SET owner_id = ? WHERE owner_id = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE account_members SET user_id = ? WHERE user_id = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE notes SET created_by = ? WHERE created_by = ?', [u.id, old]);
+      await txn.rawUpdate('UPDATE notes SET edited_by = ? WHERE edited_by = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE reminders SET user_id = ? WHERE user_id = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE reminders SET created_by = ? WHERE created_by = ?', [u.id, old]);
       await txn.rawUpdate('UPDATE note_versions SET made_by = ? WHERE made_by = ?', [u.id, old]);
@@ -491,6 +505,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   /// [rows] as the cloud can take them now, and the ids of those that must wait for a column it lacks.
   (List<Map<String, Object?>>, Set<String>) _withoutLacking(String table, List<Map<String, Object?>> rows) {
     final defaults = AppDatabase.laterColumns[table] ?? const <String, String>{};
+    final loose = AppDatabase.looseColumns[table] ?? const <String>{};
     final now = DateTime.now();
     final lacks = {
       for (final c in defaults.keys)
@@ -500,7 +515,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     final send = <Map<String, Object?>>[];
     final held = <String>{};
     for (final r in rows) {
-      if (lacks.any((c) => r[c] != null && r[c] != defaults[c])) {
+      if (lacks.any((c) => !loose.contains(c) && r[c] != null && r[c] != defaults[c])) {
         held.add(r['id'] as String);
       } else {
         send.add({
@@ -538,23 +553,26 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     _running = true;
     status = SyncState.syncing;
     notifyListeners();
+    var arrived = false;
     try {
-      var arrived = false;
+      var rounds = 0;
       do {
         _again = false;
         arrived = await _dropStarter() || arrived;
         await _keepLosers();
         await _push();
         arrived = await _pull() || arrived;
+        // What a move left to send goes in a round of its own; a few are enough, and the next sync goes on.
+        if (await _settleMoves()) {
+          arrived = true;
+          if (++rounds < 4) _again = true;
+        }
       } while (_again);
       if (arrived) {
-        _showingArrivals = true;
-        try {
-          await app.syncArrived();
-        } finally {
-          _showingArrivals = false;
-        }
+        arrived = false;
+        await _showArrivals();
       }
+      await _syncMutes();
       await _refreshInvitations();
       status = SyncState.synced;
       lastSynced = DateTime.now();
@@ -569,14 +587,33 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       status = SyncState.offline;
       error = '$e';
     } finally {
+      // The connection went after some had come: the next sync would find nothing new, and they would not show.
+      if (arrived) {
+        try {
+          await _showArrivals();
+        } on Object catch (e) {
+          debugPrint('KeepFlow sync: what came could not be shown (${e.runtimeType})');
+        }
+      }
       _running = false;
       await _countPending();
       notifyListeners();
       if (status == SyncState.synced && signedIn && !_deleting) {
         unawaited(files?.online(fileCloud));
+        // A move just made waits for its Undo to pass.
+        if (await app.notes.moves.fresh()) _schedule(MoveRepository.undoFor);
       } else {
         files?.offline();
       }
+    }
+  }
+
+  Future<void> _showArrivals() async {
+    _showingArrivals = true;
+    try {
+      await app.syncArrived();
+    } finally {
+      _showingArrivals = false;
     }
   }
 
@@ -592,7 +629,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     final drop = cloud.isNotEmpty && untouched;
     await _db.transaction((txn) async {
       if (drop) {
-        await _applying(txn, () async {
+        await AppDatabase.quietly(txn, () async {
           for (final t in AppDatabase.syncedTables.reversed) {
             await txn.delete(t);
           }
@@ -606,6 +643,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _push() async {
     final changed = <String>{};
+    final notesIn = <String>{};
     _held.clear();
     for (final table in AppDatabase.syncedTables) {
       if (_lacks(table)) continue;
@@ -622,9 +660,24 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         if (queued.isEmpty) break;
         after = queued.last['seq'] as int;
 
-        final upserts = [
+        final changedIds = [
           for (final q in queued)
             if (q['op'] == 'upsert') q['row_id'] as String,
+        ];
+        final found = changedIds.isEmpty
+            ? const <Map<String, Object?>>[]
+            : table == 'note_versions'
+            ? await VersionRepository.rows(_db, changedIds)
+            : await _db.query(table, where: 'id IN (${_marks(changedIds.length)})', whereArgs: changedIds);
+        // Asked after the rows are read: a note moved meanwhile waits, and its rows from before the move are not sent.
+        final moving = await app.notes.moves.held();
+        final waiting = {
+          for (final r in found)
+            if (moving.has(table, r)) r['id']! as String,
+        };
+        final upserts = [
+          for (final r in found)
+            if (!waiting.contains(r['id'])) r,
         ];
         final deletes = [
           for (final q in queued)
@@ -634,11 +687,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         var held = const <String>{};
         var sent = const <String, (String, String)>{};
         if (upserts.isNotEmpty) {
-          final rows = table == 'note_versions'
-              ? await VersionRepository.rows(_db, upserts)
-              : await _db.query(table, where: 'id IN (${_marks(upserts.length)})', whereArgs: upserts);
           final owned = table == 'categories' ? const <String>{} : await _ownedAccounts();
-          final payload = [for (final r in rows) ?_toCloud(table, r, owned)];
+          final payload = [for (final r in upserts) ?_toCloud(table, r, owned)];
           final waits = await _upload(table, payload);
           if (waits == null) break;
           held = waits;
@@ -654,10 +704,12 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
             };
           }
           if (!_quiet.contains(table)) {
-            changed.addAll([
+            final told = [
               for (final r in payload)
                 if (!held.contains(r['id'])) (r['account_id'] ?? r['id']) as String,
-            ]);
+            ];
+            changed.addAll(told);
+            if (table.startsWith('note')) notesIn.addAll(told);
           }
         }
         // Categories are only soft-deleted in the cloud; people removed from one are really removed.
@@ -667,7 +719,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
         final seqs = [
           for (final q in queued)
-            if (!held.contains(q['row_id'])) q['seq'],
+            if (!held.contains(q['row_id']) && !waiting.contains(q['row_id'])) q['seq'],
         ];
         if (seqs.isNotEmpty) {
           await _db.delete('sync_outbox', where: 'seq IN (${_marks(seqs.length)})', whereArgs: seqs);
@@ -691,7 +743,154 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     }
-    await _tellOthers(changed);
+    await _tellOthers(changed, notesIn);
+  }
+
+  /// Finishes the moves to another top category that can be finished: the cloud is given the new notes and told that
+  /// the old ones are gone in one statement, so for everyone else a note goes from one place to the other at once.
+  /// Only when all that the new notes hold is there. True when there is something to send now.
+  Future<bool> _settleMoves() async {
+    final moves = app.notes.moves;
+    var more = false;
+    for (final batch in await moves.ready(now: _leaving)) {
+      moves.settling(batch, true);
+      try {
+        more = await _settle(batch) || more;
+      } finally {
+        moves.settling(batch, false);
+      }
+    }
+    return more;
+  }
+
+  Future<bool> _settle(String batch) async {
+    final moves = app.notes.moves;
+    final (olds, _) = await moves.notesOf(batch);
+    if (_lacks('notes') || _lacks('note_blocks')) return false;
+    final columns = await _columns('notes');
+    final theirs = <String, Map<String, Object?>>{};
+    for (var i = 0; i < olds.length; i += 100) {
+      final chunk = olds.sublist(i, i + 100 > olds.length ? olds.length : i + 100);
+      for (final r in await _client.from('notes').select().inFilter('id', chunk)) {
+        final row = _toLocal('notes', r, columns);
+        theirs[row['id']! as String] = row;
+      }
+    }
+    // What others wrote in the old notes since goes along, and goes up first.
+    final carried = await moves.carry(batch, theirs);
+    final (_, news) = await moves.notesOf(batch);
+    if (carried || await _waitsIn(news) || await _queued('categories', await moves.placesOf(batch))) {
+      moves.release(batch);
+      return true;
+    }
+
+    final ids = [...olds, ...news];
+    final seqs = <int>[];
+    final rows = <Map<String, Object?>>[];
+    for (var i = 0; i < ids.length; i += 400) {
+      final chunk = ids.sublist(i, i + 400 > ids.length ? ids.length : i + 400);
+      for (final q in await _db.query(
+        'sync_outbox',
+        columns: ['seq'],
+        where: "tbl = 'notes' AND row_id IN (${_marks(chunk.length)})",
+        whereArgs: chunk,
+      )) {
+        seqs.add(q['seq']! as int);
+      }
+      rows.addAll(await _db.query('notes', where: 'id IN (${_marks(chunk.length)})', whereArgs: chunk));
+    }
+    final payload = [
+      for (final r in rows)
+        _toCloud('notes', {
+          ...r,
+          if (r['deleted_at'] != null) ...{
+            'title': '',
+            // After every change the cloud has of it, whatever the clocks of the devices say.
+            'updated_at': _laterOf(r['updated_at']! as String, theirs[r['id']]?['updated_at'] as String?),
+          },
+        }, const {})!,
+    ];
+    for (var tries = 0; ; tries++) {
+      final (send, held) = _withoutLacking('notes', payload);
+      if (held.isNotEmpty) return false;
+      try {
+        await _client.from('notes').upsert(send);
+        break;
+      } on PostgrestException catch (e) {
+        if (tries < AppDatabase.laterColumns['notes']!.length && _lacksColumn('notes', e)) continue;
+        if (!_rejectCodes.contains(e.code)) rethrow;
+        // They may not write in one of the two any more, or the cloud will not take the note: it stays where it was.
+        debugPrint('KeepFlow sync: a move was refused by the cloud: ${e.message}');
+        await _movesBack(only: batch);
+        return true;
+      }
+    }
+    await _db.transaction((txn) async {
+      for (var i = 0; i < seqs.length; i += 400) {
+        final chunk = seqs.sublist(i, i + 400 > seqs.length ? seqs.length : i + 400);
+        // Changed again meanwhile, a row has a new number and goes up again.
+        await txn.delete('sync_outbox', where: 'seq IN (${_marks(chunk.length)})', whereArgs: chunk);
+      }
+      await AppDatabase.quietly(txn, () async {
+        for (final r in payload) {
+          if (r['deleted_at'] == null) continue;
+          await txn.update('notes', {'updated_at': r['updated_at']}, where: 'id = ?', whereArgs: [r['id']]);
+        }
+      });
+    });
+    await moves.finish(batch);
+    // Both lists of notes change for the others here too: the emptied rows go up now.
+    return true;
+  }
+
+  static String _laterOf(String mine, String? theirs) =>
+      theirs == null || DateTime.parse(mine).isAfter(DateTime.parse(theirs)) ? mine : stampAfter(theirs);
+
+  /// Whether lines or files of [notes] are still to go up.
+  Future<bool> _waitsIn(List<String> notes) async {
+    for (final table in ['note_blocks', 'note_files']) {
+      if (_lacks(table)) continue;
+      for (var i = 0; i < notes.length; i += 400) {
+        final chunk = notes.sublist(i, i + 400 > notes.length ? notes.length : i + 400);
+        final n = await _count(
+          '''SELECT COUNT(*) FROM sync_outbox o JOIN $table t ON t.id = o.row_id
+             WHERE o.tbl = ? AND t.note_id IN (${_marks(chunk.length)})''',
+          [table, ...chunk],
+        );
+        if (n > 0) return true;
+      }
+    }
+    return false;
+  }
+
+  Future<bool> _queued(String table, List<String> ids) async {
+    for (var i = 0; i < ids.length; i += 400) {
+      final chunk = ids.sublist(i, i + 400 > ids.length ? ids.length : i + 400);
+      final n = await _count('SELECT COUNT(*) FROM sync_outbox WHERE tbl = ? AND row_id IN (${_marks(chunk.length)})', [
+        table,
+        ...chunk,
+      ]);
+      if (n > 0) return true;
+    }
+    return false;
+  }
+
+  /// Moves that cannot be finished go back, before what they wrote leaves this device with its category.
+  Future<bool> _movesBack({Set<String> shut = const {}, String? only}) async {
+    final theirs = <String, Map<String, Object?>>{};
+    for (final MapEntry(key: table, value: ids) in (await app.notes.moves.leaving(shut: shut, only: only)).entries) {
+      final columns = await _columns(table);
+      for (var i = 0; i < ids.length; i += 100) {
+        final chunk = ids.sublist(i, i + 100 > ids.length ? ids.length : i + 100);
+        for (final r in await _client.from(table).select().inFilter('id', chunk)) {
+          theirs[r['id'] as String] = _toLocal(table, r, columns);
+        }
+      }
+    }
+    final back = await app.notes.moves.takeBack(shut: shut, only: only, theirs: theirs);
+    if (back.isEmpty) return false;
+    await app.movesTakenBack(back);
+    return true;
   }
 
   /// Tables whose rows hold words that two devices can both change.
@@ -706,6 +905,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     final accounts = <String, String>{};
     final mineOnly = <String, bool>{};
     final goneNotes = <String, bool>{};
+    final moved = await app.notes.moves.standIns();
     for (final table in _keepsLosers) {
       if (_lacks(table)) continue;
       final bases = {
@@ -737,16 +937,22 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           final mine = (await _db.query(table, where: 'id = ?', whereArgs: [id])).firstOrNull;
           if (mine == null) continue;
           // Seen now: a sync that stops halfway does not keep the same words twice.
-          await _db.update(
+          Future<void> seen() => _db.update(
             'sync_outbox',
             {'base': stamp, 'base_text': theirs[table == 'notes' ? 'title' : 'text']},
             where: 'tbl = ? AND row_id = ?',
             whereArgs: [table, id],
           );
-          final iWin = !DateTime.parse(mine['updated_at'] as String).isBefore(DateTime.parse(stamp));
+          final old = (table == 'notes' ? id : mine['note_id']) as String;
+          // On its way to another top category: the note there keeps the words. An Undo compares the title again.
+          final away = moved[old];
+          final leaves = table == 'notes' && away != null;
+          if (!leaves) await seen();
+          final since = leaves ? away.stamp : mine['updated_at'] as String;
+          final iWin = !DateTime.parse(since).isBefore(DateTime.parse(stamp));
           final loser = iWin ? theirs : mine;
-          if (loser['deleted_at'] != null) continue;
-          final note = (table == 'notes' ? id : mine['note_id']) as String;
+          if (loser['deleted_at'] != null && !(leaves && !iWin)) continue;
+          final note = away?.id ?? old;
           // A note gone for good keeps nothing, and nothing new is kept for it.
           final gone = goneNotes[note] ??=
               (await _db.query('notes', columns: ['deleted_at'], where: 'id = ?', whereArgs: [note]))
@@ -757,13 +963,15 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           final words = (loser[table == 'notes' ? 'title' : 'text'] as String?) ?? '';
           if (words.isEmpty || words == started) continue;
           if (table == 'notes') {
-            if (mine['title'] == theirs['title'] || mine['deleted_at'] != null || theirs['deleted_at'] != null) continue;
+            if (mine['title'] == theirs['title'] || theirs['deleted_at'] != null) continue;
+            if (mine['deleted_at'] != null && !leaves) continue;
+            if (leaves) await seen();
             if (iWin) titles[note] = words;
           } else {
             if (mine['text'] == theirs['text'] && mine['deleted_at'] == null && theirs['deleted_at'] == null) continue;
-            (swaps[note] ??= {})[id] = iWin ? VersionLine.of(Block.fromRow(theirs)) : VersionLine.of(Block.fromRow(mine));
+            (swaps[note] ??= {})[moved[id]?.id ?? id] = iWin ? VersionLine.of(Block.fromRow(theirs)) : VersionLine.of(Block.fromRow(mine));
           }
-          accounts[note] = mine['account_id'] as String;
+          accounts[note] = away?.account ?? mine['account_id'] as String;
           mineOnly[note] = (mineOnly[note] ?? true) && !iWin;
         }
       }
@@ -859,10 +1067,20 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       visible = await _pullMembers();
       arrived = true;
     }
-    await _db.transaction((txn) => _applying(txn, () => _fixRoles(txn)));
+    await _db.transaction((txn) => AppDatabase.quietly(txn, () => _fixRoles(txn)));
+    arrived = await _movesBack(shut: await _shut(visible)) || arrived;
     arrived = await _dropLost(visible) || arrived;
     return arrived;
   }
+
+  /// Top categories this person may not write in, or does not see any more. Their own are not among them: not a new
+  /// one, and not one they deleted, out of which a move still goes on.
+  Future<Set<String>> _shut(Set<String> visible) async => {
+    for (final r in await _db.query('accounts', columns: ['id', 'role', 'deleted_at']))
+      if (r['role'] == AccountRole.viewer.name ||
+          r['role'] != AccountRole.owner.name && (r['deleted_at'] != null || !visible.contains(r['id'])))
+        r['id']! as String,
+  };
 
   Future<void> _pullAccounts(Set<String> ids) async {
     final list = ids.toList();
@@ -890,7 +1108,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         }
         if (rows.isEmpty) break;
         await _db.transaction(
-          (txn) => _applying(txn, () async {
+          (txn) => AppDatabase.quietly(txn, () async {
             for (final r in rows) {
               await _write(txn, table, _toLocal(table, r, columns));
             }
@@ -900,6 +1118,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         if (rows.length < _pageOf(table)) break;
       }
     }
+    // All of it is new to this device, so none of it is news.
+    await NoteRepository.seeAll(_db, list);
   }
 
   /// Accounts this user can no longer see (removed, or left) leave this device too.
@@ -911,7 +1131,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     if (lost.isEmpty) return false;
     final marks = _marks(lost.length);
     await _db.transaction(
-      (txn) => _applying(txn, () async {
+      (txn) => AppDatabase.quietly(txn, () async {
         for (final t in AppDatabase.syncedTables.reversed) {
           if (t == 'accounts') continue;
           await txn.delete(t, where: 'account_id IN ($marks)', whereArgs: lost);
@@ -953,7 +1173,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
       final waiting = await _waiting(table);
       await _db.transaction((txn) async {
-        await _applying(txn, () async {
+        await AppDatabase.quietly(txn, () async {
           // A category not on this device yet comes down whole (see _pullAccounts), older rows and all.
           final here = {
             for (final r in await txn.query('accounts', columns: ['id'])) r['id'] as String,
@@ -983,7 +1203,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     final accounts = {for (final r in rows) r['account_id'] as String};
 
     await _db.transaction((txn) async {
-      await _applying(txn, () async {
+      await AppDatabase.quietly(txn, () async {
         final known = {
           for (final r in await txn.query('accounts', columns: ['id'])) r['id'] as String,
         };
@@ -1061,6 +1281,10 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       return true;
     }
     final old = existing.first;
+    // A cloud without the column does not say who: not the one who edited before them.
+    if (table == 'notes' && !row.containsKey('edited_by') && row['edited_at'] != old['edited_at']) {
+      row = {...row, 'edited_by': ''};
+    }
     if (row.entries.every((e) => old[e.key] == e.value)) return false;
     // Gone for good elsewhere: its versions go here too, as the cloud's own copies do (0006_history.sql).
     if (table == 'notes' && row['deleted_at'] != null && old['deleted_at'] == null) {
@@ -1131,21 +1355,28 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   int get unread => invitations.length;
 
-  /// The others in a shared category hear of the change by push. A failure only costs the push: the change is in.
-  Future<void> _tellOthers(Set<String> accountIds) async {
-    if (accountIds.isEmpty) return;
-    final ids = accountIds.toList();
+  /// The others in a shared category hear of the change by push, at most once in [_tellAgainAfter] for one category.
+  /// Only the ids of the top categories go out, those where a note was changed marked: never a title nor a word. A
+  /// failure only costs the push: the change is in.
+  Future<void> _tellOthers(Set<String> accountIds, Set<String> notesIn) async {
+    final now = DateTime.now();
+    _told.removeWhere((_, at) => now.difference(at) >= _tellAgainAfter);
+    final ids = accountIds.where((id) => !_told.containsKey(id)).toList();
+    if (ids.isEmpty) return;
     final shared = await _db.rawQuery(
       '''SELECT DISTINCT account_id FROM account_members
          WHERE account_id IN (${_marks(ids.length)}) AND user_id != ? AND status = ?''',
       [...ids, _uid, MemberStatus.active.name],
     );
     if (shared.isEmpty) return;
+    final tell = [for (final r in shared) r['account_id']! as String];
+    _told.addAll({for (final id in tell) id: now});
     try {
       await _client.functions.invoke(
         'notify-changes',
         body: {
-          'account_ids': [for (final r in shared) r['account_id']],
+          'account_ids': tell,
+          'note_account_ids': [for (final id in tell) if (notesIn.contains(id)) id],
         },
       );
     } catch (e) {
@@ -1153,18 +1384,73 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Runs [work] with the outbox triggers off, for rows from the cloud.
-  static Future<void> _applying(Transaction txn, Future<void> Function() work) async {
-    await _setMeta(txn, 'applying', '1');
-    await work();
-    await txn.delete('sync_meta', where: 'key = ?', whereArgs: ['applying']);
+  /// Out of a category someone shared with this person. What was changed here and not sent yet goes up first.
+  Future<void> leaveCategory(String accountId) async {
+    final me = _uid;
+    if (me == null) return;
+    // No Undo of a move is left to wait for.
+    _leaving = true;
+    try {
+      await sync();
+    } finally {
+      _leaving = false;
+    }
+    if (status != SyncState.synced || await _unsentIn(accountId)) {
+      throw StateError('Not everything has been sent yet');
+    }
+    await _client.from('account_members').delete().eq('account_id', accountId).eq('user_id', me);
+    await sync();
+  }
+
+  /// Whether something of a top category is only on this device. A table the cloud lacks does not count: its rows
+  /// could wait for ever.
+  Future<bool> _unsentIn(String accountId) async {
+    for (final table in AppDatabase.syncedTables) {
+      if (table == 'accounts' || table == 'account_members' || _lacks(table)) continue;
+      final n = await _count(
+        '''SELECT COUNT(*) FROM sync_outbox o JOIN $table t ON t.id = o.row_id
+           WHERE o.tbl = ? AND t.account_id = ?''',
+        [table, accountId],
+      );
+      if (n > 0) return true;
+    }
+    return await _count('SELECT COUNT(*) FROM moves WHERE from_account = ?1 OR to_account = ?1', [accountId]) > 0;
+  }
+
+  /// Notices off or on for one top category, for this person on all their devices.
+  Future<void> setMuted(String accountId, bool muted) async {
+    await settings.setMuted(accountId, muted);
+    if (signedIn) _schedule(const Duration(seconds: 1));
+  }
+
+  static const _mutes = 'notice_mutes';
+
+  /// The cloud sends the pushes, so it must know: what was chosen here goes up, then what was chosen elsewhere comes
+  /// down. Without its table (0007_together.sql) the choice holds only while this app is open.
+  Future<void> _syncMutes() async {
+    if (_lacks(_mutes)) return;
+    try {
+      final unsent = settings.unsentMutes;
+      // One at a time: a category left since they chose is refused, and must not take the others with it.
+      for (final id in unsent) {
+        try {
+          await _client.from(_mutes).upsert({'user_id': _uid, 'account_id': id, 'muted': settings.isMuted(id)});
+        } on PostgrestException catch (e) {
+          if (_waitsForCloud(_mutes, e) || !_rejectCodes.contains(e.code)) rethrow;
+        }
+      }
+      final rows = await _client.from(_mutes).select('account_id').eq('muted', true);
+      await settings.mutesSynced(unsent, {for (final r in rows) r['account_id'] as String});
+    } on PostgrestException catch (e) {
+      _waitsForCloud(_mutes, e);
+    }
   }
 
   Future<void> _wipeLocal() async {
     await settings.clearSearches();
     await _db.transaction((txn) async {
-      await _applying(txn, () async {
-        for (final t in AppDatabase.syncedTables.reversed) {
+      await AppDatabase.quietly(txn, () async {
+        for (final t in [...AppDatabase.ownTables, ...AppDatabase.syncedTables.reversed]) {
           await txn.delete(t);
         }
       });

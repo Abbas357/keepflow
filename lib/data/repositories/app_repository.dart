@@ -1,7 +1,10 @@
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
+import '../db/app_database.dart';
 import '../models/models.dart';
+import 'move_repository.dart';
+import 'note_repository.dart';
 import 'version_repository.dart';
 
 /// A random id until the person signs in, when it becomes their Supabase user id.
@@ -178,6 +181,35 @@ class AppRepository {
     return rows.map(AccountMember.fromRow).toList();
   }
 
+  /// The people of every category who are in it now.
+  Future<List<AccountMember>> allMembers() async => [
+    for (final r in await db.query('account_members', where: 'status = ?', whereArgs: [MemberStatus.active.name]))
+      AccountMember.fromRow(r),
+  ];
+
+  /// Notes and sub-categories of [accounts] that sit in a category gone for good before [since] go directly into
+  /// their top category. True when there were some.
+  Future<bool> bringHome(List<String> accounts, DateTime since) async {
+    if (accounts.isEmpty) return false;
+    final now = isoNow();
+    final marks = List.filled(accounts.length, '?').join(', ');
+    final gone = 'account_id IN ($marks) AND deleted_at IS NULL';
+    // One that is moving to another top category is gone on this device only, until the cloud has the move.
+    const before =
+        "(SELECT id FROM categories WHERE deleted_at < ? AND id NOT IN (SELECT old_id FROM moves WHERE kind = 'category'))";
+    return db.transaction((txn) async {
+      final notes = await txn.rawUpdate(
+        'UPDATE notes SET category_id = NULL, updated_at = ${NoteRepository.bump} WHERE $gone AND category_id IN $before',
+        [now, now, ...accounts, toIso(since)],
+      );
+      final categories = await txn.rawUpdate(
+        'UPDATE categories SET parent_id = NULL, updated_at = ? WHERE $gone AND parent_id IN $before',
+        [now, ...accounts, toIso(since)],
+      );
+      return notes + categories > 0;
+    });
+  }
+
   Future<void> inviteByEmail({
     required String accountId,
     required String email,
@@ -264,13 +296,19 @@ class AppRepository {
   /// Rows of these are judged by their stamp in the cloud (0002_notes.sql), so restored ones are stamped now and win.
   static const _stampedTables = {'notes', 'note_blocks', 'reminders', 'note_files'};
 
+  /// Files still to be copied for a move, and from where: an extra in a backup made meanwhile, or the note there
+  /// would never get them.
+  static const _copies = 'file_copies';
+
   Future<Map<String, List<Map<String, Object?>>>> dump() async => {
     for (final t in backupTables) t: t == 'note_versions' ? await VersionRepository.rows(db) : await db.query(t),
+    if (await db.query(_copies, where: 'path IS NOT NULL') case final rows when rows.isNotEmpty) _copies: rows,
   };
 
   Future<void> restore(Map<String, List<Map<String, Object?>>> data) async {
     await db.transaction((txn) async {
-      for (final t in backupTables.reversed) {
+      // Not file_copies: a file the backup knows may still be waiting for its bytes here.
+      for (final t in ['moves', 'note_seen', ...backupTables.reversed]) {
         await txn.delete(t);
       }
       for (final t in backupTables) {
@@ -288,6 +326,17 @@ class AppRepository {
         }
         await batch.commit(noResult: true);
       }
+      for (final row in data[_copies] ?? const <Map<String, Object?>>[]) {
+        await txn.insert(_copies, {
+          for (final c in ['file_id', 'from_id', 'path']) c: row[c],
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      // A backup made in the middle of a move holds the note's words in the place it was leaving too.
+      await MoveRepository.clearLeft(txn, 'deleted_at IS NOT NULL', const []);
+      // Who opened what is not in a backup: nothing in it is news.
+      await NoteRepository.seeAll(txn, [
+        for (final r in await txn.query('accounts', columns: ['id'])) r['id']! as String,
+      ]);
     });
   }
 
@@ -304,7 +353,7 @@ class AppRepository {
 
   Future<void> wipe() async {
     await db.transaction((txn) async {
-      for (final t in backupTables.reversed) {
+      for (final t in [...AppDatabase.ownTables, ...backupTables.reversed]) {
         await txn.delete(t);
       }
       await txn.delete('sync_outbox');

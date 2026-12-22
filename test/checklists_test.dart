@@ -10,6 +10,8 @@ import 'package:keepflow/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'settle.dart';
+
 void main() {
   sqfliteFfiInit();
 
@@ -338,7 +340,7 @@ void main() {
       final d = NoteDoc.fresh(id: AppRepository.newId(), accountId: place.accountId!, newId: AppRepository.newId)
         ..setTitle('Written in Phase 2');
       d.paste(0, 0, 0, 'first\n[] not an item\nلکھا ہوا');
-      await app.saveDoc(d.takeSave()!);
+      await writingOld(app.repo.db, () => app.saveDoc(d.takeSave()!));
       final before = {for (final t in AppRepository.backupTables) if (!const {'reminders', 'note_files', 'note_versions', 'activity'}.contains(t)) t: await app.repo.db.query(t)};
       await app.repo.db.close();
 
@@ -349,7 +351,7 @@ void main() {
         final now = await db.query(t);
         if (t == 'notes') {
           expect(now.single['checked_mode'], CheckedMode.stay);
-          expect({...now.single}..remove('checked_mode'), before[t]!.single);
+          expect({...now.single}..remove('checked_mode')..remove('edited_by'), before[t]!.single);
         } else {
           expect(now, before[t], reason: t);
         }

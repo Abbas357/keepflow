@@ -29,7 +29,10 @@ class TileData {
   /// Its notes and those of everything under it.
   final int notes;
 
-  const TileData(this.place, this.name, this.icon, this.color, {this.shared = false, this.notes = 0});
+  /// Of those, how many others changed since this person last had them open.
+  final int news;
+
+  const TileData(this.place, this.name, this.icon, this.color, {this.shared = false, this.notes = 0, this.news = 0});
 }
 
 /// The tiles of one place, like the apps on a phone's screen: a fixed size, as many across as fit, four at least.
@@ -207,6 +210,7 @@ class _TileCellState extends State<_TileCell> {
         widget.tile.name,
         if (widget.tile.shared) 'shared',
         if (widget.tile.notes > 0) plural(widget.tile.notes, 'note'),
+        if (widget.tile.news > 0) '${widget.tile.news} changed by others',
       ].join(', '),
       onLongPressHint: 'Options',
       excludeSemantics: true,
@@ -279,6 +283,7 @@ class _TileFace extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (tile.news > 0) const Positioned(left: -4, top: -4, child: NewsDot(size: 14)),
                   if (tile.shared)
                     Positioned(
                       right: -4,
@@ -362,11 +367,13 @@ Future<void> showTileMenu(BuildContext context, Place p, {Offset? at}) async {
   final actions = _actionsFor(context, p);
   if (actions.isEmpty) return;
   final name = context.read<AppController>().tree.name(p);
+  // Only an owner invites; the others see who has it, and may leave.
+  final owns = context.read<AppController>().canManage(p.accountId!);
   (IconData, String) look(_TileAction a) => switch (a) {
     _TileAction.rename => (Icons.edit_outlined, 'Rename'),
     _TileAction.look => (Icons.palette_outlined, 'Icon and colour'),
     _TileAction.move => (Icons.drive_file_move_outline, 'Move to'),
-    _TileAction.share => (Icons.group_add_outlined, 'Share'),
+    _TileAction.share => owns ? (Icons.group_add_outlined, 'Share') : (Icons.group_outlined, 'People'),
     _TileAction.details => (Icons.info_outline_rounded, 'Details'),
     _TileAction.delete => (Icons.delete_outline_rounded, 'Delete'),
   };

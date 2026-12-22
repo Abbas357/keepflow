@@ -128,6 +128,60 @@ void main() {
     expect(location(tester), Routes.category(top.id));
   });
 
+  testWidgets('a viewer finds nothing that would fail in All notes, the Archive, the Trash or a card\'s menu', (tester) async {
+    final app = await open(tester, at: Routes.notes);
+    final top = app.accounts.single;
+    final card = find.text('Agenda');
+    expect(card, findsOneWidget);
+    // There is nowhere to write yet, so nothing to write with.
+    expect(find.text('Take a note'), findsNothing);
+    // With no category of their own, there is nowhere to copy to either.
+    const never = ['Copy to', 'Pin', 'Colour', 'Move to', 'Archive', 'Delete', 'Restore', 'Unarchive', 'Delete for ever', 'Select'];
+    Future<void> menu({required List<String> has}) async {
+      await tester.tap(card, buttons: kSecondaryButton);
+      await settle(tester);
+      Finder item(String a) => find.descendant(of: find.byWidgetPredicate((w) => w is PopupMenuItem), matching: find.text(a));
+      for (final a in has) {
+        expect(item(a), findsOneWidget, reason: a);
+      }
+      for (final a in never) {
+        expect(item(a), findsNothing, reason: a);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+    }
+
+    await menu(has: ['Send', 'History', 'Reminders']);
+
+    Future<void> set(String column) async {
+      await tester.runAsync(() async {
+        await app.repo.db.update('notes', {'archived_at': null, 'trashed_at': null, column: isoNow()});
+        await app.reload();
+      });
+    }
+
+    final router = GoRouter.of(tester.element(find.byType(Navigator).first));
+    await set('archived_at');
+    router.go(Routes.archive);
+    await settle(tester);
+    expect(card, findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(tester);
+    expect(find.textContaining('selected'), findsNothing);
+
+    await set('trashed_at');
+    router.go(Routes.trash);
+    await settle(tester);
+    for (final a in ['Restore', 'Delete for ever', 'Empty trash', 'Empty Trash']) {
+      expect(find.text(a), findsNothing, reason: a);
+      expect(find.byTooltip(a), findsNothing, reason: a);
+    }
+    expect(tester.takeException(), isNull);
+    expect(top.canEdit, isFalse);
+  });
+
   testWidgets('an address to a category that is gone opens the nearest one above it', (tester) async {
     final app = await open(tester, at: '/c/nowhere/nothing');
     expect(location(tester), Routes.home);
