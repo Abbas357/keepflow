@@ -203,12 +203,12 @@ Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) 
   if (context.mounted) toast(context, markdown ? 'Copied as Markdown' : 'Copied as plain text');
 }
 
-/// Pin, colour, move, archive and delete, from a card's menu, and its reminders and copying it, which a viewer has too. [byHand]:
-/// the list is in the order by hand, so the note can go to its top or bottom, across the pages.
 /// What the note said before, with a way back to it, as a page of its own. True when a version was put back.
 Future<bool> showHistory(BuildContext context, Note n) async =>
     await context.push<bool>(Routes.history(n.id)) ?? false;
 
+/// Pin, colour, move, archive and delete, from a card's menu, and its reminders, its history and copying it, which a
+/// viewer has too. [byHand]: the list is in the order by hand, so the note can go to its top or bottom, across the pages.
 Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand = false}) async {
   final app = context.read<AppController>();
   final edit = app.tree.account(n.accountId)?.canEdit ?? false;
