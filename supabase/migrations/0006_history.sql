@@ -11,6 +11,8 @@
 --     It holds ids and a verb, never a title and never a note's words. It is written once too.
 --   * made_by is the person signed in, whatever the device sent. An empty made_by is kept: the
 --     device did not know whose words they were (a version kept after a conflict).
+--   * A note gone for good takes its versions with it: their words are blanked when the note's
+--     are, and a version that arrives for such a note afterwards is blanked as it comes in.
 --   * Both are read by every member of the top category and written by owners and editors.
 --   * A version or an entry is in the same top category as its note or its sub-category.
 
@@ -97,14 +99,23 @@ create trigger activity_same_account
 
 -- A row is written once, by the person signed in. After that only deleted_at can be set, and
 -- setting it takes a version's words with it. An upload of an old copy changes nothing.
+-- security definer: it reads the note whoever writes. A viewer never gets this far: the policies
+-- below stop the write first.
 create or replace function public.keep_history()
-returns trigger language plpgsql set search_path = '' as $$
+returns trigger language plpgsql security definer set search_path = '' as $$
 declare
   gone timestamptz;
 begin
   if tg_op = 'INSERT' then
     if new.made_by <> '' and auth.uid() is not null then
       new.made_by := auth.uid()::text;
+    end if;
+    if tg_table_name = 'note_versions' and (new.deleted_at is not null or exists (
+      select 1 from public.notes n where n.id = new.note_id and n.deleted_at is not null
+    )) then
+      new.title := '';
+      new.content := '';
+      new.deleted_at := coalesce(new.deleted_at, now());
     end if;
     return new;
   end if;
@@ -127,6 +138,23 @@ drop trigger if exists activity_keep on public.activity;
 create trigger activity_keep
   before insert or update on public.activity
   for each row execute function public.keep_history();
+
+-- A note gone for good (0002_notes.sql blanks its words and sets deleted_at) takes its versions
+-- with it, whichever device still held some.
+create or replace function public.purge_versions()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.deleted_at is not null then
+    update public.note_versions set deleted_at = new.deleted_at
+    where note_id = new.id and deleted_at is null;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists notes_purge_versions on public.notes;
+create trigger notes_purge_versions
+  after insert or update of deleted_at on public.notes
+  for each row execute function public.purge_versions();
 
 -- After keep_history (triggers run in the order of their names), so the stamp is the last word.
 drop trigger if exists note_versions_touch on public.note_versions;
@@ -170,7 +198,8 @@ create policy "editors change activity" on public.activity
 revoke execute on function
   public.check_version_note(),
   public.check_activity_place(),
-  public.keep_history()
+  public.keep_history(),
+  public.purge_versions()
 from public, anon, authenticated;
 
 -- ------------------------------------------------------------------ realtime

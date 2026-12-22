@@ -473,9 +473,10 @@ class _VersionView extends StatelessWidget {
         _VersionLine(
           line: l,
           change: c.change,
-          span: c.change == Change.changed
+          span: c.words.isNotEmpty
               ? (base) => runs(c.words, base)
               : (base) => markedSpan(MarkedText.parse(l.text, l.marks), base, link: scheme.primary),
+          since: c.since,
           number: numbers[k],
           direction: direction,
           file: kept[l.file],
@@ -618,6 +619,9 @@ class _VersionLine extends StatelessWidget {
   final VersionLine line;
   final Change change;
   final TextSpan Function(TextStyle? base) span;
+
+  /// What else differs in the note now: a tick, the kind of line, its depth or its style.
+  final String since;
   final int number;
   final TextDirection direction;
 
@@ -629,6 +633,7 @@ class _VersionLine extends StatelessWidget {
     required this.line,
     required this.change,
     required this.span,
+    this.since = '',
     required this.number,
     required this.direction,
     required this.file,
@@ -706,6 +711,16 @@ class _VersionLine extends StatelessWidget {
             SizedBox(width: 28.0 * depth),
             if (lead != null) ...[lead, const SizedBox(width: 10)],
             Expanded(child: content),
+            if (since.isNotEmpty)
+              Container(
+                margin: const EdgeInsetsDirectional.only(start: 10, top: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  border: Border.all(color: tone.hairline),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(since, style: t.labelSmall?.copyWith(color: tone.muted)),
+              ),
           ],
         ),
       ),

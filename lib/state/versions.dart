@@ -204,14 +204,16 @@ class WordRun {
 }
 
 /// One line of the comparison. [was] is the version's line and [now] the note's: an added line has no [was], a
-/// removed one no [now]. [words] are the runs of a changed line, in reading order.
+/// removed one no [now]. [words] are the runs of a line whose words changed, in reading order. [since] says what
+/// else differs now, in a few words: a tick, the kind of line, its depth or its style.
 class LineChange {
   final Change change;
   final VersionLine? was;
   final VersionLine? now;
   final List<WordRun> words;
+  final String since;
 
-  const LineChange(this.change, {this.was, this.now, this.words = const []});
+  const LineChange(this.change, {this.was, this.now, this.words = const [], this.since = ''});
 }
 
 /// Lists longer than this are not compared letter by letter: the whole of each side shows as changed.
@@ -345,6 +347,18 @@ List<LineChange> lineChanges(List<VersionLine> was, List<VersionLine> now) {
   return out;
 }
 
-LineChange _changed(VersionLine was, VersionLine now) => was.text == now.text
-    ? LineChange(Change.same, was: was, now: now)
-    : LineChange(Change.changed, was: was, now: now, words: wordChanges(was.text, now.text));
+LineChange _changed(VersionLine was, VersionLine now) {
+  final since = was.kind != now.kind
+      ? 'another kind of line now'
+      : was.checked != now.checked
+      ? (now.checked ? 'ticked since' : 'unticked since')
+      : was.indent != now.indent
+      ? (now.indent > was.indent ? 'further in now' : 'further out now')
+      : was.marks != now.marks && was.text == now.text
+      ? 'styled differently now'
+      : '';
+  if (was.text == now.text) {
+    return LineChange(since.isEmpty ? Change.same : Change.changed, was: was, now: now, since: since);
+  }
+  return LineChange(Change.changed, was: was, now: now, words: wordChanges(was.text, now.text), since: since);
+}

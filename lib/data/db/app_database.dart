@@ -347,17 +347,21 @@ class AppDatabase {
     batch.execute('CREATE INDEX idx_activity_account ON activity(account_id, made_at DESC, id) WHERE deleted_at IS NULL');
     _outboxTriggers(batch, 'note_versions');
     _outboxTriggers(batch, 'activity');
-    // The stamp a note or a line had when this device first changed it since the cloud last had it: a cloud row
-    // with another stamp was changed elsewhere meanwhile, and the words that lose are kept (CloudSync._keepLosers).
+    // The stamp and the words a note or a line had when this device first changed it since the cloud last had it:
+    // a cloud row with another stamp was changed elsewhere meanwhile, and words that lose are kept
+    // (CloudSync._keepLosers).
     batch.execute('ALTER TABLE sync_outbox ADD COLUMN base TEXT');
-    for (final t in ['notes', 'note_blocks']) {
+    batch.execute('ALTER TABLE sync_outbox ADD COLUMN base_text TEXT');
+    for (final (t, words) in [('notes', 'title'), ('note_blocks', 'text')]) {
+      final had = "FROM sync_outbox WHERE tbl = '$t' AND row_id = NEW.id AND op = 'upsert' AND base IS NOT NULL";
       batch.execute('DROP TRIGGER sync_${t}_update');
       batch.execute('''
         CREATE TRIGGER sync_${t}_update AFTER UPDATE ON $t
         WHEN $_local
         BEGIN
-          INSERT OR REPLACE INTO sync_outbox (tbl, row_id, op, base) VALUES ('$t', NEW.id, 'upsert', COALESCE(
-            (SELECT base FROM sync_outbox WHERE tbl = '$t' AND row_id = NEW.id AND op = 'upsert'), OLD.updated_at));
+          INSERT OR REPLACE INTO sync_outbox (tbl, row_id, op, base, base_text) VALUES ('$t', NEW.id, 'upsert',
+            COALESCE((SELECT base $had), OLD.updated_at),
+            CASE WHEN EXISTS (SELECT 1 $had) THEN (SELECT base_text $had) ELSE OLD.$words END);
         END''');
     }
   }

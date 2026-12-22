@@ -227,6 +227,9 @@ class _NoteEditorState extends State<NoteEditor> {
   /// Nothing was changed yet since the note was opened: the first change keeps what it said before.
   bool _sitting = true;
 
+  /// The line a shortcut was just typed at the start of: Backspace there, before anything else, takes it back.
+  String? _shortcutIn;
+
   /// The link the mouse is over, with its block and where it shows.
   (String, LinkHit, Rect)? _hover;
   // Put in the overlay only while it shows: an OverlayPortal around the editor made a screen reader's cursor
@@ -579,6 +582,7 @@ class _NoteEditorState extends State<NoteEditor> {
         final line = doc.blocks[i];
         f.text.show(line.marked, selection: TextSelection.collapsed(offset: math.min(at, line.text.length)));
         _changed(structure: true, tag: UndoStep.shortcut);
+        _shortcutIn = id;
         return;
       }
     } on LimitProblem catch (p) {
@@ -614,6 +618,7 @@ class _NoteEditorState extends State<NoteEditor> {
 
   void _changed({required bool structure, String tag = ''}) {
     _typed = true;
+    _shortcutIn = null;
     _record(tag);
     if (_adding == 0) _putLast = null;
     _journal();
@@ -776,6 +781,7 @@ class _NoteEditorState extends State<NoteEditor> {
     if (has) {
       _focused = id;
       if (_adding == 0 && _putLast?.$1.$1 != id) _putLast = null;
+      if (_shortcutIn != id) _shortcutIn = null;
       if (id != NoteDoc.titleFocus && _last != id) setState(() => _last = id);
       if (_blocks != null) setState(() => _blocks = null);
       return;
@@ -925,7 +931,7 @@ class _NoteEditorState extends State<NoteEditor> {
     try {
       if (key == LogicalKeyboardKey.backspace && atStart && !_readOnly && !_ctrl) {
         // Right after a shortcut typed at the start, what was typed comes back as text.
-        if (_steps.last case final s? when s.tag == UndoStep.shortcut && s.line == id) {
+        if (_steps.last case final s? when _shortcutIn == id && s.tag == UndoStep.shortcut && s.line == id) {
           _takeBack(redo: false);
           return KeyEventResult.handled;
         }

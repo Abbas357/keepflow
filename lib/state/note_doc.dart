@@ -47,6 +47,9 @@ class DocBlock {
   /// When this device last changed it.
   DateTime edited;
 
+  /// Its words as the database had them at [stamp]: what a change made elsewhere meanwhile also began with.
+  String kept;
+
   DocBlock({
     required this.id,
     this.kind = BlockKind.text,
@@ -58,7 +61,9 @@ class DocBlock {
     required this.createdAt,
     this.stamp = '',
     DateTime? edited,
-  }) : edited = edited ?? DateTime.fromMillisecondsSinceEpoch(0);
+    String? kept,
+  }) : edited = edited ?? DateTime.fromMillisecondsSinceEpoch(0),
+       kept = kept ?? (stamp.isEmpty ? '' : text);
 
   bool get isItem => kind == BlockKind.check;
 
@@ -88,6 +93,7 @@ class DocBlock {
     createdAt: createdAt,
     stamp: stamp,
     edited: edited,
+    kept: kept,
   );
 
   factory DocBlock.of(Block b) => DocBlock(
@@ -110,6 +116,7 @@ class DocBlock {
     indent = b.indent;
     position = b.position;
     stamp = b.updatedAt;
+    kept = b.text;
   }
 
   Block toBlock(String accountId, String noteId) => Block(
@@ -441,6 +448,9 @@ class NoteDoc {
   DateTime _titleEdited = DateTime.fromMillisecondsSinceEpoch(0);
   final _pending = <String, Block>{};
   (String, String)? _pendingTitle;
+
+  /// The words of each line in the save that is being written, until [saved] says they are in.
+  final _sent = <String, String>{};
 
   NoteDoc._(this.id, this.accountId, this.categoryId, this.title, this.blocks, this.exists, this.noteStamp, this._newId)
     : _titleStamp = noteStamp;
@@ -1206,6 +1216,9 @@ class NoteDoc {
   DocSave? takeSave() {
     final save = peekSave();
     if (save == null) return null;
+    for (final b in save.blocks) {
+      _sent[b['id'] as String] = b['text'] as String? ?? '';
+    }
     _dirty.clear();
     _removed.clear();
     _titleDirty = false;
@@ -1236,6 +1249,7 @@ class NoteDoc {
   void unsaved(DocSave s) {
     for (final b in s.blocks) {
       _dirty.add(b['id'] as String);
+      _sent.remove(b['id']);
     }
     for (final id in s.removed) {
       _removed.putIfAbsent(id, DateTime.now);
@@ -1250,7 +1264,10 @@ class NoteDoc {
     this.noteStamp = noteStamp;
     if (title) _titleStamp = noteStamp;
     for (final b in blocks) {
-      b.stamp = stamps[b.id] ?? b.stamp;
+      final stamp = stamps[b.id];
+      if (stamp == null) continue;
+      b.stamp = stamp;
+      b.kept = _sent.remove(b.id) ?? b.kept;
     }
   }
 
@@ -1364,12 +1381,17 @@ class NoteDoc {
 
   final _lost = <(Block, bool)>[];
 
+  /// The change from elsewhere each line's lost words were last kept against, by its stamp: once is enough.
+  final _lostTo = <String, String>{};
+
   /// A line changed here and elsewhere at once: the words that do not show, so they can be kept (decision 12).
+  /// Only words the loser wrote are lost: a tick or a move on the words both began with loses nothing.
   void _lose(Block theirs, DocBlock local, {required bool mine}) {
-    final same = theirs.text == local.text && theirs.marks == local.marks && theirs.kind == local.kind;
-    if (same && theirs.deletedAt == null) return;
+    if (theirs.text == local.text && theirs.deletedAt == null) return;
     final loser = mine ? local.toBlock(accountId, id) : theirs;
-    if (loser.deletedAt != null || loser.text.isEmpty) return;
+    if (loser.deletedAt != null || loser.text.isEmpty || loser.text == local.kept) return;
+    if (_lostTo[theirs.id] == theirs.updatedAt) return;
+    _lostTo[theirs.id] = theirs.updatedAt;
     _lost.add((loser, mine));
   }
 

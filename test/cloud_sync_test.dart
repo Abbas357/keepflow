@@ -105,7 +105,22 @@ class _FakeCloud {
     } else if (once && row['made_by'] != '') {
       row = {...row, 'made_by': uid};
     }
+    // A note gone for good takes its versions with it, those that come after it too.
+    if (table == 'note_versions' && old == null && tables['notes']![row['note_id']]?['deleted_at'] != null) {
+      row = {...row, 'title': '', 'content': '', 'deleted_at': row['deleted_at'] ?? _now()};
+    }
     tables[table]![row['id'] as String] = {...?old, if (!older) ...row, 'updated_at': _now()};
+    if (table == 'notes' && !older && row['deleted_at'] != null) {
+      for (final v in tables['note_versions']!.values.where((v) => v['note_id'] == row['id']).toList()) {
+        tables['note_versions']![v['id'] as String] = {
+          ...v,
+          'title': '',
+          'content': '',
+          'deleted_at': v['deleted_at'] ?? row['deleted_at'],
+          'updated_at': _now(),
+        };
+      }
+    }
     if (table == 'accounts' && fresh) {
       final id = 'member-${++_ids}';
       tables['account_members']![id] = {
@@ -630,6 +645,45 @@ void main() {
       expect(kept.madeBy, _ali);
       expect(await history(device), hasLength(2));
     }
+
+    // A move on the phone, then new words on the laptop in the same line: the laptop's row shows, and nothing is
+    // kept, for the phone wrote no words.
+    final eggs = (await phone.app.notes.blocks(doc.id))[2].id;
+    await phone.edit(doc.id, (d) => d.move(2, 0));
+    await laptop.edit(doc.id, (d) => d.setText(d.indexOf(eggs), 'Eggs, two dozen'));
+    for (final device in [phone, laptop, phone]) {
+      sync = await device.signIn(_ali);
+      sync.dispose();
+    }
+    for (final device in [phone, laptop]) {
+      expect(await device.lines(doc.id), ['Oat milk, two cartons', 'White bread', 'Eggs, two dozen']);
+      expect(await history(device), hasLength(2));
+    }
+    // New words on the laptop, then a move on the phone: the phone's row shows, and the laptop's words are kept.
+    await laptop.edit(doc.id, (d) => d.setText(d.indexOf(eggs), 'Eggs, three dozen'));
+    await phone.edit(doc.id, (d) => d.move(2, 0));
+    for (final device in [phone, laptop, phone]) {
+      sync = await device.signIn(_ali);
+      sync.dispose();
+    }
+    for (final device in [phone, laptop]) {
+      expect(await device.lines(doc.id), ['Eggs, two dozen', 'Oat milk, two cartons', 'White bread']);
+      expect(await history(device), hasLength(3));
+      expect((await history(device)).first.lines.map((l) => l.text), contains('Eggs, three dozen'));
+    }
+
+    // Deleted forever on the phone: its versions go there, in the cloud, and on the laptop when it hears of it.
+    await phone.app.deleteNoteForever((await phone.app.notes.note(doc.id))!);
+    for (final device in [phone, laptop]) {
+      sync = await device.signIn(_ali);
+      expect(sync.error, isNull);
+      sync.dispose();
+      expect(await history(device), isEmpty);
+      final rows = await device.app.repo.db.query('note_versions');
+      expect(rows, hasLength(3));
+      expect(rows.every((r) => r['content'] == '' && r['title'] == '' && r['deleted_at'] != null), isTrue);
+    }
+    expect(cloud.tables['note_versions']!.values.every((v) => v['content'] == '' && v['deleted_at'] != null), isTrue);
   });
 
   test('two devices offline tick different items of one list: after sync both ticks are there', () async {

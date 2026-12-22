@@ -35,6 +35,11 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   static const _pageSize = 500;
 
+  /// A version holds a whole note, so few of them go in one request, up or down.
+  static const _versionPage = 20;
+
+  static int _pageOf(String table) => table == 'note_versions' ? _versionPage : _pageSize;
+
   static const _uploadDelay = Duration(seconds: 10);
 
   static const _checkEvery = Duration(minutes: 5);
@@ -612,8 +617,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           where: 'tbl = ? AND seq > ?',
           whereArgs: [table, after],
           orderBy: 'seq',
-          // A version holds a whole note.
-          limit: table == 'note_versions' ? 20 : 200,
+          limit: table == 'note_versions' ? _versionPage : 200,
         );
         if (queued.isEmpty) break;
         after = queued.last['seq'] as int;
@@ -628,7 +632,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         ];
 
         var held = const <String>{};
-        var sent = const <String, String>{};
+        var sent = const <String, (String, String)>{};
         if (upserts.isNotEmpty) {
           final rows = table == 'note_versions'
               ? await VersionRepository.rows(_db, upserts)
@@ -639,10 +643,16 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           if (waits == null) break;
           held = waits;
           _held.putIfAbsent(table, () => {}).addAll(held);
-          sent = {
-            for (final r in payload)
-              if (!held.contains(r['id'])) r['id'] as String: r['updated_at'] as String? ?? '',
-          };
+          if (_keepsLosers.contains(table)) {
+            sent = {
+              for (final r in payload)
+                if (!held.contains(r['id']))
+                  r['id'] as String: (
+                    r['updated_at'] as String? ?? '',
+                    (r[table == 'notes' ? 'title' : 'text'] as String?) ?? '',
+                  ),
+            };
+          }
           if (!_quiet.contains(table)) {
             changed.addAll([
               for (final r in payload)
@@ -663,16 +673,17 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           await _db.delete('sync_outbox', where: 'seq IN (${_marks(seqs.length)})', whereArgs: seqs);
         }
         // Changed again while it went up: what the cloud has of it now is what was just sent (see _keepLosers).
-        if (_keepsLosers.contains(table) && sent.isNotEmpty) {
+        if (sent.isNotEmpty) {
           for (final q in await _db.query(
             'sync_outbox',
             columns: ['row_id'],
             where: 'tbl = ? AND row_id IN (${_marks(sent.length)})',
             whereArgs: [table, ...sent.keys],
           )) {
+            final (stamp, words) = sent[q['row_id']]!;
             await _db.update(
               'sync_outbox',
-              {'base': sent[q['row_id']]},
+              {'base': stamp, 'base_text': words},
               where: 'tbl = ? AND row_id = ?',
               whereArgs: [table, q['row_id']],
             );
@@ -694,16 +705,17 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     final swaps = <String, Map<String, VersionLine?>>{};
     final accounts = <String, String>{};
     final mineOnly = <String, bool>{};
+    final goneNotes = <String, bool>{};
     for (final table in _keepsLosers) {
       if (_lacks(table)) continue;
       final bases = {
         for (final q in await _db.query(
           'sync_outbox',
-          columns: ['row_id', 'base'],
+          columns: ['row_id', 'base', 'base_text'],
           where: "tbl = ? AND op = 'upsert' AND base IS NOT NULL",
           whereArgs: [table],
         ))
-          q['row_id'] as String: q['base'] as String,
+          q['row_id'] as String: (q['base'] as String, q['base_text'] as String? ?? ''),
       };
       final ids = bases.keys.toList();
       final columns = await _columns(table);
@@ -720,23 +732,35 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           final theirs = _toLocal(table, r, columns);
           final id = theirs['id'] as String;
           final stamp = theirs['updated_at'] as String;
-          if (DateTime.parse(stamp).isAtSameMomentAs(DateTime.parse(bases[id]!))) continue;
+          final (base, started) = bases[id]!;
+          if (DateTime.parse(stamp).isAtSameMomentAs(DateTime.parse(base))) continue;
           final mine = (await _db.query(table, where: 'id = ?', whereArgs: [id])).firstOrNull;
           if (mine == null) continue;
           // Seen now: a sync that stops halfway does not keep the same words twice.
-          await _db.update('sync_outbox', {'base': stamp}, where: 'tbl = ? AND row_id = ?', whereArgs: [table, id]);
+          await _db.update(
+            'sync_outbox',
+            {'base': stamp, 'base_text': theirs[table == 'notes' ? 'title' : 'text']},
+            where: 'tbl = ? AND row_id = ?',
+            whereArgs: [table, id],
+          );
           final iWin = !DateTime.parse(mine['updated_at'] as String).isBefore(DateTime.parse(stamp));
           final loser = iWin ? theirs : mine;
           if (loser['deleted_at'] != null) continue;
           final note = (table == 'notes' ? id : mine['note_id']) as String;
+          // A note gone for good keeps nothing, and nothing new is kept for it.
+          final gone = goneNotes[note] ??=
+              (await _db.query('notes', columns: ['deleted_at'], where: 'id = ?', whereArgs: [note]))
+                  .firstOrNull?['deleted_at'] !=
+              null;
+          if (gone) continue;
+          // Only words the loser wrote are lost: a tick or a move there on the words both began with loses nothing.
+          final words = (loser[table == 'notes' ? 'title' : 'text'] as String?) ?? '';
+          if (words.isEmpty || words == started) continue;
           if (table == 'notes') {
             if (mine['title'] == theirs['title'] || mine['deleted_at'] != null || theirs['deleted_at'] != null) continue;
-            if (iWin) titles[note] = theirs['title'] as String? ?? '';
+            if (iWin) titles[note] = words;
           } else {
-            final same = mine['text'] == theirs['text'] && mine['marks'] == theirs['marks'] && mine['kind'] == theirs['kind'];
-            if (same && mine['deleted_at'] == null && theirs['deleted_at'] == null) continue;
-            // Words left out of a line by the winner are in the note still; only words that are gone are kept.
-            if ((loser['text'] as String? ?? '').isEmpty) continue;
+            if (mine['text'] == theirs['text'] && mine['deleted_at'] == null && theirs['deleted_at'] == null) continue;
             (swaps[note] ??= {})[id] = iWin ? VersionLine.of(Block.fromRow(theirs)) : VersionLine.of(Block.fromRow(mine));
           }
           accounts[note] = mine['account_id'] as String;
@@ -859,7 +883,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
               .inFilter(column, list)
               .gt('id', after)
               .order('id', ascending: true)
-              .limit(_pageSize);
+              .limit(_pageOf(table));
         } on PostgrestException catch (e) {
           if (_waitsForCloud(table, e)) break;
           rethrow;
@@ -873,7 +897,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
           }),
         );
         after = rows.last['id'] as String;
-        if (rows.length < _pageSize) break;
+        if (rows.length < _pageOf(table)) break;
       }
     }
   }
@@ -919,7 +943,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
       }
       final List<Map<String, dynamic>> rows;
       try {
-        rows = await query.order('updated_at', ascending: true).order('id', ascending: true).limit(_pageSize);
+        rows = await query.order('updated_at', ascending: true).order('id', ascending: true).limit(_pageOf(table));
       } on PostgrestException catch (e) {
         if (_waitsForCloud(table, e)) return arrived;
         rethrow;
@@ -945,7 +969,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
         afterId = last['id'] as String;
         await _setMeta(txn, key, afterTime!);
       });
-      if (rows.length < _pageSize) break;
+      if (rows.length < _pageOf(table)) break;
     }
     return arrived;
   }
@@ -1038,6 +1062,10 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     }
     final old = existing.first;
     if (row.entries.every((e) => old[e.key] == e.value)) return false;
+    // Gone for good elsewhere: its versions go here too, as the cloud's own copies do (0006_history.sql).
+    if (table == 'notes' && row['deleted_at'] != null && old['deleted_at'] == null) {
+      await VersionRepository.purge(txn, 'id = ?', [row['id']], isoNow());
+    }
     // An older change than the one here: this device's newer one is in the cloud already, or on its way.
     if (_changeStamped.contains(table) &&
         DateTime.parse(row['updated_at'] as String).isBefore(DateTime.parse(old['updated_at'] as String))) {

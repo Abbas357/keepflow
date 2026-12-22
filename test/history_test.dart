@@ -286,6 +286,12 @@ void main() {
       );
       expect(plain.map((c) => c.change), [Change.same, Change.changed, Change.same, Change.added]);
       expect(lineChanges(was, was).every((c) => c.change == Change.same), isTrue);
+      // A tick, a kind or a depth that differs is a change too, though no word did.
+      final ticked = lineChanges(
+        const [VersionLine(id: 'a', kind: BlockKind.check, text: 'Milk'), VersionLine(id: 'b', text: 'Tea')],
+        const [VersionLine(id: 'a', kind: BlockKind.check, text: 'Milk', checked: true), VersionLine(id: 'b', text: 'Tea')],
+      );
+      expect(ticked.map((c) => (c.change, c.since)), [(Change.changed, 'ticked since'), (Change.same, '')]);
       // What cannot be read holds no line, and never throws.
       expect(VersionLine.decode('not json'), isEmpty);
       final round = VersionLine.decode(VersionLine.encode([
