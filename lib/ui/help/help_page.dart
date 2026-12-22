@@ -19,6 +19,12 @@ const _faq = [
         'and Restore brings it back with everything in it.',
   ),
   (
+    'I changed a note and want what it said before.',
+    'While the note is open, Ctrl+Z, or the arrow at the start of the toolbar, takes back your steps one by one. '
+        'Later, open History from the menu at the top of the note: it lists what the note said before each change, and '
+        'Put this version back brings one back.',
+  ),
+  (
     'Do I need to save a note?',
     'No. A note is saved by itself a moment after you stop typing, when you leave it, and when the app goes to the background.',
   ),

@@ -2161,7 +2161,6 @@ class _NoteEditorState extends State<NoteEditor> {
   Future<void> _history() async {
     final n = await _written();
     if (n == null || !mounted) return;
-    FocusManager.instance.primaryFocus?.unfocus();
     final changed = await showHistory(context, n);
     if (!_alive) return;
     if (changed) await _reload();

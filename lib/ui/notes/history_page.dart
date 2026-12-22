@@ -164,6 +164,11 @@ class _HistoryPageState extends State<HistoryPage> {
     final messenger = ScaffoldMessenger.of(context);
     final app = _app;
     final noteId = v.noteId;
+    // With a screen reader on, the browser's focus is on the button just pressed: let go of it before its page
+    // goes, or Flutter looks for the next thing to focus among widgets that are leaving.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
     Navigator.of(context).pop(true);
     messenger
       ..hideCurrentSnackBar()
