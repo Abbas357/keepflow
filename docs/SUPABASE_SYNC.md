@@ -16,7 +16,8 @@ and nothing is sent anywhere.
  |            v                   | -----------> |  accounts, account_members,  |
  |   local SQLite (always)        |              |  categories, notes,          |
  |                                |              |  note_blocks, reminders,     |
- |                                |              |  note_files                  |
+ |                                |              |  note_files, note_versions,  |
+ |                                |              |  activity                    |
  |                                |              | Storage: bucket notes        |
  |     triggers -> sync_outbox    |   select     |  RLS: owner/editor/viewer    |
  |            ^                   | <----------- |  updated_at stamped on write |
@@ -38,8 +39,9 @@ Flow's. Do these once, in order.
 2. **Run the migrations, in order.** SQL editor, New query: paste all of
    `supabase/migrations/0001_shell.sql` and Run, then the same with
    `supabase/migrations/0002_notes.sql`, `supabase/migrations/0003_checklists.sql`,
-   `supabase/migrations/0004_reminders.sql` and `supabase/migrations/0005_files.sql`. The last
-   one also makes the storage bucket. Each is safe to run again. With the Supabase CLI
+   `supabase/migrations/0004_reminders.sql`, `supabase/migrations/0005_files.sql` and
+   `supabase/migrations/0006_history.sql`. `0005` also makes the storage bucket. Each is safe
+   to run again. With the Supabase CLI
    instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
    make a project for KeepFlow, then APIs and Services:
@@ -225,6 +227,33 @@ caption, and one row of `note_files` with the facts about it: name, type, size, 
 * **Removing.** When a note is gone for good, or 30 days after a line was removed, the app of
   someone who may edit there removes the bytes and empties the row, after a sync.
 * **Before 0005 is run** files work on each device and wait there; everything else syncs.
+
+## History and activity (`0006_history.sql`)
+
+`note_versions` holds what a note said before a change: its title and its lines as JSON text
+(`VersionLine` in `lib/state/versions.dart`), when it was kept, by whom and why (`edit`,
+`restore`, `conflict`, `import`). `activity` holds who did what to which note or sub-category of
+a shared category: ids and a verb, never a title or a note's words.
+
+* **Written once.** A device sends a version or an entry once. After that the cloud lets only
+  `deleted_at` be set (`keep_history`), and setting it blanks a version's words. `made_by` is
+  the person signed in, whatever the device sent; an empty one stays empty (a conflict whose
+  loser the device could not name).
+* **Thinning** (decision 16) is the app's work, where the person may edit: all of the last day,
+  one a day for a month, one a week for a year, 50 for a note (`Keeping.thin`). Days and weeks
+  are counted in UTC, so every device thins the same ones. A thinned version keeps its row, empty
+  and marked deleted, so the others hear of it. Entries of `activity` older than a year go too.
+* **A note gone for good takes its versions with it:** the cloud blanks them when the note is
+  blanked (`purge_versions`), and blanks a version that arrives for such a note later.
+* **Conflicts** (decision 12). Before it uploads, a device asks the cloud for the notes and lines
+  it has changed. One whose `changed_at` is not the stamp this device started from (kept in
+  `sync_outbox.base`, with the words in `base_text`) was changed elsewhere too. The later change
+  shows, as before; if the loser wrote words, they are kept as a version with reason `conflict`.
+  This costs one more request in a sync that has note changes to send.
+* **Size.** A version holds a whole note, so they go up and come down 20 at a time, and a long
+  one is read from SQLite in pieces (Android reads no row over about 1 MB).
+* **Before 0006 is run** versions and entries are kept on each device and wait there; everything
+  else syncs, and conflicts are still found.
 
 ## Formatting (no migration)
 

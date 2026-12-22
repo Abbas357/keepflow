@@ -59,16 +59,16 @@ forever takes its versions with it.
 
 ## Acceptance criteria
 
-- [ ] A note changed on Monday and again on Tuesday shows both earlier versions, and Monday's
+- [x] A note changed on Monday and again on Tuesday shows both earlier versions, and Monday's
       can be put back; putting back can be undone from History.
-- [ ] Two devices offline change the same line: after sync the later one shows, and the
+- [x] Two devices offline change the same line: after sync the later one shows, and the
       other is in History as a conflict with its words whole.
-- [ ] A version shows its changes: a line added, a line removed, two words changed.
-- [ ] Sixty versions over two years thin to the schedule, and never more than 50.
-- [ ] Ctrl+Z after "Delete ticked" brings every item back in place; Ctrl+Y removes them
+- [x] A version shows its changes: a line added, a line removed, two words changed.
+- [x] Sixty versions over two years thin to the schedule, and never more than 50.
+- [x] Ctrl+Z after "Delete ticked" brings every item back in place; Ctrl+Y removes them
       again.
-- [ ] Undo does not undo a change another person made in the meantime.
-- [ ] A viewer can read History and copy from it, and cannot put a version back.
-- [ ] Tests cover when a version is kept, the conflict, the thinning, the changes between
+- [x] Undo does not undo a change another person made in the meantime.
+- [x] A viewer can read History and copy from it, and cannot put a version back.
+- [x] Tests cover when a version is kept, the conflict, the thinning, the changes between
       two versions, the undo steps, and the database upgrade.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

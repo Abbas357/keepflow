@@ -84,7 +84,7 @@ decisions they belong to.
 - [x] **25. Search knows where you are.** The search box is in the top bar of Home and of
   every category. Inside a category it looks in that category and everything under it, and
   says so; one tap widens it to everywhere. On Home it looks everywhere.
-- [ ] **16. History.** A note keeps its earlier versions: when, by whom, and what it said. Any
+- [x] **16. History.** A note keeps its earlier versions: when, by whom, and what it said. Any
   version can be read, copied from or put back. Up to 50 versions a note, thinned as they age,
   kept one year. Undo and redo while editing, and after closing.
 

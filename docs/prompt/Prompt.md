@@ -81,8 +81,8 @@ that the user has not approved yet.
 | 6 Search | `phase-06-search.md` | Done (2026-12-22) | |
 | 7 Reminders | `phase-07-reminders.md` | Done (2026-12-22) | |
 | 8 Images, video and files | `phase-08-files.md` | Done (2026-12-22) | |
-| 9 History and undo | `phase-09-history.md` | Next | Decision 16 |
-| 10 Working together | `phase-10-together.md` | Not started | Decision 19 |
+| 9 History and undo | `phase-09-history.md` | Done (2026-12-22) | |
+| 10 Working together | `phase-10-together.md` | Next | Decision 19 |
 | 11 Lock | `phase-11-lock.md` | Not started | Decision 20 |
 | 12 Import and export | `phase-12-import-export.md` | Not started | Decision 21 |
 | 13 Links, templates, quick capture | `phase-13-links-templates.md` | Not started | Decisions 22, 23 |

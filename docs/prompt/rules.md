@@ -90,9 +90,9 @@ and columns, with these names.
 - **Trash**: `trashed_at` on a note, a sub-category or a top category puts it in the trash
   (decision 9). What is inside a trashed category shows nowhere else: not in lists, counts,
   search or reminders. It all comes back when the category is restored.
-- **Later tables**: `reminders` (Phase 7), `note_files` (Phase 8), `note_versions` (Phase 9).
-  Their columns are in their phases. Later columns on `notes`: `checked_mode` (Phase 3),
-  `private` (Phase 11), `template` (Phase 13).
+- **Later tables**: `reminders` (Phase 7), `note_files` (Phase 8), `note_versions` and `activity`
+  (Phase 9). Their columns are in their phases. Later columns on `notes`: `checked_mode`
+  (Phase 3), `private` (Phase 11), `template` (Phase 13).
 - **Gone for good** means the words go too: a note deleted forever, or whose trash days ran
   out, has its title and its blocks' text blanked and `deleted_at` set. Only the empty row is
   left, so other devices learn of it.

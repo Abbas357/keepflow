@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/category_icons.dart';
+import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/note_writers.dart';
 import '../home/category_sheet.dart';
-import '../parts.dart';
 import '../reminders/reminder_actions.dart';
 import '../widgets/common.dart';
-import '../widgets/part.dart';
 
 /// The shortcuts of a note's actions, shown in their tooltips.
 abstract final class NoteKeys {
@@ -205,15 +205,9 @@ Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) 
 
 /// Pin, colour, move, archive and delete, from a card's menu, and its reminders and copying it, which a viewer has too. [byHand]:
 /// the list is in the order by hand, so the note can go to its top or bottom, across the pages.
-/// What the note said before, with a way back to it. True when a version was put back.
-Future<bool> showHistory(BuildContext context, Note n) async {
-  if (!await loadPart(context, historyPart) || !context.mounted) return false;
-  final changed = await Navigator.of(
-    context,
-    rootNavigator: true,
-  ).push<bool>(MaterialPageRoute(builder: (_) => historyPage(n.id)));
-  return changed ?? false;
-}
+/// What the note said before, with a way back to it, as a page of its own. True when a version was put back.
+Future<bool> showHistory(BuildContext context, Note n) async =>
+    await context.push<bool>(Routes.history(n.id)) ?? false;
 
 Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand = false}) async {
   final app = context.read<AppController>();

@@ -68,6 +68,16 @@ pictures, videos and files.
   and files stay exactly as they are. They work offline and upload by themselves later. A viewer
   with zoom and swipe, video in the app, other files in the device's own app. Cards show the
   first picture; Settings shows the room they take and frees it.
+- **Undo and History.** While writing, Ctrl+Z and Ctrl+Y (or the two arrows on a phone's
+  toolbar) take back and make again one step at a time: a run of typing, Enter, a join, a
+  move, a tick, a style, a removed line, Delete ticked. What came from another device is never
+  undone. After a note is closed, History (its menu, or Alt+H) lists what it said before each
+  change, with when and whose change it was; a version opens read only with what changed since
+  marked, down to the words, and can be copied or put back. When two devices change the same
+  line offline, the later one shows and the other is in History, marked Conflict. Up to 50
+  versions a note: all of the last day, one a day for a month, one a week for a year.
+- **Activity.** A shared category lists who made, changed, moved, archived, deleted or restored
+  which note or sub-category, and when. Names and titles only, never a note's words.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
   30 days, then is gone for good on every device. Restore puts it back where it was, or in the
   nearest place above it that is still there.

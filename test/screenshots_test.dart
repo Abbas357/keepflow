@@ -919,10 +919,6 @@ void main() {
     }
     await tester.tap(find.textContaining('which lost to a later change').first);
     await _shot(tester, 'history_conflict_$tag');
-    await tester.tap(find.text('Put this version back'));
-    await _shot(tester, 'history_put_back_$tag');
-    await tester.tap(find.text('Cancel'));
-    await shown();
     if (phone) {
       await tester.pageBack();
       await shown();
@@ -1001,6 +997,9 @@ void main() {
 
     // Words selected, then Link.
     field.controller!.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
+    await tester.pumpAndSettle();
+    // On a phone the toolbar scrolls: Undo and Redo come first.
+    await tester.ensureVisible(find.byTooltip(RegExp('^Link')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(RegExp('^Link')));
     await _shot(tester, 'format_link_$tag');

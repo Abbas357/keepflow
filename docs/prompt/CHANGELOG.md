@@ -751,3 +751,93 @@ it); `image` moved to the main ones. Android asks for no new permission: the med
 - A moving GIF becomes a still picture. HEIC goes in as an unchanged file, hidden data included,
   where the browser cannot read it; the app says so.
 - With a screen reader on, Space and Esc do not reach a playing video; its buttons do.
+
+## Phase 9: History and undo (2026-12-22)
+
+Decision 16 was approved as written at its start.
+
+**Data.** Version 8: `note_versions` and `activity`, both synced, after `baseTables`, waiting for
+`0006_history.sql`. `activity` is not in the phase's own list of tables: the Activity page needs
+to know who moved, archived or deleted something, which no other table says. It holds ids and a
+verb, never a title or a note's words, and is written only for a category that is shared.
+`sync_outbox` gets `base` and `base_text`: the stamp and the words a note or a line had when this
+device first changed it since the cloud last had it.
+
+**When a version is kept** (`NoteRepository.save`): before a note that was there is changed, at
+the first change after it is opened (`sitting`), and then at most every ten minutes for one
+person (`Keeping.apart`), a tick on a card included. Before a version is put back, always. The
+version is the note as the database had it before the change. The phase says "when a note that
+was changed is closed": the version is written at the first change instead, so a crash loses
+nothing, and by the time the note is closed it is there.
+
+**Code later phases can use.**
+- `lib/state/versions.dart`, plain code: `VersionLine` (a line of a version, `encode` and
+  `decode`), `NoteVersion`, `VersionReason` (`edit`, `restore`, `conflict`, `import`: Phase 12
+  keeps a version with `import` before it writes over a note), `Keeping.thin` (decision 16),
+  `lineChanges` and `wordChanges` (what differs between a version and the note).
+- `VersionRepository` is `app.notes.versions`: `ofNote`, `find`, `keep(txn, ...)` (also thins),
+  `rows` (whole rows however long), `thinAll`, `purge`. `ActivityRepository` is
+  `app.notes.activity`: `log`, `page`, `sweep`; `Verb`.
+- `AppController`: `saveDoc(s, sitting:)`, `putVersionBack(id)`, `keepLost`, `noteNow`,
+  `filesOf(version)`, `namesIn(account)`, `activity`, `thinHistory` (after the first screen).
+  Every note and sub-category action logs to `activity` when its category is shared.
+- `NoteDoc`: `putBack(title, lines)`; `state`, `since(state)` and `apply(step, undo:)` with
+  `UndoStep` and `UndoStack` (one person's steps in one sitting; each part of a line changes only
+  if it is still as the step left it); `takeLost` (words that lost while they were typed);
+  `shortcutIn` and `applyShortcut`. `DocBlock.kept` is a line's words at its stamp.
+- `CloudSync._keepLosers`: before uploading, it reads the cloud's copy of each changed note and
+  line. Another stamp than `base` means it was changed elsewhere too; the later one shows as
+  before, and words the loser wrote are kept as a version with reason `conflict`. This closes
+  the item Phases 2 and 3 left open. Versions go up and come down 20 at a time.
+- Screens: `lib/ui/notes/history_page.dart` (a part, at `Routes.history(noteId)`, opened with
+  `showHistory(context, note)`; it pops true when a version was put back) and
+  `lib/ui/sharing/activity_page.dart` (a part, at `Routes.activity(accountId)`). `context.tone`
+  has `added` and `removed`.
+- The editor: every change goes through `_changed`, which records the step; a change from sync
+  goes through `_merged`, which does not. The old one-line undo is gone.
+
+**Tests.** `history_test` (12: when a version is kept, putting back and taking that back, a gone
+file, a viewer, thinning, what changed, the undo steps, activity, the upgrade from version 7 with
+a backup) and one in `cloud_sync_test` (two devices on one line both ways round, a cloud without
+0006, a move against new words, a note deleted forever). `screenshots_test` adds the `history`
+scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes (165).
+- `0006_history.sql` on Postgres 16 after `0001` to `0005`, with Supabase's parts stubbed: it ran
+  twice, then 24 checks as an owner, an editor, a viewer, a stranger and signed out passed
+  (written once, `made_by` set by the cloud, thinning blanks and stays blank, a note gone for
+  good takes its versions and blanks late ones, another category's note refused, nobody deletes).
+  The first try found a fault in the migration (one trigger function for two tables), fixed
+  before it was committed. Not the live project.
+- The `code-review` skill: 7 findings, all fixed (a conflict kept when no words were lost, and
+  kept twice; a tick or a kind that differs shown as the same; versions of a note deleted forever
+  left on other devices and in the cloud; a version kept for a note being deleted forever;
+  Backspace bringing a typed shortcut back long after; 500 versions asked for in one request).
+- Pictures (`history` scene, phone and desktop, light and dark): the toolbar with Undo and Redo,
+  the note's menu, History, a version with its changes and plain, a conflict, the category's
+  menu, Activity. The other scenes still pass.
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 4,199,769 bytes, up from
+  4,162,533.
+- The release build in headless Chromium, desktop five times and phone width twice, no errors in
+  the console: lines typed, Ctrl+Z and Ctrl+Y over typing, Enter and a join; Delete ticked, then
+  Ctrl+Z (every item back in place), Ctrl+Y, Ctrl+Shift+Z; the toolbar's Undo and Redo; a note
+  closed, opened and changed, its version in History with the words added since marked; Copy;
+  Put this version back, its Undo, both in History; a reload.
+
+**Left open.**
+- Not tried against the live Supabase project, nor on an Android phone.
+- A conflict between two devices was tried against the test's stand-in for the cloud, not in a
+  browser: that needs two signed-in devices.
+- Who lost a conflict is known only when it is this device (`made_by` is empty otherwise).
+- Later is still judged by the devices' clocks.
+- Undo covers the words and lines of a note. Pin, colour, move, archive and reminders are not
+  steps; a picture added is taken out by Ctrl+Z and comes back with Ctrl+Y.
+- On a phone the toolbar scrolls: with Undo and Redo first, Link and the buttons after it need a
+  swipe on a narrow screen.
+- Putting a version back asks nothing first: Undo shows at once and the entry stays in History.
+- With a screen reader on, a message with an Undo button stays until it is dismissed (Flutter's
+  rule), so it can still show when another page opens.
+- Notes changed before this phase have no history: the first version of each is kept at its
+  first change from now on.
+

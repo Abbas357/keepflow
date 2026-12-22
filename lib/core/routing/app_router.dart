@@ -41,6 +41,9 @@ class Routes {
 
   static String join(String code) => '/join/$code';
 
+  /// What a note said before each change.
+  static String history(String noteId) => '/history/$noteId';
+
   /// Who did what in a shared top category.
   static String activity(String accountId) => '/activity/$accountId';
 
@@ -183,6 +186,17 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
                 path: Routes.trash.substring(1),
                 pageBuilder: (_, state) =>
                     material(state, TrashPage(page: Routes.pageOf(state), noteId: Routes.noteOf(state))),
+              ),
+              GoRoute(
+                path: 'history/:note',
+                pageBuilder: (_, state) => material(
+                  state,
+                  PartView(
+                    historyPart,
+                    () => historyPage(state.pathParameters['note']!),
+                    frame: (body) => Scaffold(appBar: AppBar(), body: body),
+                  ),
+                ),
               ),
               GoRoute(
                 path: 'activity/:account',

@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/responsive.dart';
@@ -69,7 +71,7 @@ class _HistoryPageState extends State<HistoryPage> {
   Future<void> _load() async {
     final note = await _app.notes.note(widget.noteId);
     if (!mounted) return;
-    if (note == null || note.deletedAt != null) return Navigator.of(context).pop();
+    if (note == null || note.deletedAt != null) return _leave();
     final heads = await _app.notes.versions.ofNote(note.id);
     final names = await _app.namesIn(note.accountId);
     if (!mounted) return;
@@ -82,7 +84,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final open = _open;
     if (open != null && heads.any((h) => h.id == open)) {
       await _show(open);
-    } else if (heads.isNotEmpty && context.width >= Breakpoints.pane) {
+    } else if (heads.isNotEmpty && context.isDesktop) {
       await _show(heads.first.id);
     } else if (open != null) {
       setState(() => _open = _version = null);
@@ -140,37 +142,28 @@ class _HistoryPageState extends State<HistoryPage> {
     final files = {
       for (final (k, l) in v.lines.indexed) blocks[k].id: ?_kept[l.file],
     };
-    await Clipboard.setData(ClipboardData(text: noteToPlainText(v.title, blocks, files)));
+    try {
+      await Clipboard.setData(ClipboardData(text: noteToPlainText(v.title, blocks, files)));
+    } on Object {
+      // A browser may refuse the clipboard.
+      if (mounted) toast(context, 'It could not be copied. Allow the clipboard for this page and try again.');
+      return;
+    }
     if (mounted) toast(context, 'Version copied');
   }
 
+  /// No question first: what the note says now is kept as an entry, and Undo is offered at once.
   Future<void> _putBack() async {
     final v = _version;
     if (v == null || _busy) return;
-    final ok = await confirm(
-      context,
-      title: 'Put this version back?',
-      message:
-          'The note will say what it said on ${Fmt.due(v.madeAt)}. What it says now is kept in History, so you '
-          'can take this back.',
-      confirmLabel: 'Put back',
-    );
-    if (!ok || !mounted) return;
-    setState(() => _busy = true);
+    _busy = true;
     final done = await _app.putVersionBack(v.id);
+    _busy = false;
     if (!mounted) return;
-    setState(() => _busy = false);
     if (!done) return toast(context, 'The note already says this.');
-    final messenger = ScaffoldMessenger.of(context);
     final app = _app;
     final noteId = v.noteId;
-    // With a screen reader on, the browser's focus is on the button just pressed: let go of it before its page
-    // goes, or Flutter looks for the next thing to focus among widgets that are leaving.
-    FocusManager.instance.primaryFocus?.unfocus();
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
-    messenger
+    ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
@@ -185,13 +178,18 @@ class _HistoryPageState extends State<HistoryPage> {
           ),
         ),
       );
+    _leave(true);
   }
+
+  /// Back to where it was opened from; to Home when it was opened by its address.
+  void _leave([bool? changed]) => context.canPop() ? context.pop(changed) : context.go(Routes.home);
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final tone = context.tone;
-    final wide = context.width >= Breakpoints.pane;
+    // Beside the menu there is room for the list and a version side by side only on a wide screen.
+    final wide = context.isDesktop;
     final note = _note;
     final title = (note?.title ?? '').trim();
     final reading = _open != null && !wide;
@@ -249,7 +247,7 @@ class _HistoryPageState extends State<HistoryPage> {
             changes: _changes,
             onChanges: (on) => setState(() => _changes = on),
             onCopy: _copy,
-            onPutBack: _canPutBack && !_busy ? _putBack : null,
+            onPutBack: _canPutBack ? _putBack : null,
           );
 
     return PopScope(
