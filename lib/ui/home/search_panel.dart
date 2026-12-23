@@ -487,6 +487,7 @@ class _Chips extends StatelessWidget {
       toggle('Has a reminder', Icons.notifications_none_rounded, filter.hasReminder, filter.withReminder),
       toggle('Pinned', Icons.push_pin_outlined, filter.pinned, filter.withPinned),
       toggle('Archived', Icons.archive_outlined, filter.archived, filter.withArchived),
+      toggle('Templates', Icons.file_copy_outlined, filter.template, filter.withTemplate),
       toggle('In trash', Icons.delete_outline_rounded, filter.trashed, filter.withTrashed),
       asking(
         _editedLabel,

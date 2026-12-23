@@ -246,6 +246,36 @@ class PageBody extends StatelessWidget {
   }
 }
 
+/// One fact in a Details dialog.
+class DetailRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const DetailRow(this.icon, this.label, this.value, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final muted = context.tone.muted;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: muted),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 116,
+            child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
+          ),
+          Expanded(child: Text(value, style: t.bodyMedium)),
+        ],
+      ),
+    );
+  }
+}
+
 /// The height of a row in a three dot menu: shorter than a list tile, still easy to tap.
 const menuRowHeight = 44.0;
 

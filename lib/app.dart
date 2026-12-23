@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'services/capture.dart';
+import 'services/capture_io.dart' if (dart.library.js_interop) 'services/capture_web.dart';
 import 'services/cloud_sync.dart';
 import 'services/update_check.dart';
 import 'state/app_controller.dart';
@@ -39,6 +43,7 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
     _app.moveFailed.addListener(_sayMoveFailed);
     _app.noticeOpened.addListener(_openFromNotice);
     _openFromNotice();
+    listenForCapture(_onCapture);
     _router.routerDelegate.addListener(_queueWelcome);
     _queueWelcome();
   }
@@ -82,6 +87,18 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
     _app.noticeOpened.value = null;
     final (note, line) = asked;
     _router.go(note.isEmpty ? Routes.reminders : Routes.reminder(note, line));
+  }
+
+  /// Another app shared something, or a shortcut of the icon was used, while the app runs.
+  void _onCapture(String what) {
+    if (what != 'share') return _router.go(Routes.forCapture(what));
+    final on = _router.routerDelegate.currentConfiguration;
+    // Pushed, so what is open under it is there again after.
+    if (on.isNotEmpty && on.last.matchedLocation == Routes.capture) {
+      sharedAgain.value++;
+    } else {
+      unawaited(_router.push<void>(Routes.capture));
+    }
   }
 
   void _sayMoveFailed() {

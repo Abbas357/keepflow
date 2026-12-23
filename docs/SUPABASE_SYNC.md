@@ -40,8 +40,8 @@ Flow's. Do these once, in order.
    `supabase/migrations/0001_shell.sql` and Run, then the same with
    `supabase/migrations/0002_notes.sql`, `supabase/migrations/0003_checklists.sql`,
    `supabase/migrations/0004_reminders.sql`, `supabase/migrations/0005_files.sql`,
-   `supabase/migrations/0006_history.sql`, `supabase/migrations/0007_together.sql` and
-   `supabase/migrations/0008_lock.sql`. `0005` also makes the storage bucket. Each is safe
+   `supabase/migrations/0006_history.sql`, `supabase/migrations/0007_together.sql`,
+   `supabase/migrations/0008_lock.sql` and `supabase/migrations/0009_templates.sql`. `0005` also makes the storage bucket. Each is safe
    to run again. With the Supabase CLI
    instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
@@ -291,6 +291,19 @@ It changes nobody's rights and encrypts nothing: the row and its lines are store
 before. The lock itself, its times and the PIN's hash are settings of each device and are never
 sent. Until this has run, notes sync without the two columns, and a private one waits on its
 device.
+
+## Templates and links (`0009_templates.sql`)
+
+`notes.template` is 1 for a note kept to make new notes from, for every member of its category.
+Nobody's rights change. An older app leaves the column as it is and lists a template among the
+other notes. Until this has run, notes sync without the column, and a template waits on its
+device.
+
+A link to a note needs no migration: it is a range of kind `note` in `note_blocks.marks`, with
+the other note's id in `url`. The words under it in `text` are the title at the last write of the
+line, and each app shows the title the note has now. A link to a note of another top category is
+stored with the words "A note you cannot open", so its title never reaches someone who may not
+have that note.
 
 ## Formatting (no migration)
 

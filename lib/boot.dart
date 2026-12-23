@@ -17,6 +17,8 @@ import 'core/utils/platform.dart';
 import 'core/utils/responsive.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/app_repository.dart';
+import 'core/routing/app_router.dart';
+import 'services/capture_io.dart' if (dart.library.js_interop) 'services/capture_web.dart';
 import 'services/cloud_sync.dart';
 import 'services/files.dart';
 import 'services/install_report.dart';
@@ -150,6 +152,7 @@ class _BootAppState extends State<BootApp> {
 
       await dates;
       await signIn;
+      final asked = await captureAsked();
       final repo = AppRepository(await database, Actor(settings.userId, settings.displayName));
       final app = AppController(repo, settings);
       await _run(_categories, app.load);
@@ -165,7 +168,7 @@ class _BootAppState extends State<BootApp> {
             ChangeNotifierProvider.value(value: cloud),
             ChangeNotifierProvider.value(value: files),
           ],
-          child: const KeepFlowApp(),
+          child: KeepFlowApp(initialLocation: Routes.forCapture(asked)),
         );
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _afterFirstScreen(settings, app, cloud, files, country));

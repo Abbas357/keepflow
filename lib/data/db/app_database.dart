@@ -5,7 +5,7 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 10;
+  static const version = 11;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
@@ -24,7 +24,7 @@ class AppDatabase {
   /// Columns added to a synced table after its first migration, with their defaults. A cloud that lacks one
   /// takes the rows that hold the default without it; the others wait in the outbox for its migration.
   static const laterColumns = <String, Map<String, Object>>{
-    'notes': {'checked_mode': 'stay', 'edited_by': '', 'private': 0, 'private_at': ''},
+    'notes': {'checked_mode': 'stay', 'edited_by': '', 'private': 0, 'private_at': '', 'template': 0},
   };
 
   /// Those of [laterColumns] that hold nothing a person made: a cloud that lacks one takes every row without it.
@@ -67,6 +67,7 @@ class AppDatabase {
     if (from < 8 && to >= 8) _history(batch);
     if (from < 9 && to >= 9) _together(batch);
     if (from < 10 && to >= 10) _lock(batch);
+    if (from < 11 && to >= 11) _links(batch);
     await batch.commit(noResult: true);
   }
 
@@ -428,6 +429,48 @@ class AppDatabase {
       WHEN OLD.private IS NOT NEW.private BEGIN
         DELETE FROM note_keys WHERE note_id = NEW.id;
       END''');
+  }
+
+  /// Lines that hold a link to a note, as `MarkedText` writes one: the words an index and its readers share.
+  static String linking([String t = '']) => "${t}deleted_at IS NULL AND instr(${t}marks, '\"kind\":\"note\"') > 0";
+
+  static String _unindex(String id) => [
+    for (final t in ['note_search', 'note_keys'])
+      'DELETE FROM $t WHERE note_id IN (SELECT note_id FROM note_blocks WHERE ${linking()} AND instr(marks, $id) > 0);',
+  ].join(' ');
+
+  /// Templates, and links between notes. A link shows the other note's title, so what search holds of the notes that
+  /// link to it, and their place in title order, go when that title does, or the first words of a note without one.
+  static void _links(Batch batch) {
+    batch.execute('ALTER TABLE notes ADD COLUMN template INTEGER NOT NULL DEFAULT 0');
+    // The notes are asked for once more: what came before this upgrade came without it.
+    batch.execute("DELETE FROM sync_meta WHERE key = 'cursor:notes'");
+    batch.execute('CREATE INDEX idx_blocks_links ON note_blocks(note_id) WHERE ${linking()}');
+    batch.execute('CREATE INDEX idx_notes_templates ON notes(edited_at DESC, id) WHERE template = 1');
+    for (final (name, event, only) in [
+      ('new', 'INSERT', ''),
+      (
+        'changed',
+        'UPDATE OF title, private, deleted_at',
+        'WHEN OLD.title IS NOT NEW.title OR OLD.private IS NOT NEW.private OR OLD.deleted_at IS NOT NEW.deleted_at',
+      ),
+    ]) {
+      batch.execute('CREATE TRIGGER search_links_$name AFTER $event ON notes $only BEGIN ${_unindex('NEW.id')} END');
+    }
+    const untitled = "EXISTS (SELECT 1 FROM notes WHERE id = NEW.note_id AND trim(title) = '')";
+    for (final (name, event, only) in [
+      ('line', 'INSERT', 'WHEN $untitled'),
+      (
+        'line_changed',
+        'UPDATE OF text, position, deleted_at',
+        '''WHEN (OLD.text IS NOT NEW.text OR OLD.position IS NOT NEW.position OR OLD.deleted_at IS NOT NEW.deleted_at)
+           AND $untitled''',
+      ),
+    ]) {
+      batch.execute(
+        'CREATE TRIGGER search_links_$name AFTER $event ON note_blocks $only BEGIN ${_unindex('NEW.note_id')} END',
+      );
+    }
   }
 
   static const _accountColumnsSynced =

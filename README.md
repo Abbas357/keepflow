@@ -3,9 +3,10 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 to 10 of 14 are done: the shell, its home screen of categories,
+**Where it stands:** Phases 1 to 13 of 14 are done: the shell, its home screen of categories,
 notes, checklists, formatting, order with many notes at once, search, reminders, pictures,
-videos and files, history and undo, and working together.
+videos and files, history and undo, working together, the lock, import and export, and links,
+templates and quick capture.
 
 ## What it does now
 
@@ -46,6 +47,17 @@ videos and files, history and undo, and working together.
   computer, and pointing at it shows its address with Open, Copy and Remove. Copy and paste
   inside KeepFlow keeps the formatting; Copy as Markdown and Copy as plain text are in a
   note's menu and a card's. Cards show the formatting in small.
+- **Links between notes.** `[[` opens a list of notes, narrowed as you type. The link shows the
+  title that note has now, a tap opens it and Back returns. "Linked from" at the foot of a note
+  lists the notes that link to it.
+- **Templates.** Keep as template moves a note out of its category's list and onto the Templates
+  page. A long press on New note, or the small arrow beside Take a note, makes a new note from one,
+  with every item unticked. Four starters come with one tap. Duplicate works on any note.
+- **Quick capture.** On Android, share words, links or pictures into KeepFlow and save them in a new
+  note or at the end of one, without opening the whole app. A long press on its icon has New note
+  and New list. The installed web app has both, where the browser allows it.
+- **Keyboard shortcuts** are all on one page: press `?`. **Note details** says when a note was made
+  and edited, by whom, and what is in it.
 - **A note's actions:** Pin, Colour, Move to and Copy to (any category the person may write in,
   other top categories too), Send (as plain text, to another app), Archive and Delete, with Undo
   for a move, an archive and a delete. A tile shows how many notes are in it and under it.

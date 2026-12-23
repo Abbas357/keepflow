@@ -259,6 +259,9 @@ class Note {
   /// Its words show only after a check on the device it is opened on, for everyone who has it.
   final bool private;
 
+  /// Kept to make new notes from: it shows on the Templates page and in no list of notes.
+  final bool template;
+
   /// Sync's own stamp, as stored: never shown.
   final String updatedAt;
   final DateTime? deletedAt;
@@ -279,6 +282,7 @@ class Note {
     required this.createdAt,
     this.checkedMode = CheckedMode.stay,
     this.private = false,
+    this.template = false,
     required this.updatedAt,
     this.deletedAt,
   });
@@ -301,6 +305,7 @@ class Note {
     createdAt: fromIso(r['created_at'] as String),
     checkedMode: CheckedMode.known(r['checked_mode'] as String?),
     private: (r['private'] as int? ?? 0) == 1,
+    template: (r['template'] as int? ?? 0) == 1,
     updatedAt: r['updated_at'] as String,
     deletedAt: r['deleted_at'] == null ? null : fromIso(r['deleted_at'] as String),
   );

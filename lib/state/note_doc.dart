@@ -392,6 +392,18 @@ class UndoStack {
     return null;
   }
 
+  /// [lines] show their links under other titles now ([shown]), and so do the steps that changed them.
+  void retitle(Set<String> lines, MarkedText Function(MarkedText) shown) {
+    for (final step in [..._undo, ..._redo]) {
+      for (final b in [for (final id in lines) ...[step.before[id], step.after[id]]].nonNulls) {
+        final now = shown(b.marked);
+        b
+          ..text = now.text
+          ..marks = now.json;
+      }
+    }
+  }
+
   void clear() {
     _undo.clear();
     _redo.clear();
@@ -1345,6 +1357,29 @@ class NoteDoc {
       }
     }
     return Merged(texts, order, titleChanged);
+  }
+
+  /// The ids of the notes its lines link to.
+  Set<String> get linked => {
+    for (final b in blocks)
+      if (b.marks?.contains('"kind":"note"') ?? false) ...b.marked.noteLinks.map((m) => m.url!),
+  };
+
+  /// Links under the titles their notes have now ([shown]), but for the line being typed in. Nothing to save: the
+  /// titles are read anew each time. Gives the lines that look different.
+  Set<String> retitle(MarkedText Function(MarkedText) shown, {String? focused}) {
+    final out = <String>{};
+    for (final b in blocks) {
+      if (b.id == focused || !(b.marks?.contains('"kind":"note"') ?? false)) continue;
+      final now = shown(b.marked);
+      if (now.text == b.text && now.json == b.marks) continue;
+      if (b.kept == b.text) b.kept = now.text;
+      b
+        ..text = now.text
+        ..marks = now.json;
+      out.add(b.id);
+    }
+    return out;
   }
 
   /// The cursor left [focus]: a change sync brought meanwhile shows now, unless it was typed over since.

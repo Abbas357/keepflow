@@ -110,9 +110,9 @@ decisions they belong to.
   pinned, archived, dates and pictures; a Keep label becomes a sub-category. Export one note
   or everything as Markdown files in a zip, in folders that follow the categories, with
   pictures and files, and a note as PDF or print. Nothing is locked in.
-- [ ] **22. Links between notes, templates.** Typing `[[` links to another note, and a note
+- [x] **22. Links between notes, templates.** Typing `[[` links to another note, and a note
   shows what links to it. Any note can be kept as a template. Duplicate a note.
-- [ ] **23. Quick capture on Android.** Share text, a link or a picture from any app into
+- [x] **23. Quick capture on Android.** Share text, a link or a picture from any app into
   KeepFlow; a long press on the app icon offers New note and New list. A home screen widget
   is left for a later round.
 

@@ -105,6 +105,7 @@ String noteFacts(Note n) => [
   'pinned: ${n.pinned ? 'yes' : 'no'}',
   if (n.archivedAt != null) 'archived: ${toIso(n.archivedAt!)}',
   if (n.private) 'private: yes',
+  if (n.template) 'template: yes',
   'made: ${toIso(n.createdAt)}',
   'edited: ${toIso(n.editedAt)}',
   '---',

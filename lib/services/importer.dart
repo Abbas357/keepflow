@@ -7,8 +7,10 @@ import 'package:uuid/uuid.dart';
 import '../data/models/models.dart';
 import '../data/repositories/app_repository.dart';
 import '../data/repositories/import_repository.dart';
+import '../data/repositories/link_repository.dart';
 import '../state/app_controller.dart';
 import '../state/category_tree.dart';
+import '../state/marked_text.dart';
 import '../state/transfer/incoming.dart';
 import '../state/transfer/zip.dart';
 import 'files.dart';
@@ -32,6 +34,9 @@ class ImportPlan {
   final List<_Spot> _tops;
   final List<_Spot> _categories;
 
+  /// The id here of each note of the file, by its key: links between them follow.
+  final Map<String, String> _ids;
+
   /// Notes that are here already, wherever they are now.
   final int here;
 
@@ -45,7 +50,8 @@ class ImportPlan {
     this.incoming,
     this._fresh,
     this._tops,
-    this._categories, {
+    this._categories,
+    this._ids, {
     required this.here,
     required this.gone,
     required this.sharedNames,
@@ -121,6 +127,7 @@ class Importer {
     var left = what.notes;
     final here = <String>{};
     final gone = <String>{};
+    final now = <String, String>{};
     for (var nth = 0; left.isNotEmpty; nth++) {
       final ids = {
         for (final n in left)
@@ -132,6 +139,7 @@ class Importer {
         final found = ids[n.key]!.map((id) => rows[id]).nonNulls;
         if (found.contains(false)) {
           here.add(n.key);
+          now[n.key] = ids[n.key]!.firstWhere((id) => rows[id] == false);
         } else if (found.contains(true)) {
           gone.add(n.key);
           next.add(n);
@@ -166,6 +174,7 @@ class Importer {
       [for (final (i, n) in want.indexed) (ids[i], places[i], n)],
       tops.values.toList(),
       categories.values.toList(),
+      {...now, for (final (i, n) in want.indexed) n.key: ids[i]},
       here: here.length,
       gone: again ? 0 : gone.difference(here).length,
       sharedNames: [
@@ -334,6 +343,7 @@ class Importer {
     var told = DateTime.now();
     String? stoppedBy;
     try {
+      final here = await _linkable(plan);
       for (final t in plan._tops) {
         if (stopped()) throw const FileProblem(_stopped);
         if (t.make) {
@@ -371,7 +381,7 @@ class Importer {
           final (id, place, note) = plan._fresh[i];
           // One with files comes alone: they are kept first, and take their time.
           if (some.isNotEmpty && note.files.isNotEmpty) break;
-          final (ready, missed) = await _ready(id, _open(place), note, exact: plan.incoming.exact, read: read);
+          final (ready, missed) = await _ready(id, _open(place), note, plan._ids, here, exact: plan.incoming.exact, read: read);
           lost += missed;
           some.add(ready);
           if (note.files.isNotEmpty) {
@@ -395,6 +405,7 @@ class Importer {
         }
         await Future<void>.delayed(Duration.zero);
       }
+      await _repo.settleLinks([for (final (id, _, _) in plan._fresh) id]);
     } on FileProblem catch (p) {
       stoppedBy = p.message;
     } on Object catch (e) {
@@ -414,11 +425,35 @@ class Importer {
     return app.tree.contains(p) ? p : Place.top(p.accountId!);
   }
 
+  /// The notes the links in [plan] can point to: those it brings, and those that are here.
+  Future<Set<String>> _linkable(ImportPlan plan) async {
+    final asked = {
+      for (final (_, _, note) in plan._fresh)
+        for (final l in note.lines)
+          for (final id in LinkRepository.idsIn(l.text, l.marks)) plan._ids[id] ?? id,
+    };
+    return {for (final (id, _, _) in plan._fresh) id, ...(await _repo.gone('notes', asked)).keys};
+  }
+
+  /// Links to other notes of the file point to where those are here. One to a note that is not [here] is left as the
+  /// plain words the file has for it, which are nowhere else.
+  static IncomingLine _linked(IncomingLine l, Map<String, String> ids, Set<String> here) {
+    if (!LinkRepository.holds(l.marks)) return l;
+    final m = LinkRepository.renamed(MarkedText.parse(l.text, l.marks), ids);
+    bool stays(Mark x) =>
+        x.kind != MarkKind.note ||
+        here.contains(x.url) ||
+        m.text.substring(m.utf16(x.start), m.utf16(x.end)) == LinkRepository.closedWords;
+    return l.withMarks(MarkedText(m.text, m.marks.where(stays).toList()).json);
+  }
+
   /// The note with its files kept on this device, and how many could not be read. Throws when there is no room.
   Future<(ReadyNote, int)> _ready(
     String id,
     Place place,
-    IncomingNote note, {
+    IncomingNote note,
+    Map<String, String> links,
+    Set<String> here, {
     required bool exact,
     required Future<Uint8List> Function(String at) read,
   }) async {
@@ -427,7 +462,8 @@ class Importer {
     final ids = <String>[];
     final lines = <IncomingLine>[];
     final seen = <String>{};
-    for (final (i, l) in note.lines.indexed) {
+    for (final (i, line) in note.lines.indexed) {
+      final l = _linked(line, links, here);
       // A note that keeps its id keeps those of its lines: the same note from another device is then the same rows.
       final lineId = own && l.key.isNotEmpty && seen.add(l.key) ? l.key : idFor(id, 'line $i');
       final f = l.file;

@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
@@ -39,6 +41,14 @@ class NoteFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final id = noteId;
+    Uri uri() => GoRouter.of(context).routerDelegate.currentConfiguration.uri;
+    final linked = id != null && Routes.before(uri()) != null;
+    // A note opened from a link goes back to the note it was opened from.
+    void close() {
+      final before = Routes.before(uri());
+      before == null ? onClose() : context.go(before);
+    }
+
     final wide = MediaQuery.sizeOf(context).width >= Breakpoints.pane;
     // One shape with a note open or not: the list keeps its place (scroll, search) under a note opened on a
     // phone, and the note keeps its editor when the window crosses the pane's width.
@@ -51,7 +61,7 @@ class NoteFrame extends StatelessWidget {
           if (id == null || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) {
             return KeyEventResult.ignored;
           }
-          onClose();
+          close();
           return KeyEventResult.handled;
         },
         child: LayoutBuilder(
@@ -100,8 +110,10 @@ class NoteFrame extends StatelessWidget {
                       find: find,
                       line: line,
                       pane: wide,
-                      onClose: onClose,
+                      linked: linked,
+                      onClose: close,
                       onGo: onGo,
+                      onOpenNote: (note) => context.go(Routes.linked(uri(), note)),
                     ),
                   ),
                 ],

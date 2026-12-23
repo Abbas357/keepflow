@@ -17,6 +17,8 @@ import '../parts.dart';
 import '../reminders/reminder_actions.dart';
 import '../widgets/common.dart';
 import 'file_actions.dart' show canSendFiles;
+import 'note_details.dart';
+import 'templates.dart';
 
 /// The shortcuts of a note's actions, shown in their tooltips.
 abstract final class NoteKeys {
@@ -27,6 +29,9 @@ abstract final class NoteKeys {
   static const remind = 'Alt+R';
   static const file = 'Alt+I';
   static const history = 'Alt+H';
+  static const duplicate = 'Alt+D';
+  static const template = 'Alt+T';
+  static const details = 'Alt+Enter';
   static const delete = 'Alt+Delete';
   static const close = 'Esc';
 }
@@ -314,6 +319,15 @@ Future<bool> showHistory(BuildContext context, Note n) async {
   },
 );
 
+/// Keep as template, or make it a note again, as a row of a note's menu.
+(IconData, String, Future<void> Function()) templateChoice(BuildContext context, Note? n) => (
+  n?.template ?? false ? Icons.sticky_note_2_outlined : Icons.file_copy_outlined,
+  n?.template ?? false ? 'Make it a note again' : 'Keep as template',
+  () async {
+    if (n != null) await toggleTemplate(context, n);
+  },
+);
+
 /// Pin, colour, move, archive and delete, from a card's menu, and its reminders, its history and copying it, which a
 /// viewer has too. [byHand]: the list is in the order by hand, so the note can go to its top or bottom, across the pages.
 Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand = false}) async {
@@ -322,11 +336,13 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
   final writes = app.tree.tops.any((a) => a.canEdit);
   final copy = (Icons.copy_all_outlined, 'Copy to', () => copyNotesTo(context, [n.id], first: n.accountId));
   final actions = <(IconData, String, Future<void> Function())>[
-    if (edit && byHand && n.archivedAt == null && n.trashedAt == null) ...[
+    if (n.template && n.trashedAt == null && writes)
+      (Icons.note_add_outlined, 'New note from this', () => useTemplate(context, n)),
+    if (edit && byHand && !n.template && n.archivedAt == null && n.trashedAt == null) ...[
       (Icons.vertical_align_top_rounded, 'Move to top', () => app.noteToEdge(n, top: true)),
       (Icons.vertical_align_bottom_rounded, 'Move to bottom', () => app.noteToEdge(n, top: false)),
     ],
-    if (edit && n.archivedAt == null)
+    if (edit && !n.template && n.archivedAt == null)
       (
         n.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
         n.pinned ? 'Unpin' : 'Pin',
@@ -337,7 +353,9 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
       (Icons.palette_outlined, 'Colour', () => colourNote(context, n)),
       (Icons.drive_file_move_outline, 'Move to', () => moveNote(context, n)),
       copy,
-      (
+      if (n.trashedAt == null) (Icons.control_point_duplicate_rounded, 'Duplicate', () => duplicateNote(context, n)),
+      if (n.trashedAt == null) templateChoice(context, n),
+      if (!n.template) (
         n.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
         n.archivedAt == null ? 'Archive' : 'Unarchive',
         () => archiveNote(context, n),
@@ -351,6 +369,7 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
     (Icons.file_download_outlined, 'Export or print', () => openNoteExport(context, n)),
     (Icons.code_rounded, 'Copy as Markdown', () => copyNoteAs(context, n, markdown: true)),
     (Icons.short_text_rounded, 'Copy as plain text', () => copyNoteAs(context, n, markdown: false)),
+    (Icons.info_outline_rounded, 'Note details', () => showNoteDetails(context, n)),
   ];
 
   final int? chosen;

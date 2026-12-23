@@ -3,6 +3,7 @@ import '../../state/transfer/keepflow_file.dart';
 import '../models/models.dart';
 import 'activity_repository.dart';
 import 'app_repository.dart';
+import 'link_repository.dart';
 
 /// A note ready to be written: where it goes, and the ids it and its lines get.
 typedef ReadyNote = ({String id, Place place, IncomingNote note, List<String> lineIds, List<IncomingLine> lines});
@@ -57,6 +58,10 @@ class ImportRepository {
     return true;
   }
 
+  /// Once every note is written: the links between them say the titles they may.
+  Future<void> settleLinks(Iterable<String> notes) =>
+      base.db.transaction((txn) => LinkRepository.follow(txn, const {}, inside: notes));
+
   /// Writes [notes] whole or not at all, after the notes that are in their places. One that came meanwhile, by sync,
   /// is left as it is. [log]: the top categories whose Activity page hears of it.
   Future<int> add(List<ReadyNote> notes, {Set<String> log = const {}}) => base.db.transaction((txn) async {
@@ -103,12 +108,16 @@ class ImportRepository {
         'trashed_at': n.trashed ? now : null,
         'checked_mode': n.checkedMode,
         if (n.private) ...{'private': 1, 'private_at': now},
+        if (n.template) 'template': 1,
         'created_by': by,
         'edited_by': by,
         'created_at': created,
         'updated_at': now,
       });
       final keys = <String, String>{};
+      final words = await LinkRepository.toStore(txn, [
+        for (final l in lines) {'text': l.text, 'marks': l.marks},
+      ], place.accountId!);
       for (final (i, l) in lines.indexed) {
         // A line's own id is taken only by a file someone wrote by hand.
         final lineId = there.contains(lineIds[i]) ? AppRepository.newId() : lineIds[i];
@@ -118,8 +127,8 @@ class ImportRepository {
           'account_id': place.accountId,
           'note_id': id,
           'kind': l.kind,
-          'text': l.text,
-          'marks': l.marks,
+          'text': words[i]['text'],
+          'marks': words[i]['marks'],
           'checked': l.checked ? 1 : 0,
           'indent': l.indent,
           'position': i + 1.0,

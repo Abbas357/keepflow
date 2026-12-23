@@ -26,6 +26,7 @@ final _known = <String, bool Function(String value)>{
   'colour': TileColors.names.contains,
   'pinned': const {'yes', 'no'}.contains,
   'private': const {'yes', 'no'}.contains,
+  'template': const {'yes', 'no'}.contains,
   for (final date in const ['archived', 'made', 'edited']) date: (v) => DateTime.tryParse(v) != null,
 };
 

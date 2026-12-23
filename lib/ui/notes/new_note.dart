@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,12 +10,16 @@ import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
+import 'templates.dart';
 
 /// The browser keeps Ctrl+N for a new window, so the web says Alt+N; both work wherever they reach the app.
 const newNoteKey = kIsWeb ? 'Alt+N' : 'Ctrl+N';
 
 /// A new note that starts as a list. The browser keeps Ctrl+L for its address bar.
 const newListKey = kIsWeb ? 'Alt+L' : 'Ctrl+L';
+
+/// A new note from a template. The browser keeps Ctrl+Shift+N for a private window.
+const newFromTemplateKey = kIsWeb ? 'Alt+Shift+N' : 'Ctrl+Shift+N';
 
 /// Opens a new note in [place], or, from Home or a place this person cannot write in, in the category last
 /// written in. [page] is the page of notes the person was on, kept for when the note closes. [list]: its first
@@ -27,7 +33,7 @@ void startNote(BuildContext context, Place place, {int page = 1, bool list = fal
   context.go(Routes.place(here ? place : const Place.home(), page: here ? page : 1, note: id));
 }
 
-/// Ctrl+N (Cmd+N) and Alt+N from anywhere in the app; Ctrl+L and Alt+L for a list.
+/// Ctrl+N (Cmd+N) and Alt+N from anywhere in the app; Ctrl+L and Alt+L for a list; with Shift, N is from a template.
 class NewNoteKeys extends StatefulWidget {
   final Widget child;
 
@@ -56,7 +62,8 @@ class _NewNoteKeysState extends State<NewNoteKeys> {
     if (context.read<AppController>().lock.locked) return false;
     final keys = HardwareKeyboard.instance;
     final ctrl = keys.isControlPressed || keys.isMetaPressed;
-    if (keys.isShiftPressed || !(ctrl ^ keys.isAltPressed)) return false;
+    final template = keys.isShiftPressed;
+    if (template && list || !(ctrl ^ keys.isAltPressed)) return false;
     // Not while a dialog or a sheet is over the page.
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     final uri = GoRouter.of(context).routerDelegate.currentConfiguration.uri;
@@ -64,13 +71,12 @@ class _NewNoteKeysState extends State<NewNoteKeys> {
     final place = parts.length >= 2 && parts.first == 'c'
         ? (parts.length == 2 ? Place.top(parts[1]) : Place.sub(parts[1], parts[2]))
         : const Place.home();
-    startNote(
-      context,
-      place,
-      page: Routes.pageIn(uri),
-      list: list,
-      over: uri.path == Routes.notes ? Routes.notes : null,
-    );
+    final over = uri.path == Routes.notes ? Routes.notes : null;
+    if (template) {
+      unawaited(newFromTemplate(context, place, page: Routes.pageIn(uri), over: over));
+    } else {
+      startNote(context, place, page: Routes.pageIn(uri), list: list, over: over);
+    }
     return true;
   }
 
@@ -78,12 +84,13 @@ class _NewNoteKeysState extends State<NewNoteKeys> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// New note and New list, at the foot of a list on a phone.
+/// New note and New list, at the foot of a list on a phone. New note held is New from template.
 class NewNoteButtons extends StatelessWidget {
   final VoidCallback onNote;
   final VoidCallback onList;
+  final VoidCallback onTemplate;
 
-  const NewNoteButtons({super.key, required this.onNote, required this.onList});
+  const NewNoteButtons({super.key, required this.onNote, required this.onList, required this.onTemplate});
 
   @override
   Widget build(BuildContext context) {
@@ -100,12 +107,18 @@ class NewNoteButtons extends StatelessWidget {
           child: const Icon(Icons.checklist_rounded),
         ),
         const SizedBox(width: 12),
-        FloatingActionButton.extended(
-          heroTag: 'new note',
-          tooltip: 'New note',
-          onPressed: onNote,
-          icon: const Icon(Icons.edit_outlined),
-          label: const Text('New note'),
+        // No tooltip: holding it down would show that in place of the templates.
+        GestureDetector(
+          onLongPress: () {
+            unawaited(HapticFeedback.selectionClick());
+            onTemplate();
+          },
+          child: FloatingActionButton.extended(
+            heroTag: 'new note',
+            onPressed: onNote,
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('New note'),
+          ),
         ),
       ],
     );
@@ -116,8 +129,9 @@ class NewNoteButtons extends StatelessWidget {
 class TakeANote extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onList;
+  final VoidCallback onTemplate;
 
-  const TakeANote({super.key, required this.onTap, required this.onList});
+  const TakeANote({super.key, required this.onTap, required this.onList, required this.onTemplate});
 
   @override
   Widget build(BuildContext context) {
@@ -148,6 +162,12 @@ class TakeANote extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   onPressed: onList,
                   icon: Icon(Icons.checklist_rounded, color: scheme.primary),
+                ),
+                IconButton(
+                  tooltip: 'New from template ($newFromTemplateKey)',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onTemplate,
+                  icon: Icon(Icons.arrow_drop_down_rounded, color: scheme.primary),
                 ),
               ],
             ),

@@ -47,6 +47,9 @@ class VersionLine {
 
   bool get isAttached => BlockKind.attached(kind);
 
+  VersionLine withText((String, String?) words) =>
+      VersionLine(id: id, kind: kind, text: words.$1, marks: words.$2, checked: checked, indent: indent, file: file);
+
   VersionLine withFile(String? file) =>
       VersionLine(id: id, kind: kind, text: text, marks: marks, checked: checked, indent: indent, file: file);
 
@@ -130,6 +133,17 @@ class NoteVersion {
     this.title = '',
     this.lines = const [],
   });
+
+  NoteVersion withLines(List<VersionLine> lines) => NoteVersion(
+    id: id,
+    accountId: accountId,
+    noteId: noteId,
+    madeAt: madeAt,
+    madeBy: madeBy,
+    reason: reason,
+    title: title,
+    lines: lines,
+  );
 
   bool get isConflict => reason == VersionReason.conflict;
 

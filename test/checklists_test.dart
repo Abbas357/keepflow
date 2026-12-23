@@ -281,7 +281,7 @@ void main() {
     Future<AppController> open(String path, {int upTo = AppDatabase.version}) async {
       final db = await AppDatabase.openWith(databaseFactoryFfi, path, upTo: upTo);
       final app = AppController(AppRepository(db, Actor(settings.userId, 'Ali')), settings);
-      await app.load();
+      await (upTo < AppDatabase.version ? writingOld(db, app.load) : app.load());
       return app;
     }
 
@@ -351,7 +351,7 @@ void main() {
         final now = await db.query(t);
         if (t == 'notes') {
           expect(now.single['checked_mode'], CheckedMode.stay);
-          expect({...now.single}..remove('checked_mode')..remove('edited_by')..remove('private')..remove('private_at'), before[t]!.single);
+          expect({...now.single}..remove('checked_mode')..remove('edited_by')..remove('private')..remove('private_at')..remove('template'), before[t]!.single);
         } else {
           expect(now, before[t], reason: t);
         }

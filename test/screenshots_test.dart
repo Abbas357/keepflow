@@ -1498,6 +1498,124 @@ void main() {
     await _shot(tester, 'welcome_$tag');
   });
 
+  scene('links', (tester, tag, phone, dark) async {
+    final (s, a, files, ideas, trip, packing) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      final work = a.tree.tops.firstWhere((t) => t.name == 'Work');
+      final ideas = Place.sub(work.id, a.tree.children(Place.top(work.id)).firstWhere((c) => c.name == 'Ideas').id);
+      Future<String> put(String title, List<MarkedText> lines, {String? color}) async {
+        final doc = NoteDoc.fresh(
+          id: AppRepository.newId(),
+          accountId: ideas.accountId!,
+          categoryId: ideas.categoryId,
+          newId: AppRepository.newId,
+        )..setTitle(title);
+        for (final (i, l) in lines.indexed) {
+          if (i > 0) doc.insert(i);
+          doc.setMarked(i, l);
+        }
+        await a.saveDoc(doc.takeSave()!);
+        if (color != null) await a.colorNote((await a.notes.note(doc.id))!, color);
+        return doc.id;
+      }
+
+      MarkedText link(String before, String words, String id, [String after = '']) => MarkedText('$before$words$after')
+          .add(MarkKind.note, before.length, before.length + words.length, id);
+      final trip = await put('Trip plan', [MarkedText('Boat at nine from the old harbour'), MarkedText('Two nights in the hut')]);
+      final gone = await put('Old route', [MarkedText('x')]);
+      final packing = await put('Packing', [
+        link('Everything for the ', 'Trip plan', trip, ' goes in one bag.'),
+        link('The hut: ', 'x', 'elsewhere'),
+        link('Not this way any more: ', 'Old route', gone),
+        MarkedText('Then '),
+      ], color: 'fern');
+      await put('سفر کا خرچ', [link('خرچ: ', 'Trip plan', trip, ' کے لیے')]);
+      await a.notes.purge(notes: [gone]);
+      await a.notesChanged();
+      final store = FolderFileStore(Directory.systemTemp.createTempSync('shots_links'));
+      return (s, a, Files(a, store: () async => store), ideas, trip, packing);
+    }))!;
+    Future<void> shown() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      }
+    }
+
+    await tester.pumpWidget(_app(s, a, files: files, at: Routes.place(ideas)));
+    await _shot(tester, 'links_cards_$tag');
+    if (!phone) {
+      await tester.tap(find.byTooltip(RegExp('^New from template')));
+    } else {
+      await tester.longPress(find.text('New note'));
+    }
+    await _shot(tester, 'templates_none_$tag');
+    await tester.tap(find.text('Add starter templates'));
+    await shown();
+    await shown();
+    await _shot(tester, 'templates_pick_$tag');
+    await tester.tap(find.text('Packing list'));
+    await shown();
+    await _shot(tester, 'templates_made_$tag');
+
+    go(tester, Routes.place(ideas, note: packing));
+    await shown();
+    await tester.enterText(find.widgetWithText(TextField, 'Then '), 'Then [');
+    await tester.enterText(find.widgetWithText(TextField, 'Then ['), 'Then [[');
+    await _shot(tester, 'links_picker_$tag');
+    await tester.enterText(find.widgetWithText(TextField, 'Then [['), 'Then [[tr');
+    await _shot(tester, 'links_narrowed_$tag');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _shot(tester, 'links_put_$tag');
+    if (phone) {
+      tester.testTextInput.hide();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await shown();
+    }
+    await tester.tap(find.byTooltip('More'));
+    await _shot(tester, 'links_menu_$tag');
+    await tester.tap(find.textContaining('Note details'));
+    await _shot(tester, 'links_details_$tag');
+    await tester.tap(find.text('Close'));
+    await shown();
+    go(tester, Routes.linked(Uri.parse(Routes.place(ideas, note: packing)), trip));
+    await _shot(tester, 'links_from_$tag');
+
+    go(tester, Routes.templates);
+    await _shot(tester, 'templates_page_$tag');
+    final shop = (await tester.runAsync(() => a.notes.templates()))!.items.first.note;
+    go(tester, Routes.withNotes(Routes.templates, note: shop.id));
+    await _shot(tester, 'templates_open_$tag');
+    go(tester, Routes.shortcuts);
+    await _shot(tester, 'shortcuts_$tag');
+    go(tester, Routes.help);
+    await shown();
+
+    // Only Android and a browser share in: the wide one is a browser's.
+    final was = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.finance.keepflow/capture'),
+      (call) async => call.method != 'take'
+          ? null
+          : {
+              'subject': 'Huts on the north shore',
+              'text': 'Open from May to October, two beds left in June.\nhttps://example.com/huts',
+              'files': [
+                {'path': '/shared/hut.jpg', 'mime': 'image/jpeg'},
+              ],
+              'lost': 0,
+            },
+    );
+    go(tester, Routes.capture);
+    await _shot(tester, 'capture_new_$tag');
+    await tester.tap(find.text('Add to a note'));
+    await shown();
+    await tester.tap(find.text('Trip plan'));
+    await _shot(tester, 'capture_add_$tag');
+    debugDefaultTargetPlatformOverride = was;
+  });
+
   scene('logo', (tester, tag, phone, dark) async {
     final (s, a) = (await tester.runAsync(() => _seed(dark: dark, many: false)))!;
     await tester.pumpWidget(

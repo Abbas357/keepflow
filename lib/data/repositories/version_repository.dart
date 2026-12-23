@@ -3,6 +3,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../state/versions.dart';
 import '../models/models.dart';
 import 'app_repository.dart';
+import 'link_repository.dart';
 
 /// A version as History lists it: everything but its words.
 typedef VersionHead = ({String id, DateTime madeAt, String madeBy, String reason});
@@ -59,7 +60,9 @@ class VersionRepository {
 
   Future<NoteVersion?> find(String id) async {
     final found = await rows(_db, [id]);
-    return found.isEmpty || found.first['deleted_at'] != null ? null : NoteVersion.fromRow(found.first);
+    if (found.isEmpty || found.first['deleted_at'] != null) return null;
+    final v = NoteVersion.fromRow(found.first);
+    return v.withLines(await LinkRepository.inVersion(_db, v.lines));
   }
 
   /// The note as the database has it now, as the lines of a version.

@@ -163,6 +163,9 @@ class SearchFilter {
 
   /// Only notes in the trash; without it none of them.
   final bool trashed;
+
+  /// Only templates; without it none of them, but for those in the trash.
+  final bool template;
   final EditedWhen? edited;
 
   /// The first and the last day of [EditedWhen.range].
@@ -179,6 +182,7 @@ class SearchFilter {
     this.pinned = false,
     this.archived = false,
     this.trashed = false,
+    this.template = false,
     this.edited,
     this.days,
     this.writtenBy,
@@ -195,6 +199,7 @@ class SearchFilter {
   SearchFilter withPinned(bool v) => _copy(pinned: v);
   SearchFilter withArchived(bool v) => _copy(archived: v);
   SearchFilter withTrashed(bool v) => _copy(trashed: v);
+  SearchFilter withTemplate(bool v) => _copy(template: v);
   SearchFilter withEdited(EditedWhen? v, [(DateTime, DateTime)? days]) => _copy(edited: () => v, days: () => days);
   SearchFilter withWriter(String? v) => _copy(writtenBy: () => v);
 
@@ -206,6 +211,7 @@ class SearchFilter {
     bool? pinned,
     bool? archived,
     bool? trashed,
+    bool? template,
     EditedWhen? Function()? edited,
     (DateTime, DateTime)? Function()? days,
     String? Function()? writtenBy,
@@ -217,6 +223,7 @@ class SearchFilter {
     pinned: pinned ?? this.pinned,
     archived: archived ?? this.archived,
     trashed: trashed ?? this.trashed,
+    template: template ?? this.template,
     edited: edited == null ? this.edited : edited(),
     days: days == null ? this.days : days(),
     writtenBy: writtenBy == null ? this.writtenBy : writtenBy(),
@@ -251,10 +258,12 @@ class SearchFilter {
       other.pinned == pinned &&
       other.archived == archived &&
       other.trashed == trashed &&
+      other.template == template &&
       other.edited == edited &&
       other.days == days &&
       other.writtenBy == writtenBy;
 
   @override
-  int get hashCode => Object.hash(color, hasList, hasReminder, file, pinned, archived, trashed, edited, days, writtenBy);
+  int get hashCode => 
+      Object.hash(color, hasList, hasReminder, file, pinned, archived, trashed, template, edited, days, writtenBy);
 }

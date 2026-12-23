@@ -92,6 +92,16 @@ class HelpPage extends StatelessWidget {
           SectionCard(
             padding: EdgeInsets.zero,
             child: ListTile(
+              leading: const Icon(Icons.keyboard_outlined),
+              title: const Text('Keyboard shortcuts'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push(Routes.shortcuts),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SectionCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
               leading: const Icon(Icons.privacy_tip_outlined),
               title: const Text('Privacy policy'),
               trailing: const Icon(Icons.chevron_right_rounded),

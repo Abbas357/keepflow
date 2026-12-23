@@ -12,6 +12,7 @@ import '../../state/versions.dart';
 import 'activity_repository.dart';
 import 'app_repository.dart';
 import 'file_repository.dart';
+import 'link_repository.dart';
 import 'move_repository.dart';
 import 'reminder_repository.dart';
 import 'version_repository.dart';
@@ -38,6 +39,7 @@ class NoteRepository {
   late final VersionRepository versions = VersionRepository(base);
   late final ActivityRepository activity = ActivityRepository(base);
   late final MoveRepository moves = MoveRepository(base);
+  late final LinkRepository links = LinkRepository(base);
 
   NoteRepository(this.base, [ReminderRepository? reminders]) : reminders = reminders ?? ReminderRepository(base);
 
@@ -49,7 +51,7 @@ class NoteRepository {
   static int daysLeft(DateTime trashedAt, [DateTime? now]) =>
       (trashDays - daysBetween(trashedAt, now ?? DateTime.now())).clamp(0, trashDays);
 
-  static const _shown = 'n.deleted_at IS NULL AND n.archived_at IS NULL AND n.trashed_at IS NULL';
+  static const _shown = 'n.deleted_at IS NULL AND n.archived_at IS NULL AND n.trashed_at IS NULL AND n.template = 0';
   static const _previewLines = 8;
   static const _fileKinds = "'${BlockKind.image}', '${BlockKind.video}', '${BlockKind.file}'";
 
@@ -84,15 +86,11 @@ class NoteRepository {
   /// In one transaction, so a save cannot slip in between reading a title and writing its key. A private note with
   /// no title goes by nothing: its place would hint at its first line.
   Future<void> ensureTitleKeys() => db.transaction((txn) async {
-    final rows = await txn.rawQuery('''SELECT n.id, n.title, CASE WHEN trim(n.title) = '' AND n.private = 0 THEN (
-             SELECT substr(b.text, 1, 1000) FROM note_blocks b
-             WHERE b.note_id = n.id AND b.deleted_at IS NULL AND trim(b.text) <> '' ORDER BY b.position, b.id LIMIT 1
-           ) END AS first
-         FROM notes n
+    final rows = await txn.rawQuery('''SELECT n.id, n.title, ${LinkRepository.firstLine()} FROM notes n
          WHERE n.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM note_keys k WHERE k.note_id = n.id)''');
     if (rows.isEmpty) return;
     final batch = txn.batch();
-    for (final r in rows) {
+    for (final r in await LinkRepository.firsts(txn, rows)) {
       batch.insert('note_keys', {
         'note_id': r['id'],
         'title_key': titleKey(r['title'] as String? ?? '', r['first'] as String? ?? ''),
@@ -232,14 +230,15 @@ class NoteRepository {
         [n.id],
       );
     }
-    final results = await batch.commit();
-    return [
-      for (final r in results)
-        [
-          for (final row in (r as List).cast<Map<String, Object?>>())
-            _cardLine(row),
-        ],
+    final rows = [
+      for (final (i, r) in (await batch.commit()).indexed)
+        for (final row in (r as List).cast<Map<String, Object?>>()) {...row, 'of': i},
     ];
+    final out = [for (final _ in notes) <CardLine>[]];
+    for (final row in await LinkRepository.named(db, rows)) {
+      out[row['of']! as int].add(_cardLine(row));
+    }
+    return out;
   }
 
   static CardLine _cardLine(Map<String, Object?> row) => CardLine(
@@ -321,7 +320,7 @@ class NoteRepository {
     final (within, args) = _within(const Place.home());
     return (
       live,
-      '$within AND n.deleted_at IS NULL AND n.trashed_at IS NULL AND n.archived_at IS NOT NULL',
+      '$within AND n.deleted_at IS NULL AND n.trashed_at IS NULL AND n.archived_at IS NOT NULL AND n.template = 0',
       [...liveArgs, ...args],
     );
   }
@@ -342,7 +341,7 @@ class NoteRepository {
     final (cte, where, args) = live();
     return (
       cte,
-      '$where AND n.archived_at IS NULL${colour == null ? '' : ' AND n.color IS ?'}',
+      '$where AND n.archived_at IS NULL AND n.template = 0${colour == null ? '' : ' AND n.color IS ?'}',
       [...args, if (colour != null) colour.$1],
     );
   }
@@ -430,6 +429,23 @@ class NoteRepository {
     );
   }
 
+  static (String, String, List<Object?>) _templates() {
+    final (cte, where, args) = live();
+    return (cte, '$where AND n.template = 1', args);
+  }
+
+  /// The templates of every category that shows, the last edited first.
+  Future<NotePage> templates({int page = 1}) async {
+    final (cte, where, args) = _templates();
+    return _page(
+      '$cte SELECT n.* FROM notes n WHERE $where ORDER BY n.edited_at DESC, n.id',
+      args,
+      '$cte SELECT COUNT(*) FROM notes n WHERE $where',
+      args,
+      page,
+    );
+  }
+
   Future<List<(String, bool)>> idsArchived([List<String>? accounts]) async {
     final (live, where, args) = _archive();
     final mine = accounts == null ? '' : ' AND n.account_id IN (${_marks(accounts.length)})';
@@ -488,7 +504,7 @@ class NoteRepository {
 
   static const _group =
       'account_id = ? AND category_id IS ? AND pinned = ? AND deleted_at IS NULL AND archived_at IS NULL '
-      'AND trashed_at IS NULL AND id != ?';
+      'AND trashed_at IS NULL AND template = 0 AND id != ?';
 
   /// Puts note [id] just before or after [targetId], among the notes of the target's place that are pinned as it
   /// is. The neighbours come from the database, so a note dropped at the edge of a page lands between that note
@@ -638,11 +654,12 @@ class NoteRepository {
         if (rows.isEmpty) return 0;
         final ids = [for (final r in rows) r['id'] as String];
         final lines = <String, StringBuffer>{};
-        for (final b in await txn.rawQuery(
-          '''SELECT b.note_id, b.text, $_fileName AS file_name FROM note_blocks b
+        final blocks = await txn.rawQuery(
+          '''SELECT b.note_id, b.text, b.marks, $_fileName AS file_name FROM note_blocks b
              WHERE b.note_id IN (${_marks(ids.length)}) AND b.deleted_at IS NULL ORDER BY b.note_id, b.position, b.id''',
           ids,
-        )) {
+        );
+        for (final b in await LinkRepository.named(txn, blocks)) {
           (lines[b['note_id'] as String] ??= StringBuffer())
             ..write('\n')
             ..write(foldWords(b['text'] as String? ?? '').text)
@@ -695,6 +712,7 @@ class NoteRepository {
     }
 
     need(filter.trashed ? 'n.trashed_at IS NOT NULL' : 'n.trashed_at IS NULL');
+    if (filter.template || !filter.trashed) need('n.template = ${filter.template ? 1 : 0}');
     if (filter.archived) need('n.archived_at IS NOT NULL');
     if (filter.pinned) need('n.pinned = 1');
     if (filter.color case (final name,)) need('n.color IS ?', [name]);
@@ -784,11 +802,13 @@ class NoteRepository {
       }
     }
     if (of.isEmpty) return const {};
+    final rows = [
+      for (final (i, r) in (await batch.commit()).indexed)
+        for (final row in (r as List).cast<Map<String, Object?>>()) {...row, 'of': of[i]},
+    ];
     final out = <String, List<CardLine>>{};
-    for (final (i, r) in (await batch.commit()).indexed) {
-      for (final row in (r as List).cast<Map<String, Object?>>()) {
-        (out[of[i]] ??= []).add(_foundLine(row, q));
-      }
+    for (final row in await LinkRepository.named(db, rows)) {
+      (out[row['of']! as String] ??= []).add(_foundLine(row, q));
     }
     return out;
   }
@@ -812,7 +832,7 @@ class NoteRepository {
     return rows.isEmpty ? null : Note.fromRow(rows.first);
   }
 
-  /// In order; [removed] also gives the rows taken out, so a merge knows of them.
+  /// In order, each link to a note under that note's title as it is now; [removed] also gives the rows taken out, so a merge knows of them.
   Future<List<Block>> blocks(String noteId, {bool removed = false}) async {
     final rows = await db.query(
       'note_blocks',
@@ -820,7 +840,7 @@ class NoteRepository {
       whereArgs: [noteId],
       orderBy: 'position, id',
     );
-    return rows.map(Block.fromRow).toList();
+    return (await LinkRepository.named(db, rows)).map(Block.fromRow).toList();
   }
 
   /// Writes one save of a note and gives the stamps its rows now carry: (blocks by id, the note's). Before a note
@@ -905,7 +925,7 @@ class NoteRepository {
         }
       }
       final batch = txn.batch();
-      for (final b in s.blocks) {
+      for (final b in await LinkRepository.toStore(txn, s.blocks, s.accountId)) {
         final id = b['id'] as String;
         final stamp = stamps[id] = stampAfter(had[id]);
         final row = {...b, 'account_id': s.accountId, 'note_id': s.noteId, 'updated_at': stamp, 'deleted_at': null};
@@ -952,6 +972,8 @@ class NoteRepository {
       _firstInt(await db.rawQuery('SELECT COUNT(*) FROM notes WHERE private = 1 AND deleted_at IS NULL')) > 0;
 
   Future<void> moveTo(String id, String? categoryId) => _set(id, {'category_id': categoryId});
+
+  Future<void> setTemplate(String id, bool template) => _set(id, {'template': template ? 1 : 0});
 
   Future<void> setArchived(String id, DateTime? at) => _set(id, {'archived_at': at == null ? null : toIso(at)});
 

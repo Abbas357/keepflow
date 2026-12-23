@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -17,6 +19,7 @@ import 'note_actions.dart';
 import 'note_card.dart';
 import 'new_note.dart';
 import 'note_frame.dart';
+import 'templates.dart';
 
 /// Every note of every category in one list, each marked with where it lives.
 class AllNotesPage extends StatefulWidget {
@@ -106,6 +109,9 @@ class _AllNotesPageState extends State<AllNotesPage> {
   void _new({bool list = false}) =>
       startNote(context, const Place.home(), page: widget.page, list: list, over: Routes.notes);
 
+  void _fromTemplate() =>
+      unawaited(newFromTemplate(context, const Place.home(), page: widget.page, over: Routes.notes));
+
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
@@ -153,7 +159,7 @@ class _AllNotesPageState extends State<AllNotesPage> {
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 640),
-                child: TakeANote(onTap: _new, onList: () => _new(list: true)),
+                child: TakeANote(onTap: _new, onList: () => _new(list: true), onTemplate: _fromTemplate),
               ),
             ),
           )
@@ -165,7 +171,7 @@ class _AllNotesPageState extends State<AllNotesPage> {
       onKeyEvent: _onKey,
       child: Scaffold(
         floatingActionButton: writes && phone
-            ? NewNoteButtons(onNote: _new, onList: () => _new(list: true))
+            ? NewNoteButtons(onNote: _new, onList: () => _new(list: true), onTemplate: _fromTemplate)
             : null,
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(kToolbarHeight),

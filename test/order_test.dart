@@ -27,7 +27,7 @@ void main() {
   Future<AppController> open({int upTo = AppDatabase.version}) async {
     final db = await AppDatabase.openWith(databaseFactoryFfi, '${folder.path}/keepflow.db', upTo: upTo);
     final a = AppController(AppRepository(db, Actor(settings.userId, 'Ali')), settings);
-    await a.load();
+    await (upTo < AppDatabase.version ? writingOld(db, a.load) : a.load());
     return a;
   }
 

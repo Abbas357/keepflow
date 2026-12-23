@@ -188,7 +188,7 @@ void main() {
       final settings = SettingsController(await SharedPreferences.getInstance());
       final db = await AppDatabase.openWith(databaseFactoryFfi, path, upTo: upTo);
       final a = AppController(AppRepository(db, Actor(settings.userId, 'Ali')), settings);
-      await a.load();
+      await (upTo < AppDatabase.version ? writingOld(db, a.load) : a.load());
       return a;
     }
 

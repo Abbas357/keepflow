@@ -5,6 +5,7 @@ import '../data/models/models.dart';
 import '../services/files.dart';
 import 'help/help_page.dart' deferred as help;
 import 'help/how_to_use_page.dart' deferred as how_to;
+import 'help/shortcuts_page.dart' deferred as shortcuts;
 import 'legal/privacy_policy_page.dart' deferred as privacy;
 import 'lock/lock_page.dart' deferred as lock;
 import 'notes/file_viewer.dart' deferred as file_viewer;
@@ -24,6 +25,9 @@ Widget helpPage() => help.HelpPage();
 
 final howToPart = Part(how_to.loadLibrary);
 Widget howToUsePage() => how_to.HowToUsePage();
+
+final shortcutsPart = Part(shortcuts.loadLibrary);
+Widget shortcutsPage() => shortcuts.ShortcutsPage();
 
 final lockPart = Part(lock.loadLibrary);
 Widget lockPage() => lock.LockPage();
@@ -78,6 +82,7 @@ Future<void> warmParts() => Future.wait([
   for (final part in [
     helpPart,
     howToPart,
+    shortcutsPart,
     privacyPart,
     inviteQrPart,
     inviteScanPart,

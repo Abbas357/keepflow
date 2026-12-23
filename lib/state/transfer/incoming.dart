@@ -55,6 +55,16 @@ class IncomingLine {
       file = null,
       key = '';
 
+  IncomingLine withMarks(String? marks) => IncomingLine(
+    text,
+    kind: kind,
+    marks: marks,
+    checked: checked,
+    indent: indent,
+    file: file,
+    key: key,
+  );
+
   IncomingLine _with({String? text, String? marks, int? indent}) => IncomingLine(
     text ?? this.text,
     kind: kind,
@@ -78,6 +88,7 @@ class IncomingNote {
   final DateTime? archivedAt;
   final bool trashed;
   final bool private;
+  final bool template;
   final String checkedMode;
   final List<IncomingLine> lines;
 
@@ -98,6 +109,7 @@ class IncomingNote {
     this.archivedAt,
     this.trashed = false,
     this.private = false,
+    this.template = false,
     this.checkedMode = CheckedMode.stay,
     this.lines = const [],
     this.reminders = const [],
@@ -115,6 +127,7 @@ class IncomingNote {
     archivedAt: archivedAt,
     trashed: trashed,
     private: private,
+    template: template,
     checkedMode: checkedMode,
     lines: lines,
     reminders: [

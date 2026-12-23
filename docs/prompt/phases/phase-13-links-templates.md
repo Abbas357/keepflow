@@ -54,18 +54,18 @@ lines of the project's own Kotlin in `MainActivity`, as the shell already has.
 
 ## Acceptance criteria
 
-- [ ] A link to "Trip plan" still opens it, and shows its new name, after the note is
+- [x] A link to "Trip plan" still opens it, and shows its new name, after the note is
       renamed.
-- [ ] "Linked from" on "Trip plan" lists the two notes that link to it.
-- [ ] A note made from the Shopping list template has every item unticked, and the template
+- [x] "Linked from" on "Trip plan" lists the two notes that link to it.
+- [x] A note made from the Shopping list template has every item unticked, and the template
       is unchanged.
-- [ ] Templates do not show in a category, in "All notes" or as search results unless
+- [x] Templates do not show in a category, in "All notes" or as search results unless
       Templates is chosen.
-- [ ] Text shared from another Android app is saved as a note with the phone offline (the
+- [x] Text shared from another Android app is saved as a note with the phone offline (the
       Kotlin and the reader of what arrives are in place and tested as far as a cloud
       session can; a real phone is the user's to try).
-- [ ] `/?new=list` opens a new list with the cursor in the first item.
-- [ ] `?` shows the shortcuts page, and every shortcut on it works.
-- [ ] Tests cover links through a rename and a removal, "Linked from", a template copy, what
+- [x] `/?new=list` opens a new list with the cursor in the first item.
+- [x] `?` shows the shortcuts page, and every shortcut on it works.
+- [x] Tests cover links through a rename and a removal, "Linked from", a template copy, what
       shared text becomes, and the database upgrade.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

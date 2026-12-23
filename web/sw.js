@@ -133,8 +133,36 @@ async function fromCacheOrNetwork(request, where) {
   return response;
 }
 
+// What another app shares into this one waits here for the app to read
+// (lib/services/capture_web.dart). It never leaves the device.
+const SHARED_CACHE = 'shared-into-keepflow';
+
+async function takeShared(request) {
+  const form = await request.formData();
+  const said = (name) => {
+    const value = form.get(name);
+    return typeof value === 'string' ? value : '';
+  };
+  const files = form.getAll('pictures').filter((file) => typeof file !== 'string');
+  await caches.delete(SHARED_CACHE);
+  const cache = await caches.open(SHARED_CACHE);
+  const at = (what) => new URL(`shared/${what}`, SCOPE).href;
+  await Promise.all(files.map((file, i) => cache.put(at(i), new Response(file))));
+  await cache.put(at('words'), new Response(JSON.stringify({
+    title: said('title'),
+    text: said('text'),
+    url: said('url'),
+    files: files.map((file) => ({ name: file.name, type: file.type })),
+  })));
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
+  if (request.method === 'POST' && new URL(request.url).pathname === `${SCOPE_PATH}share-target`) {
+    const open = () => Response.redirect(`${SCOPE}?shared=1`, 303);
+    event.respondWith(takeShared(request).then(open, open));
+    return;
+  }
   if (request.method !== 'GET' || request.headers.has('range')) return;
   const where = plan(new URL(request.url));
   if (!where) return;

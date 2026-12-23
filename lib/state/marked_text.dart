@@ -11,8 +11,20 @@ abstract final class MarkKind {
   static const strike = 'strike';
   static const link = 'link';
 
+  /// A link to another note: its `url` is that note's id, and the words under it are that note's title. It is one
+  /// thing: a change inside it leaves plain words.
+  static const note = 'note';
+
   /// Switched on and off over a selection, or before typing.
   static const styles = [bold, italic, underline, strike];
+}
+
+/// How the note a link points to is, where it is not simply there to open.
+abstract final class LinkState {
+  /// Not on this device: in a category this person does not have.
+  static const closed = 'closed';
+  static const trashed = 'trashed';
+  static const gone = 'gone';
 }
 
 /// One mark: [kind] over the letters [start] to [end] (not included), and for a link its address.
@@ -22,18 +34,26 @@ class Mark {
   final int end;
   final String? url;
 
-  const Mark(this.kind, this.start, this.end, [this.url]);
+  /// For a link to a note, its [LinkState]: worked out when a line is read (`LinkRepository`), and never stored.
+  final String? state;
 
-  Mark at(int start, int end) => Mark(kind, start, end, url);
+  const Mark(this.kind, this.start, this.end, [this.url, this.state]);
+
+  Mark at(int start, int end) => Mark(kind, start, end, url, state);
 
   bool sameStyle(Mark o) => o.kind == kind && o.url == url;
 
   @override
   bool operator ==(Object other) =>
-      other is Mark && other.kind == kind && other.start == start && other.end == end && other.url == url;
+      other is Mark &&
+      other.kind == kind &&
+      other.start == start &&
+      other.end == end &&
+      other.url == url &&
+      other.state == state;
 
   @override
-  int get hashCode => Object.hash(kind, start, end, url);
+  int get hashCode => Object.hash(kind, start, end, url, state);
 
   @override
   String toString() => 'Mark($kind, $start, $end${url == null ? '' : ', $url'})';
@@ -56,16 +76,26 @@ class MarkedText {
   /// A block's `text` and `marks` as stored. Marks that cannot be read are left out; none is ever made up.
   factory MarkedText.parse(String text, String? marks) {
     if (marks == null || marks.isEmpty) return MarkedText(text);
+    return MarkedText(text, _read(marks));
+  }
+
+  static List<Mark> _read(String marks) {
     try {
       final list = jsonDecode(marks);
-      if (list is! List) return MarkedText(text);
-      return MarkedText(text, [
+      if (list is! List) return const [];
+      return [
         for (final r in list)
           if (r is Map && r['kind'] is String && r['start'] is int && r['end'] is int)
-            Mark(r['kind'] as String, r['start'] as int, r['end'] as int, r['url'] is String ? r['url'] as String : null),
-      ]);
+            Mark(
+              r['kind'] as String,
+              r['start'] as int,
+              r['end'] as int,
+              r['url'] is String ? r['url'] as String : null,
+              r['kind'] == MarkKind.note && r['state'] is String ? r['state'] as String : null,
+            ),
+      ];
     } on FormatException {
-      return MarkedText(text);
+      return const [];
     }
   }
 
@@ -73,7 +103,7 @@ class MarkedText {
   String? get json => marks.isEmpty
       ? null
       : jsonEncode([
-          for (final m in marks) {'kind': m.kind, 'start': m.start, 'end': m.end, 'url': ?m.url},
+          for (final m in marks) {'kind': m.kind, 'start': m.start, 'end': m.end, 'url': ?m.url, 'state': ?m.state},
         ]);
 
   late final int length = text.characters.length;
@@ -117,7 +147,15 @@ class MarkedText {
         if (math.min(m.end, length) > math.max(m.start, 0)) m.at(math.max(m.start, 0), math.min(m.end, length)),
     ]..sort(_byStyle);
     final out = <Mark>[];
+    // Two links to notes side by side stay two, also when they are to the same one.
+    var free = 0;
+    for (final m in kept.where((m) => m.kind == MarkKind.note).toList()..sort((a, b) => a.start.compareTo(b.start))) {
+      if (m.start < free || m.url == null) continue;
+      free = m.end;
+      out.add(m);
+    }
     for (final m in kept) {
+      if (m.kind == MarkKind.note) continue;
       final last = out.isEmpty ? null : out.last;
       if (last != null && last.sameStyle(m) && m.start <= last.end) {
         out[out.length - 1] = last.at(last.start, math.max(last.end, m.end));
@@ -145,13 +183,15 @@ class MarkedText {
   /// selection, the marks over all of it.
   Set<String> over(int start, int end) => {
     for (final m in marks)
-      if (start == end ? m.start < start && start < m.end : m.start <= start && m.end >= end) m.kind,
+      if (m.kind != MarkKind.note && (start == end ? m.start < start && start < m.end : m.start <= start && m.end >= end)) m.kind,
   };
 
   Mark? markAt(String kind, int letter) =>
       marks.where((m) => m.kind == kind && m.start <= letter && letter < m.end).firstOrNull;
 
   Mark? linkAt(int letter) => markAt(MarkKind.link, letter);
+
+  Iterable<Mark> get noteLinks => marks.where((m) => m.kind == MarkKind.note);
 
   // ------------------------------------------------------------------ changing
 
@@ -194,6 +234,14 @@ class MarkedText {
     int mapEnd(int x) => x <= start ? x : (x > end ? x - d + n : start);
     final out = <Mark>[];
     for (final m in marks) {
+      if (m.kind == MarkKind.note) {
+        if (end <= m.start) {
+          out.add(m.at(m.start - d + n, m.end - d + n));
+        } else if (start >= m.end) {
+          out.add(m);
+        }
+        continue;
+      }
       final around = m.start < start && m.end > end;
       if (around && !styles.contains(m.kind)) {
         out
@@ -250,7 +298,7 @@ class MarkedText {
       final piece = '${text.substring(utf16(s), a)}$by${text.substring(b, utf16(e))}';
       put(MarkedText(piece, [
         for (final m in marks)
-          if (m.start <= s && m.end >= e) m.at(0, piece.characters.length),
+          if (m.kind != MarkKind.note && m.start <= s && m.end >= e) m.at(0, piece.characters.length),
       ]));
       from = e;
     }
@@ -310,6 +358,7 @@ class MarkedText {
         out.add(m);
         continue;
       }
+      if (m.kind == MarkKind.note) continue;
       if (m.start < at) out.add(m.at(m.start, at));
       if (m.end > end) out.add(m.at(end, m.end));
     }
@@ -322,7 +371,8 @@ class MarkedText {
     final t = text.substring(utf16(s), utf16(e));
     return MarkedText(t, [
       for (final m in marks)
-        if (m.end > s && m.start < e) m.at(math.max(m.start, s) - s, math.min(m.end, e) - s),
+        if (m.kind == MarkKind.note ? m.start >= s && m.end <= e : m.end > s && m.start < e)
+          m.at(math.max(m.start, s) - s, math.min(m.end, e) - s),
     ]);
   }
 
@@ -332,6 +382,61 @@ class MarkedText {
     ...marks,
     for (final m in other.marks) m.at(m.start + length, m.end + length),
   ]);
+
+  /// [marks] as a file or a row holds them: without how the notes that are linked to happen to be here.
+  static String? stateless(String? marks) => marks == null || !marks.contains('"state"')
+      ? marks
+      : MarkedText._('', [
+          for (final m in MarkedText._read(marks)) Mark(m.kind, m.start, m.end, m.url),
+        ]).json;
+
+  /// The words under each link to a note made what [title] gives for it, with its [LinkState]. One [title] knows
+  /// nothing of stays as it is.
+  MarkedText named((String words, String? state)? Function(String id) title) {
+    final links = [
+      for (final m in noteLinks)
+        if (title(m.url!) case final t?) (m, t.$1, t.$2),
+    ];
+    if (links.isEmpty) return this;
+    final words = StringBuffer();
+    // Each link's old letters and how many it has now.
+    final cuts = <(int, int, int)>[];
+    var from = 0;
+    for (final (m, now, _) in links) {
+      words
+        ..write(text.substring(utf16(from), utf16(m.start)))
+        ..write(now);
+      cuts.add((m.start, m.end, now.characters.length));
+      from = m.end;
+    }
+    words.write(text.substring(utf16(from)));
+    int shift(int x, {required bool end}) {
+      var by = 0;
+      for (final (a, b, n) in cuts) {
+        if (x <= a) break;
+        if (x < b) return a + by + (end ? n : 0);
+        by += n - (b - a);
+      }
+      return x + by;
+    }
+
+    final states = {for (final (m, _, state) in links) m: state};
+    return MarkedText(words.toString(), [
+      for (final m in marks)
+        Mark(
+          m.kind,
+          shift(m.start, end: false),
+          shift(m.end, end: true),
+          m.url,
+          states.containsKey(m) ? states[m] : m.state,
+        ),
+    ]);
+  }
+
+  /// The link to a note that letters [start] to [end] are a part of, but not the whole: taking them out takes it out.
+  Mark? linkAround(int start, int end) => start >= end
+      ? null
+      : noteLinks.where((m) => m.start <= start && end <= m.end && end - start < m.end - m.start).firstOrNull;
 
   static final _breaks = RegExp(r'\r\n|\r|\n');
 

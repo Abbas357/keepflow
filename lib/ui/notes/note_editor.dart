@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, listEquals;
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kTouchSlop;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +18,7 @@ import '../../core/utils/responsive.dart';
 import '../../core/utils/text_direction.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/app_repository.dart';
+import '../../data/repositories/link_repository.dart';
 import '../../data/repositories/note_repository.dart';
 import '../../services/files.dart';
 import '../../services/web_files_io.dart' if (dart.library.js_interop) '../../services/web_files_web.dart';
@@ -37,8 +38,11 @@ import '../widgets/found_text.dart';
 import '../widgets/part.dart';
 import 'file_block.dart';
 import 'find_bar.dart';
+import 'link_picker.dart';
 import 'marked_field.dart';
 import 'note_actions.dart';
+import 'note_details.dart';
+import 'templates.dart';
 
 /// One block's field. The field with the cursor goes with the cursor when lines split or join (see _carry), so
 /// what is typed next never lands in another field: [id] is the block it shows now.
@@ -95,11 +99,19 @@ class NoteEditor extends StatefulWidget {
   final VoidCallback onClose;
   final ValueChanged<Place> onGo;
 
+  /// A note this one links to, or that links to it: Back comes back here.
+  final ValueChanged<String> onOpenNote;
+
+  /// Opened from a link in another note: closing it goes back there.
+  final bool linked;
+
   const NoteEditor({
     super.key,
     required this.noteId,
     required this.onClose,
     required this.onGo,
+    required this.onOpenNote,
+    this.linked = false,
     this.newIn,
     this.find,
     this.line,
@@ -258,6 +270,14 @@ class _NoteEditorState extends State<NoteEditor> {
   bool _pasting = false;
   Timer? _hoverTimer;
 
+  /// The link to a note that `[[` is asking for.
+  _Asking? _asking;
+  OverlayEntry? _askingEntry;
+
+  /// The notes that link to this one, and the ids of those this one links to as they were last read.
+  List<LinkedNote> _linkedFrom = const [];
+  int _linksAt = -1;
+
   /// Where and when the last press on a line began, for telling a tap on a link.
   (Offset, DateTime, PointerDeviceKind)? _press;
 
@@ -318,6 +338,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _shownLineTimer?.cancel();
     _tintTimer?.cancel();
     _hoverEntry?.remove();
+    _askingEntry?.remove();
     // Left without closing: by the path, the browser's back, or another note opened in its place. A move waits for
     // what is still being written.
     final leaving = _left ? _saving ?? Future<void>.value() : _leave();
@@ -391,6 +412,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _syncFields();
     unawaited(_readReminders());
     unawaited(_readFiles());
+    unawaited(_readLinks());
     unawaited(_takeLost());
     unawaited(_see());
     unawaited(_readMoving());
@@ -404,6 +426,10 @@ class _NoteEditorState extends State<NoteEditor> {
         _titleFocus.requestFocus();
       }
     }
+    // The keys of the note work as soon as it is open, unless its reader is typing in the search box.
+    final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+    final blank = doc.title.isEmpty && doc.body.isEmpty;
+    if (note != null && !blank && !typing) _noteFocus.requestFocus();
   }
 
   _Field _field(DocBlock b) => _fields.putIfAbsent(b.id, () {
@@ -592,12 +618,28 @@ class _NoteEditorState extends State<NoteEditor> {
     var m = f.text.marked;
     final edit = f.text.lastEdit;
     final clip = _pasting ? _pasted(edit) : null;
+    // Enter on a phone's keyboard comes as a line break: it takes the note that is offered.
+    if (_asking case final asking? when asking.block == id && edit?.$3 == '\n' && asking.found.isNotEmpty) {
+      final old = doc.blocks[i].marked;
+      f.text.show(old, selection: TextSelection.collapsed(offset: math.min(asking.end, old.text.length)));
+      return _pickLink(asking.found[asking.at]);
+    }
+    if (edit != null && edit.$3.isEmpty) {
+      final had = doc.blocks[i].marked;
+      final cut = had.linkAround(edit.$1, edit.$2);
+      if (cut != null && had.replace(edit.$1, edit.$2, '').text == text) {
+        m = had.replace(cut.start, cut.end, '', on: const {});
+        text = m.text;
+        f.text.show(m, selection: TextSelection.collapsed(offset: m.utf16(cut.start)));
+      }
+    }
     // Letters typed one after another are one step; a paste is a step of its own.
     final tag = _pasting || edit == null || edit.$3.characters.length > 1 ? '' : UndoStep.typing;
     _pasting = false;
     try {
       final cursor = f.text.selection.baseOffset < 0 ? text.length : f.text.selection.baseOffset;
       if (text.contains('\n') || text.contains('\r')) {
+        _stopAsking();
         List<DocLine?>? styles;
         if (clip != null && clip.lines.length > 1) {
           m = m.paint(edit!.$1, MarkedText.joinLines([for (final l in clip.lines) l.text]));
@@ -638,6 +680,7 @@ class _NoteEditorState extends State<NoteEditor> {
       _tell(p.message);
     }
     _changed(structure: false, tag: tag);
+    _askLink(f);
   }
 
   /// What was just pasted, when it is what was last copied in KeepFlow.
@@ -775,6 +818,7 @@ class _NoteEditorState extends State<NoteEditor> {
       unawaited(_readMoving());
     }
     if (_app.revision != _attachedAt) unawaited(_readFiles());
+    if (_app.revision != _linksAt) unawaited(_readLinks());
     if (_app.arrivals == _arrivals) return;
     _arrivals = _app.arrivals;
     unawaited(_takeArrivals());
@@ -788,6 +832,7 @@ class _NoteEditorState extends State<NoteEditor> {
         f.unfocus();
       }
       _hideLink();
+      _stopAsking();
     } else if (_doc != null) {
       unawaited(_see());
     }
@@ -922,8 +967,11 @@ class _NoteEditorState extends State<NoteEditor> {
       return;
     }
     if (_focused == id) _focused = null;
+    if (_asking?.block == id) _stopAsking();
     final doc = _doc;
     if (doc == null) return;
+    // The line may hold a link whose note got another name while it was typed in.
+    if (_linksAt >= 0 && doc.linked.isNotEmpty) unawaited(_readLinks());
     _record();
     final before = _looks();
     final m = doc.leave(id);
@@ -1009,6 +1057,9 @@ class _NoteEditorState extends State<NoteEditor> {
     final plain = !keys.isShiftPressed && !keys.isAltPressed && !_ctrl;
     final item = doc.blocks[i].isItem;
     final listed = doc.blocks[i].isListed;
+    if (_asking case final asking? when asking.block == id && !_ctrl && !keys.isAltPressed) {
+      if (_askingKey(asking, key)) return KeyEventResult.handled;
+    }
     // Lines are reached in the order they show, which is not their order when ticked items go to the bottom.
     final shown = _shown();
     final at = shown.indexOf(i);
@@ -1508,7 +1559,7 @@ class _NoteEditorState extends State<NoteEditor> {
     final i = doc?.indexOf(id) ?? -1;
     if (doc == null || f == null || i < 0 || _readOnly) return;
     final m = f.text.marked;
-    final next = m.remove(MarkKind.link, m.letterOf(hit.start), m.letterOf(hit.end));
+    final next = m.remove(hit.note ? MarkKind.note : MarkKind.link, m.letterOf(hit.start), m.letterOf(hit.end));
     doc.setMarked(i, next);
     f.text.show(next);
     _changed(structure: false);
@@ -1539,9 +1590,207 @@ class _NoteEditorState extends State<NoteEditor> {
     final quick = DateTime.now().difference(p.$2) < const Duration(milliseconds: 500);
     if (!quick || (e.position - p.$1).distance > kTouchSlop) return;
     final touch = p.$3 == PointerDeviceKind.touch || p.$3 == PointerDeviceKind.stylus;
-    if (!touch && !modPressed && !_readOnly) return;
-    final hit = _linkAt(f, e.position);
-    if (hit != null) unawaited(openLink(context, hit.$1.url));
+    final hit = _linkAt(f, e.position)?.$1;
+    // A link to a note is one thing: there is nothing in it to put the cursor in, so a click opens it too.
+    if (hit != null && (touch || modPressed || _readOnly || hit.note)) _openHit(hit);
+  }
+
+  void _openHit(LinkHit hit) => hit.note ? unawaited(_openNote(hit.url, hit.state)) : unawaited(openLink(context, hit.url));
+
+  Future<void> _openNote(String id, [String? state]) async {
+    if (state == LinkState.closed) {
+      return _tell('You cannot open this note: it is not in a category you have, or it has not arrived here yet.');
+    }
+    if (state == LinkState.gone) return _tell('This note was deleted.');
+    if (id == widget.noteId) return _tell('This link is to the note you are in.');
+    _hideLink();
+    await _leave();
+    if (mounted) widget.onOpenNote(id);
+  }
+
+  /// The notes that link here, and the titles of those this one links to as they are now.
+  Future<void> _readLinks() async {
+    final asked = _linksAt = _app.revision;
+    final doc = _doc;
+    if (doc == null) return;
+    final from = await _app.notes.links.to(widget.noteId);
+    final linked = doc.linked;
+    final shown = linked.isEmpty ? null : await _app.notes.links.reader(linked);
+    if (!_alive || asked != _linksAt || _doc != doc) return;
+    if (shown != null) {
+      _record();
+      final changed = doc.retitle(shown, focused: _focused);
+      if (changed.isNotEmpty) {
+        _steps.retitle(changed, shown);
+        // No step of this person's, and nothing to save.
+        _base = doc.state;
+        _syncFields();
+      }
+    }
+    if (!listEquals(from, _linkedFrom)) setState(() => _linkedFrom = from);
+  }
+
+  // ------------------------------------------------------------------ asking for a link to a note
+
+  /// After a change to the words of [f]: `[[` just typed opens the list, and what follows it narrows the list.
+  void _askLink(_Field f) {
+    final sel = f.text.selection;
+    final asked = sel.isValid && sel.isCollapsed ? linkAsked(f.text.text, sel.baseOffset) : null;
+    final had = _asking;
+    final same = had != null && asked != null && had.block == f.id && had.start == asked.start;
+    if (asked == null || !same && asked.typed.isNotEmpty) return _stopAsking();
+    if (same) {
+      had
+        ..typed = asked.typed
+        ..at = 0
+        ..narrow();
+      _askingEntry?.markNeedsBuild();
+      return;
+    }
+    if (!(f.text.lastEdit?.$3.endsWith('[') ?? false)) return _stopAsking();
+    _stopAsking();
+    _hideLink();
+    final now = _asking = _Asking(f.id, asked.start);
+    Overlay.of(context).insert(_askingEntry = OverlayEntry(builder: _askingList));
+    unawaited(
+      _app.notes.links.all(but: widget.noteId).then((all) {
+        if (!_alive || _asking != now) return;
+        now
+          ..picks = LinkPicks(all)
+          ..narrow();
+        _askingEntry?.markNeedsBuild();
+      }),
+    );
+  }
+
+  void _stopAsking() {
+    _asking = null;
+    _askingEntry?.remove();
+    _askingEntry = null;
+  }
+
+  /// The keys of the list while it shows. Any that moves the cursor closes it.
+  bool _askingKey(_Asking asking, LogicalKeyboardKey key) {
+    final n = asking.found.length;
+    switch (key) {
+      case LogicalKeyboardKey.escape:
+        _stopAsking();
+        return true;
+      case LogicalKeyboardKey.arrowDown || LogicalKeyboardKey.arrowUp when n > 0:
+        asking.at = (asking.at + (key == LogicalKeyboardKey.arrowDown ? 1 : n - 1)) % n;
+        _askingEntry?.markNeedsBuild();
+        return true;
+      case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.tab when n > 0:
+        _pickLink(asking.found[asking.at]);
+        return true;
+      case LogicalKeyboardKey.arrowDown ||
+          LogicalKeyboardKey.arrowUp ||
+          LogicalKeyboardKey.arrowLeft ||
+          LogicalKeyboardKey.arrowRight ||
+          LogicalKeyboardKey.home ||
+          LogicalKeyboardKey.end:
+        _stopAsking();
+    }
+    return false;
+  }
+
+  void _placeAsking(_Asking asking) {
+    if (!_alive || _asking != asking) return;
+    final f = _fields[asking.block];
+    final r = f == null ? null : _render(f.key);
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (r == null || !r.attached || overlay == null) return;
+    final caret = r.getLocalRectForCaret(TextPosition(offset: math.min(asking.start, f!.text.text.length)));
+    final near = MatrixUtils.transformRect(r.getTransformTo(overlay), caret);
+    if (near == asking.near) return;
+    asking.near = near;
+    _askingEntry?.markNeedsBuild();
+  }
+
+  Widget _askingList(BuildContext context) {
+    final asking = _asking;
+    if (asking == null) return const SizedBox.shrink();
+    // The field cannot be measured while the page is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _placeAsking(asking));
+    final near = asking.near;
+    if (near == null) return const SizedBox.shrink();
+    // Above a phone's keyboard and its toolbar.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: CustomSingleChildLayout(
+        delegate: _NearRect(near),
+        child: TextFieldTapRegion(
+          child: LinkPicker(
+            found: asking.found,
+            at: asking.at,
+            recent: asking.typed.trim().isEmpty,
+            waiting: asking.picks == null,
+            onPick: _pickLink,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// `[[` and what was typed after it become a link to [n].
+  void _pickLink(LinkedNote n) {
+    final asking = _asking;
+    _stopAsking();
+    final doc = _doc;
+    final f = asking == null ? null : _fields[asking.block];
+    final i = asking == null ? -1 : doc?.indexOf(asking.block) ?? -1;
+    if (doc == null || f == null || i < 0 || _readOnly) return;
+    final m = f.text.marked;
+    // Changed from elsewhere meanwhile.
+    if (asking!.end > m.text.length || m.text.substring(asking.start, asking.end) != '[[${asking.typed}') return;
+    final a = m.letterOf(asking.start);
+    final b = m.letterOf(asking.end);
+    final rest = m.text.substring(asking.end);
+    var next = m.replace(a, b, n.title, on: const {});
+    final to = a + MarkedText(n.title).length;
+    next = next.add(MarkKind.note, a, to, n.id);
+    if (rest.isEmpty) next = next.replace(to, to, ' ', on: const {});
+    try {
+      doc.setMarked(i, next);
+    } on LimitProblem catch (p) {
+      return _tell(p.message);
+    }
+    f.text.show(next, selection: TextSelection.collapsed(offset: next.utf16(rest.isEmpty ? to + 1 : to)));
+    _changed(structure: false);
+    if (!f.focus.hasFocus) f.focus.requestFocus();
+  }
+
+  /// "Link to a note" in the menu: `[[` typed for the person, at the cursor, or at the end of the note.
+  void _startLink() {
+    final doc = _doc;
+    if (doc == null || _readOnly) return;
+    if (_fields[_last] == null) {
+      final last = doc.blocks.last;
+      var end = doc.blocks.length - 1;
+      try {
+        // Not in a caption, nor in an item that may be folded away.
+        if (last.isAttached || last.checked) {
+          end = doc.insert(doc.blocks.length).block;
+          _syncFields();
+          _changed(structure: true);
+        }
+      } on LimitProblem catch (p) {
+        return _tell(p.message);
+      }
+      _last = doc.blocks[end].id;
+      _focusAt(Caret(end, doc.blocks[end].text.length));
+    }
+    final f = _fields[_last]!;
+    if (!f.focus.hasFocus) f.focus.requestFocus();
+    final at = f.text.selection.isValid ? f.text.selection.end : f.text.text.length;
+    final text = f.text.text;
+    final put = at > 0 && text[at - 1].trim().isNotEmpty ? ' [[' : '[[';
+    f.text.value = TextEditingValue(
+      text: '${text.substring(0, at)}$put${text.substring(at)}',
+      selection: TextSelection.collapsed(offset: at + put.length),
+    );
+    _onText(f.id, f.text.text);
   }
 
   void _hovered(_Field f, PointerHoverEvent e) {
@@ -1588,15 +1837,20 @@ class _NoteEditorState extends State<NoteEditor> {
           onEnter: (_) => _hoverTimer?.cancel(),
           onExit: (_) => _hideLinkSoon(),
           child: LinkCard(
-            url: hit.url,
-            onOpen: () {
-              _hideLink();
-              unawaited(openLink(this.context, hit.url));
-            },
-            onCopy: () {
-              _hideLink();
-              unawaited(copyAddress(this.context, hit.url));
-            },
+            url: hit.note ? (_fields[id]?.text.text ?? '').safeCut(hit.start, hit.end) : hit.url,
+            note: hit.note,
+            onOpen: hit.state == LinkState.closed || hit.state == LinkState.gone
+                ? null
+                : () {
+                    _hideLink();
+                    _openHit(hit);
+                  },
+            onCopy: hit.note
+                ? null
+                : () {
+                    _hideLink();
+                    unawaited(copyAddress(this.context, hit.url));
+                  },
             onRemove: hit.stored && !_readOnly
                 ? () {
                     _hideLink();
@@ -1636,23 +1890,24 @@ class _NoteEditorState extends State<NoteEditor> {
         ? linksIn(f.text.marked).where((l) => l.start <= sel.start && sel.end <= l.end).firstOrNull
         : null;
     if (hit != null) {
-      final shown = shownAddress(hit.url);
+      final shown = hit.note ? f.text.text.safeCut(hit.start, hit.end) : shownAddress(hit.url);
       final label = shown.length > 40 ? '${shown.substring(0, 39)}…' : shown;
       items.insertAll(0, [
         ContextMenuButtonItem(
           label: 'Open $label',
           onPressed: () {
             ContextMenuController.removeAny();
-            unawaited(openLink(context, hit.url));
+            _openHit(hit);
           },
         ),
-        ContextMenuButtonItem(
-          label: 'Copy address',
-          onPressed: () {
-            ContextMenuController.removeAny();
-            unawaited(copyAddress(context, hit.url));
-          },
-        ),
+        if (!hit.note)
+          ContextMenuButtonItem(
+            label: 'Copy address',
+            onPressed: () {
+              ContextMenuController.removeAny();
+              unawaited(copyAddress(context, hit.url));
+            },
+          ),
         if (hit.stored && !_readOnly)
           ContextMenuButtonItem(
             label: 'Remove link',
@@ -2234,8 +2489,17 @@ class _NoteEditorState extends State<NoteEditor> {
       unawaited(_history());
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
+      unawaited(_details());
+      return KeyEventResult.handled;
+    }
     if (_readOnly) return KeyEventResult.ignored;
+    final template = _note?.template ?? false;
     final Future<void> Function()? action = switch (key) {
+      LogicalKeyboardKey.keyD => _duplicate,
+      LogicalKeyboardKey.keyT => _template,
+      // A template is in none of the lists where these two show.
+      LogicalKeyboardKey.keyP || LogicalKeyboardKey.keyA when template => null,
       LogicalKeyboardKey.keyP => _pin,
       LogicalKeyboardKey.keyC => _colour,
       LogicalKeyboardKey.keyM => _move,
@@ -2352,6 +2616,29 @@ class _NoteEditorState extends State<NoteEditor> {
   Future<void> _copyTo() async {
     final n = await _written();
     if (n != null && mounted) await copyNotesTo(context, [n.id], first: n.accountId);
+  }
+
+  Future<void> _duplicate() async {
+    final n = await _written();
+    if (n != null && mounted) await duplicateNote(context, n);
+  }
+
+  Future<void> _template() async {
+    final n = await _written();
+    if (n == null || !mounted) return;
+    await toggleTemplate(context, n);
+    await _refresh();
+  }
+
+  Future<void> _use() async {
+    final n = await _written();
+    if (n != null && mounted) await useTemplate(context, n);
+  }
+
+  Future<void> _details() async {
+    final n = await _written();
+    if (n != null && mounted) await showNoteDetails(context, n);
+    if (_alive) _noteFocus.requestFocus();
   }
 
   Future<void> _send() async {
@@ -2521,9 +2808,9 @@ class _NoteEditorState extends State<NoteEditor> {
       doc.categoryId == null ? Place.top(doc.accountId) : Place.sub(doc.accountId, doc.categoryId!);
 
   Widget _closeButton() => IconButton(
-    tooltip: 'Close (${NoteKeys.close})',
+    tooltip: '${widget.linked ? 'Back to the note before' : 'Close'} (${NoteKeys.close})',
     onPressed: _close,
-    icon: Icon(widget.pane ? Icons.close_rounded : Icons.arrow_back_rounded),
+    icon: Icon(widget.pane && !widget.linked ? Icons.close_rounded : Icons.arrow_back_rounded),
   );
 
   Widget _bar(BuildContext context, NoteDoc doc) {
@@ -2552,6 +2839,8 @@ class _NoteEditorState extends State<NoteEditor> {
           );
 
     final trashed = note?.trashedAt != null;
+    final template = note?.template ?? false;
+    String keyed(String label, String key) => context.isPhone ? label : '$label ($key)';
     final find = IconButton(
       tooltip: 'Find in note (Ctrl+F)',
       onPressed: _askFind,
@@ -2577,7 +2866,7 @@ class _NoteEditorState extends State<NoteEditor> {
           icon: const Icon(Icons.delete_forever_outlined),
         ),
       ] else if (!_readOnly) ...[
-        if (note?.archivedAt == null)
+        if (note?.archivedAt == null && !template)
           IconButton(
             tooltip: '${note?.pinned ?? false ? 'Unpin' : 'Pin'} (${NoteKeys.pin})',
             onPressed: _pin,
@@ -2594,7 +2883,7 @@ class _NoteEditorState extends State<NoteEditor> {
             onPressed: _move,
             icon: const Icon(Icons.drive_file_move_outline),
           ),
-        if (!small)
+        if (!small && !template)
           IconButton(
             tooltip: '${note?.archivedAt == null ? 'Archive' : 'Unarchive'} (${NoteKeys.archive})',
             onPressed: _archive,
@@ -2617,7 +2906,7 @@ class _NoteEditorState extends State<NoteEditor> {
               (() => _askFind(replace: true), Icons.find_replace_rounded, 'Replace'),
               (() => unawaited(_move()), Icons.drive_file_move_outline, 'Move to'),
             ],
-            if (small)
+            if (small && !template)
               (
                 () => unawaited(_archive()),
                 note?.archivedAt == null ? Icons.archive_outlined : Icons.unarchive_outlined,
@@ -2625,16 +2914,28 @@ class _NoteEditorState extends State<NoteEditor> {
               ),
             if (!trashed && _app.tree.tops.any((a) => a.canEdit))
               (() => unawaited(_copyTo()), Icons.copy_all_outlined, 'Copy to'),
-            if (!_readOnly)
+            if (!_readOnly) ...[
+              (
+                () => unawaited(_duplicate()),
+                Icons.control_point_duplicate_rounded,
+                keyed('Duplicate', NoteKeys.duplicate),
+              ),
+              () {
+                final (icon, label, _) = templateChoice(context, note);
+                return (() => unawaited(_template()), icon, keyed(label, NoteKeys.template));
+              }(),
               () {
                 final (icon, label, _) = privateChoice(context, note);
                 return (() => unawaited(_private()), icon, label);
               }(),
+              (_startLink, Icons.sticky_note_2_outlined, keyed('Link to a note', '[[')),
+            ],
             (() => unawaited(_send()), Icons.send_outlined, 'Send'),
             (() => unawaited(_history()), Icons.history_rounded, 'History${narrow ? '' : ' (${NoteKeys.history})'}'),
             (() => unawaited(_export()), Icons.file_download_outlined, 'Export or print'),
             (() => unawaited(_copyAs(markdown: true)), Icons.code_rounded, 'Copy as Markdown'),
             (() => unawaited(_copyAs(markdown: false)), Icons.short_text_rounded, 'Copy as plain text'),
+            (() => unawaited(_details()), Icons.info_outline_rounded, keyed('Note details', NoteKeys.details)),
           ])
             PopupMenuItem(
               value: act,
@@ -2667,6 +2968,19 @@ class _NoteEditorState extends State<NoteEditor> {
             )
           else if (note?.archivedAt != null)
             _Banner(text: 'Archived', style: t.bodySmall),
+          if (template && !trashed)
+            _Banner(
+              text: 'A template: new notes are made from it',
+              style: t.bodySmall,
+              action: _app.newNotePlace == null
+                  ? null
+                  : TextButton.icon(
+                      onPressed: _use,
+                      icon: const Icon(Icons.note_add_outlined, size: 18),
+                      label: const Text('New note from this'),
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    ),
+            ),
           if (note?.private ?? false) _Banner(text: 'Private', style: t.bodySmall),
           if (_moving)
             _Banner(
@@ -2776,7 +3090,7 @@ class _NoteEditorState extends State<NoteEditor> {
       final field = KeyedSubtree(
         key: f.key,
         child: Listener(
-          onPointerDown: (e) => _press = (e.position, DateTime.now(), e.kind),
+          onPointerDown: (e) => _press = e.buttons == kPrimaryButton ? (e.position, DateTime.now(), e.kind) : null,
           onPointerUp: (e) => _released(f, e),
           child: MouseRegion(
             onHover: (e) => _hovered(f, e),
@@ -2956,6 +3270,7 @@ class _NoteEditorState extends State<NoteEditor> {
                           ],
                         ),
                       ),
+                    if (_linkedFrom.isNotEmpty) LinkedFrom(notes: _linkedFrom, onOpen: _openNote),
                   ],
                 ),
               ),
@@ -3194,8 +3509,9 @@ class _NoteEditorState extends State<NoteEditor> {
 class _Banner extends StatelessWidget {
   final String text;
   final TextStyle? style;
+  final Widget? action;
 
-  const _Banner({required this.text, this.style});
+  const _Banner({required this.text, this.style, this.action});
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -3206,7 +3522,14 @@ class _Banner extends StatelessWidget {
         color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Text(text, style: style),
+      child: action == null
+          ? Text(text, style: style)
+          : Wrap(
+              spacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [Text(text, style: style), action!],
+            ),
     ),
   );
 }
@@ -3567,6 +3890,29 @@ class _TextIcon extends StatelessWidget {
 }
 
 /// Puts a card just below [anchor], or above it when there is no room below, inside the screen.
+extension on String {
+  String safeCut(int start, int end) => substring(math.min(start, length), math.min(end, length));
+}
+
+/// A link to a note being asked for: `[[` at [start] in line [block], and the notes that fit what follows it.
+class _Asking {
+  final String block;
+  final int start;
+  String typed = '';
+  int at = 0;
+  LinkPicks? picks;
+  List<LinkedNote> found = const [];
+
+  /// Where the `[[` is on the page.
+  Rect? near;
+
+  _Asking(this.block, this.start);
+
+  int get end => start + 2 + typed.length;
+
+  void narrow() => found = picks?.of(typed) ?? const [];
+}
+
 class _NearRect extends SingleChildLayoutDelegate {
   final Rect anchor;
 

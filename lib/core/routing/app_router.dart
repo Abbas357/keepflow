@@ -6,10 +6,12 @@ import 'package:go_router/go_router.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../ui/backup/backup_page.dart';
+import '../../ui/capture/capture_page.dart';
 import '../../ui/home/place_page.dart';
 import '../../ui/navigation/app_shell.dart';
 import '../../ui/notes/all_notes_page.dart';
 import '../../ui/notes/archive_page.dart';
+import '../../ui/notes/templates_page.dart';
 import '../../ui/notes/trash_page.dart';
 import '../../ui/parts.dart';
 import '../../ui/reminders/reminders_page.dart';
@@ -34,12 +36,17 @@ class Routes {
   static const lock = '/settings/lock';
   static const help = '/help';
   static const howToUse = '/how-to-use';
+
+  /// What another app shared, to be put in a note.
+  static const capture = '/capture';
+  static const shortcuts = '/shortcuts';
   // Not /privacy: that is the public HTML page (web/privacy/index.html).
   static const privacyPolicy = '/privacy-policy';
   static const sharing = '/sharing';
   static const notifications = '/notifications';
   static const reminders = '/reminders';
   static const notes = '/notes';
+  static const templates = '/templates';
   static const archive = '/archive';
   static const trash = '/trash';
 
@@ -63,6 +70,44 @@ class Routes {
     final query = {if (page > 1) 'page': '$page', 'note': ?note};
     return query.isEmpty ? path : Uri(path: path, queryParameters: query).toString();
   }
+
+  /// Where the app opens for a shortcut ('note', 'list') or for something shared ('share').
+  static String forCapture(String? what) => switch (what) {
+    'share' => capture,
+    'note' || 'list' => '$home?new=$what',
+    _ => home,
+  };
+
+  /// Pages with a list of notes that one opens over, besides the places.
+  static bool hasNotes(String path) => const {notes, templates, archive, trash, reminders}.contains(path);
+
+  /// Note [id] opened from a link in the one that is open in [uri], or in its "Linked from": Back goes back there.
+  static String linked(Uri uri, String id) {
+    final trail = [..._trail(uri), ?noteIn(uri)];
+    return _withTrail(uri, id, trail.length > _most ? trail.sublist(trail.length - _most) : trail);
+  }
+
+  /// The note that the open one was opened from, by a link. Null when it was opened from the list.
+  static String? before(Uri uri) {
+    final trail = _trail(uri);
+    return trail.isEmpty ? null : _withTrail(uri, trail.last, trail.sublist(0, trail.length - 1));
+  }
+
+  static const _most = 20;
+
+  static List<String> _trail(Uri uri) => [
+    for (final id in (uri.queryParameters['from'] ?? '').split('.'))
+      if (id.isNotEmpty) id,
+  ];
+
+  static String _withTrail(Uri uri, String id, List<String> trail) => Uri(
+    path: uri.path,
+    queryParameters: {
+      if (pageIn(uri) > 1) 'page': '${pageIn(uri)}',
+      'note': id,
+      if (trail.isNotEmpty) 'from': trail.join('.'),
+    },
+  ).toString();
 
   /// A note opened from its reminder, at [line].
   static String reminder(String note, [String? line]) =>
@@ -163,12 +208,28 @@ GoRouter buildRouter(
     initialLocation: initialLocation,
     onException: (_, _, router) => router.go(Routes.home),
     routes: [
+      // Outside the shell: the app itself is not opened for it.
+      GoRoute(
+        path: Routes.capture,
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: const CapturePage()),
+      ),
       ShellRoute(
         navigatorKey: shell,
         builder: (_, state, child) => AppShell(location: state.uri.path, child: child),
         routes: [
           GoRoute(
             path: Routes.home,
+            // The shortcuts of the icon and the browser's share sheet open these (web/manifest.json).
+            redirect: (_, state) {
+              final asked = state.uri.queryParameters;
+              if (state.uri.path != Routes.home) return null;
+              if (asked['shared'] != null) return Routes.capture;
+              final what = asked['new'];
+              if (what == null) return null;
+              return app.newNotePlace == null
+                  ? Routes.home
+                  : Routes.withNotes(Routes.home, note: app.startNote(list: what == 'list'));
+            },
             pageBuilder: (_, state) => placePage(state),
             routes: [
               page(Routes.backup, () => const BackupPage()),
@@ -179,6 +240,7 @@ GoRouter buildRouter(
               later(Routes.lock, lockPart, lockPage),
               later(Routes.help, helpPart, helpPage),
               later(Routes.howToUse, howToPart, howToUsePage),
+              later(Routes.shortcuts, shortcutsPart, shortcutsPage),
               later(Routes.privacyPolicy, privacyPart, privacyPolicyPage),
               page(Routes.sharing, () => const SharingHubPage()),
               page(Routes.notifications, () => const NotificationsPage()),
@@ -193,6 +255,11 @@ GoRouter buildRouter(
                 path: Routes.notes.substring(1),
                 pageBuilder: (_, state) =>
                     material(state, AllNotesPage(page: Routes.pageOf(state), noteId: Routes.noteOf(state))),
+              ),
+              GoRoute(
+                path: Routes.templates.substring(1),
+                pageBuilder: (_, state) =>
+                    material(state, TemplatesPage(page: Routes.pageOf(state), noteId: Routes.noteOf(state))),
               ),
               GoRoute(
                 path: Routes.archive.substring(1),

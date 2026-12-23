@@ -3,6 +3,7 @@ import '../../state/transfer/keepflow_file.dart';
 import '../../state/zones.dart';
 import '../models/models.dart';
 import 'app_repository.dart';
+import 'link_repository.dart';
 import 'note_repository.dart';
 
 /// This person's own reminders and those for everyone. Every write here is local; the outbox triggers queue it.
@@ -82,25 +83,26 @@ class ReminderRepository {
     final (cte, live, args) = NoteRepository.live();
     final rows = await base.db.rawQuery(
       '''$cte SELECT r.*, n.category_id AS category_id, n.private AS private,
-           ${words ? '' : 'CASE WHEN n.private = 0 THEN '}substr(l.text, 1, 300)${words ? '' : ' END'} AS line,
-           CASE WHEN trim(n.title) <> ''${words ? '' : ' OR n.private = 1'} THEN n.title ELSE (
-             SELECT substr(f.text, 1, 300) FROM note_blocks f
-             WHERE f.note_id = n.id AND f.deleted_at IS NULL AND trim(f.text) <> '' ORDER BY f.position, f.id LIMIT 1
-           ) END AS note_title
+           ${words ? '' : 'CASE WHEN n.private = 0 THEN '}substr(l.text, 1, 300)${words ? '' : ' END'} AS line, l.marks AS line_marks,
+           n.title AS note_title, ${LinkRepository.firstLine(words: words)}
          FROM reminders r JOIN notes n ON n.id = r.note_id LEFT JOIN note_blocks l ON l.id = r.block_id
          WHERE $live AND r.deleted_at IS NULL AND $_mine AND $_lineThere AND $which''',
       [...args, base.actor.id, ...more],
     );
     await _zones(rows);
+    final firsts = await LinkRepository.firsts(base.db, rows);
+    final lines = await LinkRepository.named(base.db, [
+      for (final r in rows) {'text': r['line'], 'marks': r['line_marks']},
+    ]);
     return [
-      for (final r in rows)
+      for (final (i, r) in rows.indexed)
         () {
           final (account, category) = (r['account_id'] as String, r['category_id'] as String?);
           return ReminderItem(
             _read(r),
             category == null ? Place.top(account) : Place.sub(account, category),
-            noteTitle: r['note_title'] as String? ?? '',
-            itemText: r['line'] as String? ?? '',
+            noteTitle: firsts[i]['first'] as String? ?? r['note_title'] as String? ?? '',
+            itemText: lines[i]['text'] as String? ?? '',
             private: r['private'] == 1,
           );
         }(),

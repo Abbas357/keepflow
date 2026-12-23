@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../data/models/models.dart';
 import '../file_rules.dart';
+import '../marked_text.dart';
 import '../note_doc.dart';
 import 'incoming.dart';
 import 'zip.dart';
@@ -46,6 +47,7 @@ abstract final class KeepFlowFile {
     'pinned': n.pinned,
     'checked_mode': n.checkedMode,
     'private': n.private,
+    if (n.template) 'template': true,
     'created_at': toIso(n.createdAt),
     'edited_at': toIso(n.editedAt),
     'archived_at': n.archivedAt == null ? null : toIso(n.archivedAt!),
@@ -55,7 +57,7 @@ abstract final class KeepFlowFile {
           'id': b.id,
           'kind': b.kind,
           'text': b.text,
-          'marks': ?b.marks,
+          'marks': ?MarkedText.stateless(b.marks),
           if (b.checked) 'checked': true,
           if (b.indent > 0) 'indent': b.indent,
           if (files[b.id] case final f? when paths.containsKey(b.id))
@@ -185,6 +187,7 @@ abstract final class KeepFlowFile {
               pinned: n['pinned'] == true,
               checkedMode: CheckedMode.known(n['checked_mode'] as String?),
               private: n['private'] == true,
+              template: n['template'] == true,
               createdAt: _date(n['created_at']),
               editedAt: _date(n['edited_at']),
               archivedAt: _date(n['archived_at']),

@@ -50,6 +50,13 @@ const menu = [
       keywords: 'remind bell alarm due overdue today snooze later',
     ),
     MenuItem(
+      Icons.file_copy_outlined,
+      Icons.file_copy_rounded,
+      'Templates',
+      Routes.templates,
+      keywords: 'template shopping list packing meeting to do copy new from',
+    ),
+    MenuItem(
       Icons.archive_outlined,
       Icons.archive_rounded,
       'Archive',
@@ -101,7 +108,7 @@ const menu = [
       Icons.help_rounded,
       'Help',
       Routes.help,
-      keywords: 'faq version about guide how to use tutorial',
+      keywords: 'faq version about guide how to use tutorial keyboard shortcuts keys',
     ),
   ]),
 ];

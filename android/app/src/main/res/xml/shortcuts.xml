@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown when the app's icon is held (Capture.kt). An intent here has to name the package, so the dev app has a file
+     of its own: src/debug and src/main hold the same two. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_note"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_note"
+        android:shortcutShortLabel="@string/shortcut_note">
+        <intent
+            android:action="com.finance.keepflow.NEW_NOTE"
+            android:targetPackage="com.finance.keepflow"
+            android:targetClass="com.finance.keepflow.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_list"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_list"
+        android:shortcutShortLabel="@string/shortcut_list">
+        <intent
+            android:action="com.finance.keepflow.NEW_LIST"
+            android:targetPackage="com.finance.keepflow"
+            android:targetClass="com.finance.keepflow.MainActivity" />
+    </shortcut>
+</shortcuts>

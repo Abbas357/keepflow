@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -22,7 +24,7 @@ void openSearch(BuildContext context) {
 }
 
 /// From anywhere in the app: Ctrl+K and / for the search box, Ctrl+F to find in the open note, or for the box when
-/// no note is open.
+/// no note is open, and ? for the page of shortcuts.
 class SearchKeys extends StatefulWidget {
   final Widget child;
 
@@ -51,6 +53,8 @@ class _SearchKeysState extends State<SearchKeys> {
     return field != null && !field.widget.readOnly;
   }
 
+  static const _shortcuts = '?';
+
   bool _onKey(KeyEvent e) {
     if (e is! KeyDownEvent || !mounted || context.read<AppController>().lock.locked) return false;
     final keys = HardwareKeyboard.instance;
@@ -58,6 +62,13 @@ class _SearchKeysState extends State<SearchKeys> {
     final slash = e.character == '/' && !ctrl && !keys.isAltPressed;
     final chord = ctrl && !keys.isShiftPressed && !keys.isAltPressed;
     final find = chord && e.logicalKey == LogicalKeyboardKey.keyF;
+    if (e.character == _shortcuts && !ctrl && !keys.isAltPressed) {
+      if (_writing || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+      final router = GoRouter.of(context);
+      final on = router.routerDelegate.currentConfiguration;
+      if (on.last.matchedLocation != Routes.shortcuts) unawaited(router.push<void>(Routes.shortcuts));
+      return true;
+    }
     if (!slash && !find && !(chord && e.logicalKey == LogicalKeyboardKey.keyK)) return false;
     if (slash && _writing) return false;
     // In a line of a note Ctrl+K is for a link.

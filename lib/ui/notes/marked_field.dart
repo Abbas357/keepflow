@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/utils/text_direction.dart';
 import '../../state/marked_text.dart';
 import '../widgets/common.dart';
 import '../widgets/found_text.dart';
@@ -25,19 +26,25 @@ class LinkHit {
   /// Kept in the line's marks, so it can be removed; an address written in the words cannot.
   final bool stored;
 
-  const LinkHit(this.start, this.end, this.url, {required this.stored});
+  /// To another note: [url] is its id, and [state] its [LinkState].
+  final bool note;
+  final String? state;
+
+  const LinkHit(this.start, this.end, this.url, {required this.stored, this.note = false, this.state});
 
   @override
   bool operator ==(Object other) =>
-      other is LinkHit && other.start == start && other.end == end && other.url == url && other.stored == stored;
+      other is LinkHit && other.start == start && other.end == end && other.url == url && other.stored == stored && other.note == note && other.state == state;
 
   @override
-  int get hashCode => Object.hash(start, end, url, stored);
+  int get hashCode => Object.hash(start, end, url, stored, note, state);
 }
 
 /// Every link in [m]: its marks, then the addresses written in it that no mark covers.
 List<LinkHit> linksIn(MarkedText m) {
   final stored = [
+    for (final x in m.noteLinks)
+      LinkHit(m.utf16(x.start), m.utf16(x.end), x.url!, stored: true, note: true, state: x.state),
     for (final x in m.marks)
       if (x.kind == MarkKind.link && x.url != null) LinkHit(m.utf16(x.start), m.utf16(x.end), x.url!, stored: true),
   ];
@@ -77,17 +84,29 @@ TextSpan markedSpan(MarkedText m, TextStyle? base, {required Color link, TextRan
       for (final x in shownMarks)
         if (x.$1 <= a && b <= x.$2) x.$3,
     };
-    final linked = links.any((l) => l.start <= a && b <= l.end);
+    final hit = links.where((l) => l.start <= a && b <= l.end).firstOrNull;
+    final linked = hit != null && hit.state == null;
+    // A note that cannot be opened: struck through when it is gone or in the trash.
+    final dull = hit?.state != null;
     final decorations = [
       if (base?.decoration case final d? when d != TextDecoration.none) d,
-      if (kinds.contains(MarkKind.underline) || linked || (typing && composing.start <= a && b <= composing.end))
+      if (kinds.contains(MarkKind.underline) || linked && !hit.note || (typing && composing.start <= a && b <= composing.end))
         TextDecoration.underline,
-      if (kinds.contains(MarkKind.strike)) TextDecoration.lineThrough,
+      if (kinds.contains(MarkKind.strike) || dull && hit!.state != LinkState.closed) TextDecoration.lineThrough,
     ];
     final style = (base ?? const TextStyle()).copyWith(
-      fontWeight: kinds.contains(MarkKind.bold) ? _heavier(base?.fontWeight) : null,
-      fontStyle: kinds.contains(MarkKind.italic) ? FontStyle.italic : null,
-      color: linked ? link : null,
+      fontWeight: kinds.contains(MarkKind.bold)
+          ? _heavier(base?.fontWeight)
+          : linked && hit.note && (base?.fontWeight?.value ?? 400) < 500
+          ? FontWeight.w500
+          : null,
+      fontStyle: kinds.contains(MarkKind.italic) || hit?.state == LinkState.closed ? FontStyle.italic : null,
+      color: linked
+          ? link
+          : dull
+          ? (base?.color ?? link).withValues(alpha: 0.6)
+          : null,
+      backgroundColor: linked && hit.note ? link.withValues(alpha: 0.1) : null,
       decoration: decorations.isEmpty ? null : TextDecoration.combine(decorations),
       decorationColor: linked ? link : null,
     );
@@ -240,14 +259,15 @@ Future<void> copyAddress(BuildContext context, String url) async {
   if (context.mounted) toast(context, 'Address copied');
 }
 
-/// The address of a link, with Open, Copy and, for a link put on words, Remove.
+/// The address of a link, or the title of the note it is to, with Open, Copy and, for a link put on words, Remove.
 class LinkCard extends StatelessWidget {
   final String url;
-  final VoidCallback onOpen;
-  final VoidCallback onCopy;
+  final bool note;
+  final VoidCallback? onOpen;
+  final VoidCallback? onCopy;
   final VoidCallback? onRemove;
 
-  const LinkCard({super.key, required this.url, required this.onOpen, required this.onCopy, this.onRemove});
+  const LinkCard({super.key, required this.url, this.note = false, this.onOpen, this.onCopy, this.onRemove});
 
   @override
   Widget build(BuildContext context) {
@@ -262,7 +282,7 @@ class LinkCard extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.link_rounded, size: 18, color: scheme.primary),
+            Icon(note ? Icons.sticky_note_2_outlined : Icons.link_rounded, size: 18, color: scheme.primary),
             const SizedBox(width: 8),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 260),
@@ -270,13 +290,19 @@ class LinkCard extends StatelessWidget {
                 shownAddress(url),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                textDirection: TextDirection.ltr,
+                textDirection: note ? directionOf(url, Directionality.of(context)) : TextDirection.ltr,
                 style: t.bodyMedium,
               ),
             ),
             const SizedBox(width: 4),
-            IconButton(tooltip: 'Open', icon: const Icon(Icons.open_in_new_rounded, size: 20), onPressed: onOpen),
-            IconButton(tooltip: 'Copy address', icon: const Icon(Icons.copy_rounded, size: 20), onPressed: onCopy),
+            if (onOpen != null)
+              IconButton(
+                tooltip: 'Open',
+                icon: Icon(note ? Icons.arrow_forward_rounded : Icons.open_in_new_rounded, size: 20),
+                onPressed: onOpen,
+              ),
+            if (onCopy != null)
+              IconButton(tooltip: 'Copy address', icon: const Icon(Icons.copy_rounded, size: 20), onPressed: onCopy),
             if (onRemove != null)
               IconButton(tooltip: 'Remove link', icon: const Icon(Icons.link_off_rounded, size: 20), onPressed: onRemove),
           ],

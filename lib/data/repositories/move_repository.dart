@@ -6,6 +6,7 @@ import '../db/app_database.dart';
 import '../models/models.dart';
 import 'activity_repository.dart';
 import 'app_repository.dart';
+import 'link_repository.dart';
 import 'note_repository.dart';
 import 'version_repository.dart';
 
@@ -138,6 +139,7 @@ class MoveRepository {
           notes[r['id']! as String] = await _moveNote(txn, act, r, to, top + i, reminders);
         }
         await _link(txn, act, notes.keys.toList());
+        await LinkRepository.follow(txn, notes, inside: notes.values, unheard: true);
         for (final r in rows) {
           await _tell(txn, r['account_id']! as String, to.accountId!, logs, note: (r['id']! as String, notes[r['id']]!));
         }
@@ -202,13 +204,14 @@ class MoveRepository {
           );
         }
         await _link(txn, act, [...order, ...notes.keys]);
+        await LinkRepository.follow(txn, notes, inside: notes.values, unheard: true);
         await _tell(txn, from, to.accountId!, logs, category: (id, ids[id]!));
         return Moved(act, notes: notes, categories: ids, reminders: reminders);
       });
 
   /// Copies [ids] into [to], before the notes that are there: this person's own new notes, with no reminder and no
-  /// history. Gives the new ids.
-  Future<List<String>> copyNotes(List<String> ids, Place to, {bool Function(String account)? logs}) =>
+  /// history. Gives the new ids. [asNew]: notes to write in, made from templates, with nothing ticked.
+  Future<List<String>> copyNotes(List<String> ids, Place to, {bool Function(String account)? logs, bool asNew = false}) =>
       _db.transaction((txn) async {
         final rows = await _notes(txn, ids, 'deleted_at IS NULL', const []);
         final top = await _above(txn, to, rows.length);
@@ -223,6 +226,7 @@ class MoveRepository {
             'category_id': to.categoryId,
             'position': top + i,
             'pinned': 0,
+            if (asNew) 'template': 0,
             'archived_at': null,
             'trashed_at': null,
             'created_by': _me,
@@ -232,11 +236,13 @@ class MoveRepository {
             'updated_at': now,
           });
           await _children(txn, r['id']! as String, id, to.accountId!);
+          if (asNew) await txn.update('note_blocks', {'checked': 0}, where: 'note_id = ? AND checked = 1', whereArgs: [id]);
           if (logs?.call(to.accountId!) ?? false) {
             await ActivityRepository(base).log(txn, to.accountId!, Verb.made, noteId: id);
           }
           out.add(id);
         }
+        await LinkRepository.follow(txn, const {}, inside: out);
         return out;
       });
 
@@ -515,8 +521,9 @@ class MoveRepository {
         await write('version', 'note_versions', v, {
           'made_by': v['made_by'] == _me ? _me : '',
           'content': VersionLine.encode([
+            // Titles of notes that others may not have stay behind: a link shows what it can when it is read.
             for (final l in VersionLine.decode(v['content'] as String? ?? ''))
-              l.moved(
+              l.withText(LinkRepository.stored(l.text, l.marks, account, const {})).moved(
                 l.id == null ? null : now('line', l.id) ?? (gone[l.id!] ??= AppRepository.newId()),
                 l.file == null ? null : now('file', l.file),
               ),
@@ -657,6 +664,8 @@ class MoveRepository {
       final was = cloud == null && _after(p.newStamp, p.stamp) ? p.newStamp : p.stamp;
       await _row(txn, old, p.newId, p.to, p, was);
     }
+    final notes = {for (final p in await _pairs(txn, 'note', batch)) p.oldId: p.newId};
+    await LinkRepository.follow(txn, notes, inside: notes.values);
     // What others put in the sub-categories meanwhile stays with them.
     final left = [for (final p in await _pairs(txn, 'category', batch)) p.oldId];
     final now = isoNow();
@@ -678,7 +687,7 @@ class MoveRepository {
   static Future<int> _count(DatabaseExecutor ex) async =>
       ((await ex.rawQuery('SELECT total_changes()')).first.values.first as num).toInt();
 
-  static const _rowColumns = ['title', 'color', 'pinned', 'checked_mode', 'archived_at', 'trashed_at'];
+  static const _rowColumns = ['title', 'color', 'pinned', 'checked_mode', 'template', 'archived_at', 'trashed_at'];
 
   /// What was changed about note row [src] since the move, on row [id].
   Future<void> _row(Transaction txn, _Row src, String id, String account, _Pair p, String was) async {
@@ -944,6 +953,7 @@ class MoveRepository {
       final now = isoNow();
       await txn.update('categories', {'name': '', 'deleted_at': now, 'updated_at': now}, where: 'id = ?', whereArgs: [id]);
     }
+    await LinkRepository.follow(txn, {for (final p in notes) p.newId: p.oldId}, inside: [for (final p in notes) p.oldId]);
     await txn.delete('moves', where: 'act = ?', whereArgs: [act]);
   }
 

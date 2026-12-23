@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../data/models/models.dart';
 import '../data/repositories/activity_repository.dart';
 import '../data/repositories/app_repository.dart';
+import '../data/repositories/link_repository.dart';
 import '../data/repositories/move_repository.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/reminder_repository.dart';
@@ -16,6 +17,7 @@ import 'search.dart';
 import 'note_order.dart';
 import 'reminder_times.dart';
 import 'settings_controller.dart';
+import 'starter_templates.dart';
 import 'transfer/transfer_job.dart';
 import 'versions.dart';
 
@@ -546,6 +548,40 @@ class AppController extends ChangeNotifier {
     return made;
   }
 
+  /// Another note of the same words, beside [n]: this person's own, with no reminder and no history.
+  Future<String?> duplicateNote(Note n) async => (await copyNotes([n.id], n.place)).firstOrNull;
+
+  /// Kept to make new notes from, or a note like the others again. An open editor takes it in.
+  Future<void> setTemplate(Note n, bool template) async {
+    await notes.setTemplate(n.id, template);
+    await wroteOutside();
+  }
+
+  /// A new note with the words of template [id], every item unticked: in [to], else where the template is, else where
+  /// a new note goes. Null when there is nowhere to write.
+  Future<String?> fromTemplate(String id, {Place? to}) async {
+    final own = (await notes.note(id))?.place;
+    final at = [to, own, newNotePlace].nonNulls.where((p) => canWriteNotes(p) && tree.contains(p)).firstOrNull;
+    if (at == null) return null;
+    await writeOpenNotes();
+    final made = await notes.moves.copyNotes([id], at, logs: _logs, asNew: true);
+    await notesChanged();
+    return made.firstOrNull;
+  }
+
+  /// The four of an empty Templates page, where a new note goes.
+  Future<bool> addStarterTemplates() async {
+    final at = newNotePlace;
+    if (at == null) return false;
+    for (final t in starterTemplates.reversed) {
+      final id = AppRepository.newId();
+      await notes.save(t.save(id, at, AppRepository.newId));
+      await notes.setMany([id], {'template': 1, 'color': t.color});
+    }
+    await notesChanged();
+    return true;
+  }
+
   // ---------------------------------------------------------------- other people
 
   /// A person's name as [accountId]'s members know them: "You" for this one, null when it is not known.
@@ -722,7 +758,10 @@ class AppController extends ChangeNotifier {
   }
 
   /// The note as it is now, as a version's lines: what History compares with.
-  Future<(String, List<VersionLine>)> noteNow(String noteId) => VersionRepository.read(repo.db, noteId);
+  Future<(String, List<VersionLine>)> noteNow(String noteId) async {
+    final (title, lines) = await VersionRepository.read(repo.db, noteId);
+    return (title, await LinkRepository.inVersion(repo.db, lines));
+  }
 
   /// The note becomes what version [id] says. What it says now is kept first, so this can be taken back from
   /// History too. A picture or a file that is gone for good does not come back. False when nothing changed.
@@ -749,16 +788,17 @@ class AppController extends ChangeNotifier {
   /// version marked as a conflict, each with whether the words were this person's own.
   Future<void> keepLost(String noteId, String accountId, List<(Block, bool)> lost) async {
     if (lost.isEmpty || !(tree.account(accountId)?.canEdit ?? false)) return;
-    await repo.db.transaction(
-      (txn) => VersionRepository.keep(
+    await repo.db.transaction((txn) async {
+      final rows = await LinkRepository.toStore(txn, [for (final (b, _) in lost) b.toRow()], accountId);
+      await VersionRepository.keep(
         txn,
         accountId: accountId,
         noteId: noteId,
         by: lost.every((l) => l.$2) ? settings.userId : '',
         reason: VersionReason.conflict,
-        swap: {for (final (b, _) in lost) b.id: VersionLine.of(b)},
-      ),
-    );
+        swap: {for (final r in rows) r['id']! as String: VersionLine.of(Block.fromRow(r))},
+      );
+    });
   }
 
   Future<int> activityCount(String accountId) => notes.activity.count(accountId);

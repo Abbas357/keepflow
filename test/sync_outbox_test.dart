@@ -95,8 +95,8 @@ void main() {
     expect((await repo.categories()).single.name, 'Suppliers');
   });
 
-  test('a fresh database is version 10 with the shell\'s tables, the notes\', the reminders\', the files\', history\'s, this device\'s own, and those of title order and search', () async {
-    expect(await repo.db.getVersion(), 10);
+  test('a fresh database is version 11 with the shell\'s tables, the notes\', the reminders\', the files\', history\'s, this device\'s own, and those of title order and search', () async {
+    expect(await repo.db.getVersion(), 11);
     final tables = [
       for (final r in await repo.db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",

@@ -23,6 +23,7 @@ import '../notes/new_note.dart';
 import '../notes/note_actions.dart';
 import '../notes/note_card.dart';
 import '../notes/note_frame.dart';
+import '../notes/templates.dart';
 import '../sharing/notifications_page.dart';
 import '../parts.dart';
 import '../widgets/common.dart';
@@ -155,6 +156,8 @@ class _PlacePageState extends State<PlacePage> {
 
   void _newList() => startNote(context, _place, page: widget.page, list: true);
 
+  void _fromTemplate() => unawaited(newFromTemplate(context, _place, page: widget.page));
+
   void _up() {
     final p = _place;
     if (!p.isHome) _go(context.read<AppController>().tree.parentOf(p));
@@ -226,9 +229,9 @@ class _PlacePageState extends State<PlacePage> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
-      if (widget.noteId != null) {
-        _closeNote();
-      } else if (_searching) {
+      // The frame around both closes the note, or goes back to the one it was opened from.
+      if (widget.noteId != null) return KeyEventResult.ignored;
+      if (_searching) {
         _closeSearch();
       } else if (!_place.isHome) {
         _up();
@@ -277,7 +280,7 @@ class _PlacePageState extends State<PlacePage> {
         child: Scaffold(
           drawer: drawer ? const AppMenu() : null,
           floatingActionButton: canNew && context.isPhone && !_searching
-              ? NewNoteButtons(onNote: _newNote, onList: _newList)
+              ? NewNoteButtons(onNote: _newNote, onList: _newList, onTemplate: _fromTemplate)
               : null,
           appBar: _Bars(
             selection: _selection,
@@ -325,6 +328,7 @@ class _PlacePageState extends State<PlacePage> {
                     canNew: canNew,
                     onNew: _newNote,
                     onNewList: _newList,
+                    onTemplate: _fromTemplate,
                     onOpen: _openNote,
                     onPage: _toPage,
                     selection: _selection,
@@ -697,6 +701,7 @@ class _Content extends StatelessWidget {
   final bool canNew;
   final VoidCallback onNew;
   final VoidCallback onNewList;
+  final VoidCallback onTemplate;
   final ValueChanged<Note> onOpen;
   final ValueChanged<int> onPage;
   final NoteSelection selection;
@@ -714,6 +719,7 @@ class _Content extends StatelessWidget {
     required this.canNew,
     required this.onNew,
     required this.onNewList,
+    required this.onTemplate,
     required this.onOpen,
     required this.onPage,
     required this.selection,
@@ -739,7 +745,7 @@ class _Content extends StatelessWidget {
     );
     final canEdit = app.canEdit(place);
     final sort = settings.noteSort(place);
-    final takeNote = canNew && !context.isPhone ? TakeANote(onTap: onNew, onList: onNewList) : null;
+    final takeNote = canNew && !context.isPhone ? TakeANote(onTap: onNew, onList: onNewList, onTemplate: onTemplate) : null;
 
     if (tiles.isEmpty && (place.isHome || app.noteCount(place) == 0)) {
       final empty = place.isHome

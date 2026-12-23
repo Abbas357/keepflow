@@ -47,21 +47,6 @@ Future<void> showCategoryDetails(BuildContext context, Place p) async {
       final t = Theme.of(ctx).textTheme;
       final muted = ctx.tone.muted;
       final swatch = ctx.tone.swatch(crumb.color);
-      Widget row(IconData icon, String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 20, color: muted),
-            const SizedBox(width: 12),
-            SizedBox(
-              width: 116,
-              child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
-            ),
-            Expanded(child: Text(value, style: t.bodyMedium)),
-          ],
-        ),
-      );
       String inAndUnder(int inIt, int all, String one, [String? many]) =>
           all == inIt ? plural(all, one, many) : '${plural(inIt, one, many)} in it, $all with all under it';
       final people = [
@@ -84,15 +69,15 @@ Future<void> showCategoryDetails(BuildContext context, Place p) async {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (path.length > 1)
-                  row(Icons.account_tree_outlined, 'Where', path.take(path.length - 1).map((c) => c.name).join(' > ')),
-                row(
+                  DetailRow(Icons.account_tree_outlined, 'Where', path.take(path.length - 1).map((c) => c.name).join(' > ')),
+                DetailRow(
                   Icons.grid_view_rounded,
                   'Sub-categories',
                   inAndUnder(details.subCategories, details.allSubCategories, 'sub-category', 'sub-categories'),
                 ),
-                row(Icons.sticky_note_2_outlined, 'Notes', inAndUnder(details.notes, details.allNotes, 'note')),
-                if (details.createdAt != null) row(Icons.event_outlined, 'Made', Fmt.day(details.createdAt!)),
-                row(
+                DetailRow(Icons.sticky_note_2_outlined, 'Notes', inAndUnder(details.notes, details.allNotes, 'note')),
+                if (details.createdAt != null) DetailRow(Icons.event_outlined, 'Made', Fmt.day(details.createdAt!)),
+                DetailRow(
                   Icons.group_outlined,
                   'Shared with',
                   people.length <= 1

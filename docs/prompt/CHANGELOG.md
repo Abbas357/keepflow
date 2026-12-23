@@ -917,6 +917,68 @@ stays when another person's change arrives.
 - On a computer, a note opened with a click hears Alt+M and the other keys only after a click
   inside it. This is from before this phase.
 
+## Phase 13: Links, templates, quick capture (2026-12-23)
+
+Decisions 22 and 23 were approved as written at its start. No package was added.
+
+**Data.** Version 11, `0009_templates.sql`: `notes.template` (0 or 1), nothing else. The upgrade asks
+the cloud for the notes once more, for what an older app took without the column. New triggers empty
+the search index and the title order of the notes that link to a note whose title, or first words,
+changed.
+
+**How it works.**
+- A link is a mark of kind `note` (`marked_text.dart`) with the other note's id in `url`. What it
+  shows is worked out whenever lines are read (`LinkRepository.named`), so a rename writes nothing.
+  `LinkState` (closed, trashed, gone) is never stored.
+- `LinkRepository.toStore` is on the way of every line into the database: a link into another top
+  category is stored with no title. Moves and imports give links their new ids (`follow`), and a
+  version, which is never written again, is read through the ids this device saw change (`moved:` in
+  `sync_meta`).
+- The notes a link was followed from are in the address (`from=`, `Routes.linked`, `Routes.before`):
+  Back, Esc and a reload all know the way.
+- What is shared in: `Capture.kt` or `web/sw.js` hands it over, `sharedWords` makes a title and lines
+  of it, `saveShared` writes the note on the device, and only then is the shared copy forgotten.
+
+**Code later phases can use.**
+- `LinkedNote`, `LinkPicks`, `NoteRow` for any list of notes to pick from. `LinkRepository.firstLine`
+  and `firsts` for the first words of a note with no title.
+- `NoteRepository.live()` and `template = 0`: a new list of notes leaves templates out, as every one
+  there does.
+- `shortcutGroups` (`shortcuts_page.dart`): **a new shortcut goes in there too.**
+- An open note takes the keys at once, so its shortcuts work before anything in it is clicked.
+- `Routes.forCapture('note' or 'list')`. The Android actions are `com.finance.keepflow.NEW_NOTE` and
+  `NEW_LIST`; `shortcuts.xml` names the package, so the debug app has its own.
+
+**Tests.** `links_templates_test` (18: links through a rename, the trash, a removal, a move with its
+Undo, History, an export and an import, a note with no title, Undo in a line whose link changed its
+title, what `[[` offers, the way back, templates and their copies, what shared text becomes, a
+picture shared in, the counts, the upgrade from version 10 with its backup). `screenshots_test` adds
+the `links` scene.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes (230, and the pictures are made apart).
+- `0001` to `0009` on Postgres 16, `0009` twice, with Supabase's parts stubbed: an app from before,
+  an older write, a wrong value, an owner, an editor, a viewer, a stranger and signed out. Not the
+  live project.
+- The `code-review` skill: 11 findings, all mended. Among others: another app could have had KeepFlow
+  read its own files through the share sheet, something shared during a save was lost, a line with a
+  renamed link skipped a step of Undo, and an import wiped the title of a link whose note it lacked.
+- Pictures (`links` scene, phone and desktop, light and dark).
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 4,455,788 bytes, up from
+  4,378,955.
+- The release build in headless Chromium, no errors in the console: links by keyboard, mouse and
+  menu, a rename and the way back, templates, `/?new=list`, `?` and the shortcuts on its page but for
+  those of an open picture or video, and words with a picture posted to the share target offline, then saved.
+- The Android debug app builds, with the share sheet and the icon's shortcuts and no new permission.
+
+**Left open.**
+- Not tried on an Android phone: the share sheet, the shortcuts on the icon and the return to the
+  other app. Nor the share target of an installed web app, nor the live Supabase project.
+- A version from before a linked note moved to another top category shows that link struck through on
+  the other devices: only the one that moved it knows the new id.
+- Importing a note without the note it links to leaves the link as plain words.
+- Links between notes are not made from the `[[title]]` of other apps' Markdown.
+
 ## Phase 12: Import and export (2026-12-23)
 
 Decision 21 was approved as written at its start. `archive`, `pdf` and `printing` were added

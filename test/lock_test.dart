@@ -331,7 +331,7 @@ void main() {
       );
       for (final t in AppRepository.backupTables) {
         final rows = [
-          for (final r in await db.query(t)) {...r}..removeWhere((k, _) => t == 'notes' && k.startsWith('private')),
+          for (final r in await db.query(t)) {...r}..removeWhere((k, _) => t == 'notes' && (k.startsWith('private') || k == 'template')),
         ];
         expect(rows, before[t], reason: t);
       }
