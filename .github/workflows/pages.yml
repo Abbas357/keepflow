@@ -1,11 +1,12 @@
-# Builds the web app and publishes it to GitHub Pages, only when started by hand
-# (Actions, this workflow, Run workflow): https://abbas357.github.io/keepflow/
-# A push publishes nothing until `push: branches: [main]` is put back under `on:`.
+# Builds the web app and publishes it to GitHub Pages on every push to main, or when started by
+# hand (Actions, this workflow, Run workflow): https://abbas357.github.io/keepflow/
 #
 # One-time setup: Settings > Pages > Source: GitHub Actions.
 name: Web app on GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
