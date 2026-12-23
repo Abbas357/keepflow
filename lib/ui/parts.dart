@@ -14,6 +14,8 @@ import 'sharing/activity_page.dart' deferred as activity;
 import 'sharing/invite_qr.dart' deferred as invite_qr;
 import 'settings/room_page.dart' deferred as room;
 import 'sharing/invite_scan.dart' deferred as invite_scan;
+import 'transfer/export_panel.dart' deferred as export_panel;
+import 'transfer/transfer_page.dart' deferred as transfer;
 import 'widgets/part.dart';
 
 /// Every piece the web fetches when first used. Show one with `PartView`, or wait for it with `loadPart`, before calling its builder here.
@@ -54,6 +56,23 @@ Widget historyPage(String noteId) => history.HistoryPage(noteId: noteId);
 final activityPart = Part(activity.loadLibrary);
 Widget activityPage(String accountId) => activity.ActivityPage(accountId: accountId);
 
+final transferPart = Part(transfer.loadLibrary);
+Widget transferPage() => transfer.TransferPage();
+
+final exportPart = Part(export_panel.loadLibrary);
+
+/// A category with everything under it, or the notes in [ids], as a zip.
+Future<void> openExport(BuildContext context, {Place? place, List<String>? ids, required String name}) async {
+  if (!await loadPart(context, exportPart) || !context.mounted) return;
+  await export_panel.exportMany(context, place: place, ids: ids, name: name);
+}
+
+/// One note as Markdown, plain text or PDF, or on paper.
+Future<void> openNoteExport(BuildContext context, Note n) async {
+  if (!await loadPart(context, exportPart) || !context.mounted) return;
+  await export_panel.exportNote(context, n);
+}
+
 /// Phones and desktops have every part inside the app, so this takes no time there and nothing ever waits on a loader.
 Future<void> warmParts() => Future.wait([
   for (final part in [
@@ -67,6 +86,8 @@ Future<void> warmParts() => Future.wait([
     roomPart,
     historyPart,
     activityPart,
+    transferPart,
+    exportPart,
   ])
     part.load(),
 ]);

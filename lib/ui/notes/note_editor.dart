@@ -2359,6 +2359,11 @@ class _NoteEditorState extends State<NoteEditor> {
     if (n != null && mounted) await sendNote(context, n);
   }
 
+  Future<void> _export() async {
+    final n = await _written();
+    if (n != null && mounted) await openNoteExport(context, n);
+  }
+
   Future<void> _archive() async {
     final n = await _written();
     if (n == null || !mounted) return;
@@ -2627,6 +2632,7 @@ class _NoteEditorState extends State<NoteEditor> {
               }(),
             (() => unawaited(_send()), Icons.send_outlined, 'Send'),
             (() => unawaited(_history()), Icons.history_rounded, 'History${narrow ? '' : ' (${NoteKeys.history})'}'),
+            (() => unawaited(_export()), Icons.file_download_outlined, 'Export or print'),
             (() => unawaited(_copyAs(markdown: true)), Icons.code_rounded, 'Copy as Markdown'),
             (() => unawaited(_copyAs(markdown: false)), Icons.short_text_rounded, 'Copy as plain text'),
           ])

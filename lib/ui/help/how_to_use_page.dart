@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../widgets/common.dart';
+import 'keep_steps.dart';
 
 class HelpTopic {
   final IconData icon;
@@ -149,7 +150,26 @@ const helpTopics = [
     'After five wrong PINs you wait 30 seconds, then longer each time. If you forget the PIN, choose Forgotten your PIN on the lock screen: signed in, this device is erased and your notes come back when you sign in again. Not signed in, only a backup file can bring them back.',
     'The PIN is for one device. It is never sent anywhere and is in no backup, so each of your devices has its own.',
   ]),
+  HelpTopic(Icons.upload_file_rounded, 'Bring notes in from Google Keep and other files', [
+    ...keepSteps,
+    'KeepFlow first shows what is in the file: how many notes, lists and pictures, and what is left out and why. Nothing is added until you choose Import.',
+    'Choose the category the notes go into. A label becomes a sub-category of it, and a note goes into the sub-category of its label. A note with several labels goes into the first by name, and its last line names the others. Switch the sub-categories off to have every note in the one category.',
+    'Titles, words, ticks, pictures, recordings, pins, archived notes and the dates they were made and last edited come in. A colour becomes the nearest one here. Notes in the trash there stay out unless you ask for them.',
+    'Bold and other formatting inside a note, reminders and the people a note was shared with do not come in: the file does not have the last two, and KeepFlow reads the words of a note plain.',
+    'The import runs by itself with a bar that shows how far it is. You can leave the page and go on writing. Choosing the same file again adds nothing twice, and goes on where an import was stopped.',
+    'Markdown and text files come in the same way, one note each, with the title from the first heading or the name of the file. Choose the pictures a Markdown file shows together with it.',
+    'A zip exported from KeepFlow comes back as it was, categories and all. That is also how notes go from one account to another: export in the first, sign in to the other, and import.',
+  ]),
+  HelpTopic(Icons.file_download_outlined, 'Export and print', [
+    'Export or print, in the menu of a note, makes a Markdown file, a plain text file or a PDF of it, or prints it. The PDF and the print keep the formatting, the ticks and the pictures.',
+    'Import and export, in the main menu, puts everything, or one category with all under it, into one zip. Export is in the menu of a category too, and at the top while notes are chosen.',
+    'The zip has a Markdown file for each note, in folders like your categories, and its pictures, videos and files in a folder beside it. Any program that reads text can open them.',
+    'It also has a file called keepflow.json, which lets KeepFlow take everything back in exactly as it was, reminders too. Leave it in the zip.',
+    'How big the zip will be shows before it starts. Files that are only in the cloud are fetched on the way, so stay online for those.',
+    'Archived notes are in it. The trash and the history are not. Private notes ask for your check first, and are in the file as plain words.',
+  ]),
   HelpTopic(Icons.cloud_sync_outlined, 'Backup', [
+    'A backup restores this app as it was. An export is for reading your notes anywhere.',
     'Backup and restore saves every category and note to one file you can keep safe or move to another device.',
     'Private notes are in the file as plain text, so keep it where only you can reach it.',
     'Pictures, videos and files are not inside the backup file: only their names and places are. Signed in, they are safe in the cloud.',

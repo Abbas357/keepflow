@@ -15,6 +15,7 @@ import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
 import '../notes/note_actions.dart';
 import '../sharing/sharing_page.dart';
+import '../parts.dart';
 import '../widgets/common.dart';
 import 'category_details.dart';
 import 'category_sheet.dart';
@@ -347,7 +348,7 @@ class _MoreButton extends StatelessWidget {
   }
 }
 
-enum _TileAction { rename, look, move, share, details, delete }
+enum _TileAction { rename, look, move, share, export, details, delete }
 
 /// Only what this person may do: a viewer is never offered something that would fail.
 List<_TileAction> _actionsFor(BuildContext context, Place p) {
@@ -358,6 +359,7 @@ List<_TileAction> _actionsFor(BuildContext context, Place p) {
     if (edit) ...[_TileAction.rename, _TileAction.look],
     if (edit && !p.isTop) _TileAction.move,
     if (cloud?.available ?? false) _TileAction.share,
+    _TileAction.export,
     _TileAction.details,
     if (edit) _TileAction.delete,
   ];
@@ -374,6 +376,7 @@ Future<void> showTileMenu(BuildContext context, Place p, {Offset? at}) async {
     _TileAction.look => (Icons.palette_outlined, 'Icon and colour'),
     _TileAction.move => (Icons.drive_file_move_outline, 'Move to'),
     _TileAction.share => owns ? (Icons.group_add_outlined, 'Share') : (Icons.group_outlined, 'People'),
+    _TileAction.export => (Icons.file_download_outlined, 'Export'),
     _TileAction.details => (Icons.info_outline_rounded, 'Details'),
     _TileAction.delete => (Icons.delete_outline_rounded, 'Delete'),
   };
@@ -422,6 +425,8 @@ Future<void> showTileMenu(BuildContext context, Place p, {Offset? at}) async {
       await moveCategoryTo(context, p);
     case _TileAction.share:
       await _share(context, p);
+    case _TileAction.export:
+      await openExport(context, place: p, name: name);
     case _TileAction.details:
       await showCategoryDetails(context, p);
     case _TileAction.delete:

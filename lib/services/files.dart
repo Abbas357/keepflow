@@ -16,6 +16,7 @@ import '../state/app_controller.dart';
 import '../state/file_rules.dart';
 import '../state/upload_queue.dart';
 import 'file_cloud.dart';
+import 'made_file.dart';
 
 /// Why a file was not taken or not opened, in words for the person.
 class FileProblem implements Exception {
@@ -103,6 +104,7 @@ class Files extends ChangeNotifier {
     _seenRevision = app.revision;
     app.fileIsHere = (id) => !ready || isHere(id);
     app.addListener(_onApp);
+    unawaited(MadeFile.clear());
     try {
       await open();
       await _tidy();
@@ -200,8 +202,12 @@ class Files extends ChangeNotifier {
     required String accountId,
     required String noteId,
     required String blockId,
+    String? id,
+    int? durationMs,
   }) async {
-    final id = AppRepository.newId();
+    // Only an import knows the id before: a file that an import left without its note is then written again.
+    final again = id != null;
+    id ??= AppRepository.newId();
     final file = NoteFile(
       id: id,
       accountId: accountId,
@@ -214,6 +220,7 @@ class Files extends ChangeNotifier {
       bytes: f.bytes.length,
       width: f.width,
       height: f.height,
+      durationMs: durationMs,
     );
     try {
       await open();
@@ -222,7 +229,7 @@ class Files extends ChangeNotifier {
       throw const FileProblem('Files cannot be kept on this device.');
     }
     // The row before the bytes: a file with no row is cleared away (_tidy).
-    await _repo.add(file);
+    await _repo.add(file, again: again);
     try {
       await _store!.write(id, f.bytes);
     } on Object {
@@ -231,7 +238,7 @@ class Files extends ChangeNotifier {
     }
     _kept[id] = f.bytes.length;
     if (file.isPicture) await _makeSmall(id, f.bytes);
-    if (file.kind == BlockKind.video) unawaited(_measure(file));
+    if (file.kind == BlockKind.video && durationMs == null) unawaited(_measure(file));
     _tell();
     return file;
   }
@@ -408,11 +415,12 @@ class Files extends ChangeNotifier {
   }
 
   /// Brings [f] here, because the person opened it or asked to keep it. Throws [FileProblem].
-  Future<void> fetch(NoteFile f) async {
+  /// [passing]: for a moment only, so whether it was let go stays as it is.
+  Future<void> fetch(NoteFile f, {bool passing = false}) async {
     if (isHere(f.id)) return;
     if (!f.inCloud) throw const FileProblem('It has not reached the cloud yet from the device it was added on.');
     if (_cloud == null) throw const FileProblem('It is not on this device. Connect to the internet to fetch it.');
-    await _repo.letGo(f.id, false);
+    if (!passing) await _repo.letGo(f.id, false);
     if (!await _fetch(f)) throw const FileProblem('It could not be fetched. Check the connection and try again.');
   }
 
@@ -529,10 +537,11 @@ class Files extends ChangeNotifier {
 
   bool canLetGo(NoteFile f) => isHere(f.id) && f.inCloud && _tied;
 
-  /// Frees its room here. Only a file that is safely in the cloud; it comes back when it is opened.
-  Future<void> letGo(NoteFile f) async {
+  /// Frees its room here. Only a file that is safely in the cloud; it comes back when it is opened. [passing]: one
+  /// that was fetched for a moment, and comes by itself as before.
+  Future<void> letGo(NoteFile f, {bool passing = false}) async {
     if (!canLetGo(f)) return;
-    await _repo.letGo(f.id, true);
+    if (!passing) await _repo.letGo(f.id, true);
     await _forget([f.id]);
     _tell();
   }
@@ -577,6 +586,8 @@ class Files extends ChangeNotifier {
   Future<void> wipe() async {
     _era++;
     _cloud = null;
+    app.transfer.forget();
+    unawaited(MadeFile.clear());
     _next?.cancel();
     _queue.clear();
     _kept = {};

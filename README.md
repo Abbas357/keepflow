@@ -102,6 +102,12 @@ videos and files, history and undo, and working together.
 - **Find and replace** inside a note (Ctrl+F, Ctrl+H, or More on a phone), with Undo.
 - **Sharing:** a top category is shared, with everything in it, by Gmail address or QR code,
   as Can edit or View only.
+- **Import** from Google Keep (the zip Google Takeout gives), from Markdown and text files, and from
+  a KeepFlow export. Labels become sub-categories, and notes keep their dates, ticks, colours, pins
+  and pictures. A preview shows first what is in the file, and the same file twice adds nothing.
+- **Export and print.** One note as Markdown, plain text or PDF, or on paper. The chosen notes, a
+  category or everything as one zip: a Markdown file for each note in folders like the categories,
+  its pictures and files beside it, and a file that lets KeepFlow take it all back exactly.
 - **Backup and restore** to a file, notes included; **cloud sync** after Sign in with Google,
   each line of a note on its own, so two devices that change different lines keep both, and
   ticks made on two devices at once are all kept.

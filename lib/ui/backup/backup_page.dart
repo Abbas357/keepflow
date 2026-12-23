@@ -3,9 +3,11 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
@@ -86,6 +88,7 @@ class _BackupPageState extends State<BackupPage> {
           (rows as List).map((r) => (r as Map).cast<String, Object?>()).toList(),
         ),
       );
+      await app.transfer.end();
       await app.repo.restore(data);
       await app.reload();
       if (mounted) toast(context, 'Backup restored');
@@ -118,8 +121,22 @@ class _BackupPageState extends State<BackupPage> {
                 const SizedBox(height: 10),
                 Text(
                   'Pictures, videos and files are not in it. They stay on this device and, once you are signed in, in '
-                  'the cloud. A way to export them with your notes is coming.',
+                  'the cloud.',
                   style: t.bodySmall,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'A backup restores this app as it was, in place of what is in it.\n'
+                  'An export is for reading your notes anywhere, with their pictures and files.',
+                  style: t.bodyMedium,
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: () => context.go(Routes.transfer),
+                    icon: const Icon(Icons.import_export_rounded),
+                    label: const Text('Import and export'),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Row(

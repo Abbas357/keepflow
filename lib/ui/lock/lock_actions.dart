@@ -184,6 +184,7 @@ class _NewPinState extends State<_NewPin> {
 Future<void> eraseDevice(BuildContext context) async {
   final app = context.read<AppController>();
   final files = context.read<Files?>();
+  await app.transfer.end();
   await app.repo.wipe();
   await files?.wipe();
   await app.settings.clearSearches();

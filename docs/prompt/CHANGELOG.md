@@ -917,6 +917,63 @@ stays when another person's change arrives.
 - On a computer, a note opened with a click hears Alt+M and the other keys only after a click
   inside it. This is from before this phase.
 
+## Phase 12: Import and export (2026-12-23)
+
+Decision 21 was approved as written at its start. `archive`, `pdf` and `printing` were added
+(decision 5). No table changed and there is no migration.
+
+**How it works.**
+- `lib/state/transfer/` is plain code with no screen and no database: `takeout.dart`,
+  `markdown_reader.dart`, `text_notes.dart` and `keepflow_file.dart` read, each into an `Incoming`;
+  `zip.dart` reads and writes zips a piece at a time; `file_names.dart` gives names that are safe
+  everywhere. `noteToMarkdown` and `noteFacts` (`note_writers.dart`) write.
+- `Importer.plan` is the preview and `Importer.run` does what it said, 50 notes at a time. The id
+  of a note is made from its top category and the file it came from (uuid v5), so the same file
+  finds its notes again. One deleted for good stays away unless the person asks for it.
+- `Exporter.plan` says how big the zip will be and `Exporter.zip` writes it. `MadeFile` holds the
+  result until it is saved or sent: a file on a phone, a Blob in a browser.
+- `keepflow.json` in the zip holds everything exactly, reminders too. Its `version` goes up when an
+  older app could no longer read it.
+- `notePdf` draws lines in Latin letters as text, and every line in another script, or with an
+  emoji, as a sharp picture made by the app's own text engine, since `pdf` joins no Urdu letters.
+
+**Code later phases can use.**
+- `app.transfer` is the one job that runs at a time (`TransferJob`): `start`, `stop`, `end`. Call
+  `await app.transfer.end()` before anything that empties or replaces the notes on the device.
+- `TransferStrip` under every page shows it. `openExport` and `openNoteExport` (`parts.dart`).
+- `readMarkdown` for any Markdown text. **Phase 13 and 14: a new kind of line, or a new column of a
+  note that a person would miss, goes into `noteToMarkdown`, `readMarkdown`, `KeepFlowFile` and
+  `notePdf` too.**
+- `Files.fetch` and `Files.letGo` with `passing: true`, for a file needed for a moment only.
+
+**Tests.** `transfer_test` (14: the Takeout reader note by note, a file picked twice, an import that
+was stopped, one ended by a sign-out, Markdown both ways with every kind of line and with 3,000
+random notes, the file names, everything exported and read into an empty app, a note that is too
+long, a PDF in Urdu). `screenshots_test` adds the `transfer` scene. Every note in them is made up.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes (212, and the pictures are made apart).
+- 5,000 notes with 500 pictures: the import and the export never held the app up for longer than
+  about 0.2 seconds, the zip took 12 seconds, and the size in the preview was within 1 percent.
+- The `code-review` skill: 10 findings, all mended. Among others: a sign-out during an import could
+  leave notes behind, a slow preview could stand for a newer choice, files a Mac adds to a zip came
+  in as notes, and pictures fetched for an export did not come by themselves later.
+- Pictures (`transfer` scene, phone and desktop, light and dark).
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 4,378,955 bytes, up from
+  4,331,229.
+- The release build in headless Chromium, no errors in the console: a Takeout file in, everything
+  out as a zip, that zip into an empty app, an Urdu note as a PDF, the print window asked for, and
+  5,000 notes coming in, then stopped.
+- The Android debug app builds, with no new permission.
+
+**Left open.**
+- Not tried with a real Takeout file, a real printer, an Android phone or an iPhone.
+- Bold and other formatting in a Google Keep note comes in as plain words. Reminders and the people
+  it was shared with are not in the file.
+- In a PDF, a line in Urdu or with an emoji is a picture: it cannot be selected or searched.
+- On a phone, a zip over 100 MB is sent to another app and not saved from here.
+- An import goes on only while the app is open. Picking the file again goes on from there.
+
 ## Phase 11: Lock (2026-12-23)
 
 Decision 20 was approved as written at its start, and the package `crypto` with it (decision 5).
@@ -970,6 +1027,7 @@ three more: private against another device's edit, around a move, and a cloud wi
 - The release build in headless Chromium, no errors in the console: a note made private, a wrong
   PIN, the right one, five wrong ones and the wait, a reload while locked, a hidden tab, two tabs,
   the shortcuts while locked, and erasing with a private note open.
+- The Android debug app builds (tried after the phase was pushed).
 
 **Left open.**
 - Not tried on an Android phone or an iPhone: the fingerprint, the app switcher, a reminder rung

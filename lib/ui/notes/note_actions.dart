@@ -13,6 +13,7 @@ import '../../state/app_controller.dart';
 import '../../state/note_writers.dart';
 import '../home/category_sheet.dart';
 import '../lock/lock_actions.dart';
+import '../parts.dart';
 import '../reminders/reminder_actions.dart';
 import '../widgets/common.dart';
 import 'file_actions.dart' show canSendFiles;
@@ -347,6 +348,7 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
     if (!edit && writes) copy,
     (Icons.send_outlined, 'Send', () => sendNote(context, n)),
     (Icons.history_rounded, 'History', () => showHistory(context, n)),
+    (Icons.file_download_outlined, 'Export or print', () => openNoteExport(context, n)),
     (Icons.code_rounded, 'Copy as Markdown', () => copyNoteAs(context, n, markdown: true)),
     (Icons.short_text_rounded, 'Copy as plain text', () => copyNoteAs(context, n, markdown: false)),
   ];

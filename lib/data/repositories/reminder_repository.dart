@@ -1,4 +1,5 @@
 import '../../state/reminder_times.dart';
+import '../../state/transfer/keepflow_file.dart';
 import '../../state/zones.dart';
 import '../models/models.dart';
 import 'app_repository.dart';
@@ -105,6 +106,20 @@ class ReminderRepository {
         }(),
     ];
   }
+
+  /// Those of one note as `keepflow.json` has them, done ones too: this person's own and those for everyone.
+  Future<List<Map<String, Object?>>> toExport(String noteId) async => [
+    for (final r in await base.db.rawQuery(
+      'SELECT r.* FROM reminders r WHERE r.note_id = ? AND r.deleted_at IS NULL AND $_mine AND $_lineThere '
+      'ORDER BY r.at, r.id',
+      [noteId, base.actor.id],
+    ))
+      {
+        for (final c in KeepFlowFile.reminderColumns) c: r[c],
+        'line': r['block_id'],
+        'everyone': r['user_id'] == null,
+      },
+  ];
 
   Future<Reminder?> find(String id) async {
     final rows = await base.db.query('reminders', where: 'id = ? AND deleted_at IS NULL', whereArgs: [id]);

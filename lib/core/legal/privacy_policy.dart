@@ -50,7 +50,10 @@ const privacySections = <PolicySection>[
       'If you use the lock: whether it is on, how soon it asks again, and, in a browser or on a computer, your PIN as a salted hash, which is a code the PIN is checked against and not the PIN itself. The PIN never leaves your device: it is not synced and is not in a backup file.',
       'Your last ten searches, so you can use them again. You can remove them, and they are never sent anywhere.',
     ],
-    outro: 'Backup files, and copies of files you save, send or open in another app, go only where you choose.',
+    outro:
+        'When you import notes from a file, such as one from Google Keep, the file is read on your device and is not uploaded. '
+        'The notes taken from it are then notes like any other. '
+        'Backup files, exported notes, and copies of files you save, send, print or open in another app, go only where you choose.',
   ),
   PolicySection(
     'Usage statistics',

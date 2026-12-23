@@ -74,11 +74,18 @@ const menu = [
       signedInOnly: true,
     ),
     MenuItem(
+      Icons.import_export_rounded,
+      Icons.import_export_rounded,
+      'Import and export',
+      Routes.transfer,
+      keywords: 'google keep takeout markdown text pdf zip file bring in take out move account',
+    ),
+    MenuItem(
       Icons.cloud_sync_outlined,
       Icons.cloud_sync_rounded,
       'Backup and restore',
       Routes.backup,
-      keywords: 'export import file',
+      keywords: 'save file copy cloud sync',
     ),
   ]),
   MenuSection('App', [

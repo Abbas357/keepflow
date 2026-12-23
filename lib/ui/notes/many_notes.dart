@@ -8,6 +8,7 @@ import '../../state/app_controller.dart';
 import '../../state/note_order.dart';
 import '../../state/note_selection.dart';
 import '../../state/settings_controller.dart';
+import '../parts.dart';
 import 'note_actions.dart';
 
 /// The line above a list's cards: how many notes there are, their order and how the cards look.
@@ -299,6 +300,7 @@ class SelectionBar extends StatelessWidget implements PreferredSizeWidget {
         (Icons.archive_outlined, 'Archive', onArchive),
       (Icons.delete_outline_rounded, 'Delete (Delete)', onDelete),
     ];
+    void export() => openExport(context, ids: selection.ids, name: 'Notes');
     return AppBar(
       backgroundColor: scheme.primary.withValues(alpha: 0.1),
       leading: IconButton(
@@ -311,17 +313,21 @@ class SelectionBar extends StatelessWidget implements PreferredSizeWidget {
       actions: [
         for (final (icon, label, onPressed) in actions)
           IconButton(tooltip: label, icon: Icon(icon), onPressed: onPressed),
+        if (!phone)
+          IconButton(tooltip: 'Export', icon: const Icon(Icons.file_download_outlined), onPressed: export),
         if (phone || one)
           PopupMenuButton<int>(
             tooltip: 'More actions',
             onSelected: (v) => switch (v) {
               0 => onSelectPage(),
               1 => onMore?.call(),
-              _ => onCopy(),
+              2 => onCopy(),
+              _ => export(),
             },
             itemBuilder: (_) => [
               if (phone) const PopupMenuItem(value: 0, child: Text('Select all on this page')),
               if (phone) const PopupMenuItem(value: 2, child: Text('Copy to')),
+              if (phone) const PopupMenuItem(value: 3, child: Text('Export')),
               if (one) const PopupMenuItem(value: 1, child: Text('More for this note')),
             ],
           ),

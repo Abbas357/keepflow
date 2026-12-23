@@ -106,7 +106,7 @@ decisions they belong to.
 - [x] **20. Lock.** The app can ask for the phone's fingerprint, face or PIN when opened, and
   a note can be marked private: its card shows the title only, and it opens after the same
   check. This guards the screen; it is not end to end encryption, and the help page says so.
-- [ ] **21. In and out.** Import from Google Keep (the Takeout file): notes, lists, colours,
+- [x] **21. In and out.** Import from Google Keep (the Takeout file): notes, lists, colours,
   pinned, archived, dates and pictures; a Keep label becomes a sub-category. Export one note
   or everything as Markdown files in a zip, in folders that follow the categories, with
   pictures and files, and a note as PDF or print. Nothing is locked in.

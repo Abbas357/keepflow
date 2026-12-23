@@ -84,8 +84,8 @@ that the user has not approved yet.
 | 9 History and undo | `phase-09-history.md` | Done (2026-12-22) | |
 | 10 Working together | `phase-10-together.md` | Done (2026-12-22) | |
 | 11 Lock | `phase-11-lock.md` | Done (2026-12-23) | |
-| 12 Import and export | `phase-12-import-export.md` | Next | Decision 21 |
-| 13 Links, templates, quick capture | `phase-13-links-templates.md` | Not started | Decisions 22, 23 |
+| 12 Import and export | `phase-12-import-export.md` | Done (2026-12-23) | |
+| 13 Links, templates, quick capture | `phase-13-links-templates.md` | Next | Decisions 22, 23 |
 | 14 Release | `phase-14-release.md` | Not started | |
 
 Stages: the base (1), writing (2 to 4), finding (5 and 6), around a note (7 to 9), with other

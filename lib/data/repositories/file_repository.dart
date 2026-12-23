@@ -36,9 +36,14 @@ class FileRepository {
   static const _inNote = '''f.deleted_at IS NULL AND EXISTS (
     SELECT 1 FROM note_blocks b WHERE b.id = f.block_id AND b.note_id = f.note_id AND b.deleted_at IS NULL)''';
 
-  Future<void> add(NoteFile f) async {
+  /// [again]: over a row with its id that was left without its note.
+  Future<void> add(NoteFile f, {bool again = false}) async {
     final now = isoNow();
-    await _db.insert('note_files', {...f.toRow(), 'created_at': now, 'updated_at': now});
+    await _db.insert(
+      'note_files',
+      {...f.toRow(), 'created_at': now, 'updated_at': now},
+      conflictAlgorithm: again ? ConflictAlgorithm.replace : null,
+    );
   }
 
   Future<NoteFile?> find(String id) async {

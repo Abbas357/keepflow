@@ -36,11 +36,11 @@ class AppRepository {
   /// Every top category this device has had, those gone for good too: none means a new person.
   Future<int> accountCount() async => _firstInt(await db.rawQuery('SELECT COUNT(*) FROM accounts'));
 
-  Future<Account> createAccount(String name, {String? icon, String? color}) async {
+  Future<Account> createAccount(String name, {String? icon, String? color, String? id}) async {
     final now = DateTime.now();
     final last = _firstInt(await db.rawQuery('SELECT MAX(sort_order) FROM accounts'));
     final account = Account(
-      id: newId(),
+      id: id ?? newId(),
       name: name.trim(),
       ownerId: actor.id,
       icon: icon,
@@ -103,10 +103,11 @@ class AppRepository {
     String? icon,
     String? color,
     required double position,
+    String? id,
   }) async {
     final now = DateTime.now();
     final category = Category(
-      id: newId(),
+      id: id ?? newId(),
       accountId: parent.accountId!,
       parentId: parent.categoryId,
       name: name.trim(),

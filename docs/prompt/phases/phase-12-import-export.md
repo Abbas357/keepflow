@@ -70,19 +70,19 @@ No table changes are expected.
 
 ## Acceptance criteria
 
-- [ ] A made up Takeout file with a text note, a list with ticked items, a note with one
+- [x] A made up Takeout file with a text note, a list with ticked items, a note with one
       label, a note with two labels, a pinned yellow note, an archived note, a trashed note
       and a note with a picture comes in as the preview said, each as it was: the note with
       one label in a sub-category of that name, the one with two in the first by name with
       the other on its last line.
-- [ ] Imported notes carry their own dates and sort by them.
-- [ ] The same file picked twice adds nothing the second time.
-- [ ] A note with every kind of line, exported to Markdown and read back, is the same note.
-- [ ] Everything exported and read into an empty app gives the same categories at every
+- [x] Imported notes carry their own dates and sort by them.
+- [x] The same file picked twice adds nothing the second time.
+- [x] A note with every kind of line, exported to Markdown and read back, is the same note.
+- [x] Everything exported and read into an empty app gives the same categories at every
       depth, the same notes in the same places, and the same pictures, video and files.
-- [ ] Two notes with the same title, and a note titled `a/b:c?`, export to files that open
+- [x] Two notes with the same title, and a note titled `a/b:c?`, export to files that open
       on Windows, macOS, Linux and Android.
-- [ ] A note in Urdu prints and exports to PDF correctly.
-- [ ] Tests cover the Takeout reader, importing twice, the Markdown reader and writer both
+- [x] A note in Urdu prints and exports to PDF correctly.
+- [x] Tests cover the Takeout reader, importing twice, the Markdown reader and writer both
       ways, and the file names.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

@@ -25,6 +25,7 @@ class Routes {
 
   static const home = '/';
   static const backup = '/backup';
+  static const transfer = '/transfer';
   static const settings = '/settings';
 
   /// Not `/delete-account`: that is the public page in `web/delete-account`, the address given to Google Play.
@@ -171,6 +172,7 @@ GoRouter buildRouter(
             pageBuilder: (_, state) => placePage(state),
             routes: [
               page(Routes.backup, () => const BackupPage()),
+              later(Routes.transfer, transferPart, transferPage),
               page(Routes.settings, () => const SettingsPage()),
               page(Routes.deleteAccount, () => const DeleteAccountPage()),
               later(Routes.room, roomPart, roomPage),

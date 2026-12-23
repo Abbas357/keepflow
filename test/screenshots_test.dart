@@ -1,6 +1,9 @@
 // Renders key screens to PNG: flutter test test/screenshots_test.dart --dart-define=SHOTS=<dir>. Skipped unless SHOTS is set.
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -11,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:keepflow/app.dart';
 import 'package:keepflow/core/routing/app_router.dart';
 import 'package:keepflow/core/theme/app_theme.dart';
@@ -21,12 +25,14 @@ import 'package:keepflow/data/repositories/app_repository.dart';
 import 'package:keepflow/services/cloud_sync.dart';
 import 'package:keepflow/services/file_cloud.dart';
 import 'package:keepflow/services/files.dart';
+import 'package:keepflow/services/picked_files.dart';
 import 'package:keepflow/state/app_controller.dart';
 import 'package:keepflow/state/marked_text.dart';
 import 'package:keepflow/state/note_doc.dart';
 import 'package:keepflow/state/note_order.dart';
 import 'package:keepflow/state/reminder_times.dart';
 import 'package:keepflow/state/settings_controller.dart';
+import 'package:keepflow/state/transfer/zip.dart';
 import 'package:keepflow/state/versions.dart';
 import 'package:keepflow/ui/home/category_grid.dart';
 import 'package:keepflow/ui/home/search_panel.dart';
@@ -34,6 +40,7 @@ import 'package:keepflow/ui/navigation/app_menu.dart';
 import 'package:keepflow/ui/notes/note_editor.dart';
 import 'package:keepflow/ui/parts.dart';
 import 'package:keepflow/ui/reminders/reminder_sheet.dart';
+import 'package:keepflow/ui/transfer/transfer_page.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -594,6 +601,72 @@ Future<Map<String, Object>> _together(AppController app) async {
 
 final _frame = GlobalKey();
 
+/// A made up file of Google Takeout.
+Future<PickedFiles> _takeoutFile() async {
+  final out = BytesBuilder();
+  final zip = ZipWriter((b) async => out.add(b));
+  Future<void> put(String name, List<int> bytes) =>
+      zip.add('Takeout/Keep/$name', [Uint8List.fromList(bytes)], pack: true);
+  Future<void> note(String title, Map<String, Object?> more) => put(
+    '$title.json',
+    utf8.encode(
+      jsonEncode({
+        'color': 'DEFAULT',
+        'isTrashed': false,
+        'isPinned': false,
+        'isArchived': false,
+        'title': title,
+        'createdTimestampUsec': 1600000000000000,
+        'userEditedTimestampUsec': 1700000000000000,
+        ...more,
+      }),
+    ),
+  );
+  List<Map<String, String>> labels(List<String> l) => [
+    for (final n in l) {'name': n},
+  ];
+  await note('Paint for the hall', {
+    'textContent': 'Two tins of green',
+    'labels': labels(['House']),
+  });
+  await note('Weekend', {
+    'listContent': [
+      {'text': 'Bread', 'isChecked': true},
+      {'text': 'Fix the gate', 'isChecked': false},
+    ],
+    'labels': labels(['House', 'Garden']),
+  });
+  await note('Door code', {'textContent': 'Ask Sara', 'isPinned': true, 'color': 'YELLOW'});
+  await note('Old plan', {
+    'textContent': 'From last year',
+    'isArchived': true,
+    'labels': labels(['Ideas']),
+  });
+  await note('Thrown away', {'textContent': 'Nothing', 'isTrashed': true});
+  await note('Lake', {
+    'textContent': 'The walk round the lake',
+    'labels': labels(['Travel']),
+    'attachments': [
+      {'filePath': 'lake.jpg', 'mimetype': 'image/jpeg'},
+    ],
+  });
+  await note('Books', {
+    'textContent': 'https://example.com',
+    'labels': labels(['Reading list']),
+  });
+  await note('Recipe', {
+    'textContent': 'Rice and lentils',
+    'labels': labels(['Kitchen']),
+  });
+  await put('lake.jpg', img.encodeJpg(img.Image(width: 60, height: 40)));
+  await zip.finish();
+  return PickedFiles.open([
+    XFile(
+      (await File('${Directory.systemTemp.createTempSync('shots').path}/takeout.zip').writeAsBytes(out.toBytes())).path,
+    ),
+  ]);
+}
+
 Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? cloud, Files? files, String at = '/'}) =>
     RepaintBoundary(
       key: _frame,
@@ -905,6 +978,83 @@ void main() {
     await tester.pumpAndSettle();
     go(tester, Routes.room);
     await _shot(tester, 'files_room_$tag');
+    files.dispose();
+  });
+
+  scene('transfer', (tester, tag, phone, dark) async {
+    final (s, a, files, made, picked) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      final (files, made) = await _filesIn(a);
+      return (s, a, files, made, await _takeoutFile());
+    }))!;
+    final travel = made['travel']! as Place;
+    final temp = Directory.systemTemp.createTempSync('shots').path;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => temp,
+    );
+    // Files are read and written outside the test's fake clock.
+    Future<void> shown() async {
+      for (var i = 0; i < 12 || (i < 120 && a.transfer.running); i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      }
+    }
+
+    await tester.pumpWidget(_app(s, a, cloud: _SignedIn(a, s), files: files, at: Routes.transfer));
+    await shown();
+    await _shot(tester, 'transfer_$tag');
+    go(tester, Routes.backup);
+    await _shot(tester, 'transfer_backup_$tag');
+    go(tester, Routes.place(travel, note: (made['walk']! as Note).id));
+    await shown();
+    await tester.tap(find.byTooltip('More').last);
+    await _shot(tester, 'transfer_menu_$tag');
+    await tester.ensureVisible(find.text('Export or print'));
+    await tester.tap(find.text('Export or print'));
+    await shown();
+    await _shot(tester, 'transfer_note_$tag');
+    await tester.tap(find.text('Markdown'));
+    await shown();
+    await _shot(tester, 'transfer_made_$tag');
+    await tester.tap(find.text(phone ? 'Done' : 'Close'));
+    await tester.pumpAndSettle();
+    final going = Completer<void>();
+    unawaited(
+      a.transfer.start('Import', 1840, (step, _) async {
+        step(612);
+        await going.future;
+        return 0;
+      }),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await _shot(tester, 'transfer_strip_$tag', settle: false);
+    go(tester, Routes.transfer);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await _shot(tester, 'transfer_running_$tag', settle: false);
+    going.complete();
+    await tester.pumpAndSettle();
+    a.transfer.close();
+
+    await tester.pumpWidget(
+      _app(
+        s,
+        a,
+        cloud: _SignedIn(a, s),
+        files: files,
+        home: TransferPage(start: picked),
+      ),
+    );
+    for (var i = 0; i < 40 && find.textContaining('Import 7').evaluate().isEmpty; i++) {
+      await shown();
+    }
+    await _shot(tester, 'transfer_preview_$tag');
+    await tester.ensureVisible(find.textContaining('Import 7'));
+    await tester.tap(find.textContaining('Import 7'));
+    await shown();
+    await _shot(tester, 'transfer_ended_$tag');
     files.dispose();
   });
 

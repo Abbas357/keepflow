@@ -1449,6 +1449,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _wipeLocal() async {
+    await app.transfer.end();
     await settings.clearSearches();
     await _db.transaction((txn) async {
       await AppDatabase.quietly(txn, () async {

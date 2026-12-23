@@ -16,6 +16,7 @@ import 'search.dart';
 import 'note_order.dart';
 import 'reminder_times.dart';
 import 'settings_controller.dart';
+import 'transfer/transfer_job.dart';
 import 'versions.dart';
 
 /// Why a name was refused, in words for the person.
@@ -103,6 +104,8 @@ class AppController extends ChangeNotifier {
 
   final AppLock lock;
 
+  final transfer = TransferJob();
+
   AppController(this.repo, this.settings, {AppLock? lock}) : lock = lock ?? AppLock(settings) {
     settings.addListener(_onSettings);
     this.lock.addListener(_onLock);
@@ -160,6 +163,7 @@ class AppController extends ChangeNotifier {
     findAsked.dispose();
     noticeOpened.dispose();
     moveFailed.dispose();
+    transfer.dispose();
     _finishing?.cancel();
     super.dispose();
   }
@@ -381,7 +385,7 @@ class AppController extends ChangeNotifier {
       throw MoveProblem('There is already a category called "$name" in "${tree.name(to)}"');
     }
     if (to.accountId != p.accountId) {
-      await _writeAll();
+      await writeOpenNotes();
       await _filesCanGo(await notes.moves.filesNotSent(categories: _withBelow([p.categoryId!])));
       return _movedAway(await notes.moves.moveCategory(p.categoryId!, p.accountId!, to, logs: _logs));
     }
@@ -432,7 +436,8 @@ class AppController extends ChangeNotifier {
 
   void closedForMoves(Future<void> Function() write) => _writers.remove(write);
 
-  Future<void> _writeAll() async {
+  /// An export asks for it too, so that what is typed is in it.
+  Future<void> writeOpenNotes() async {
     for (final write in [..._writers]) {
       await write();
     }
@@ -461,7 +466,7 @@ class AppController extends ChangeNotifier {
     arrivals++;
     await _refresh();
     return () async {
-      await _writeAll();
+      await writeOpenNotes();
       if (!await notes.moves.undo(m.act)) return false;
       m.notes.forEach((old, now) {
         movedTo.remove(old);
@@ -535,7 +540,7 @@ class AppController extends ChangeNotifier {
   /// This person's own copies of [ids], in [to]. Gives their ids.
   Future<List<String>> copyNotes(List<String> ids, Place to) async {
     if (!canWriteNotes(to) || !tree.contains(to)) return const [];
-    await _writeAll();
+    await writeOpenNotes();
     final made = await notes.moves.copyNotes(ids, to, logs: _logs);
     await notesChanged();
     return made;
@@ -868,7 +873,7 @@ class AppController extends ChangeNotifier {
   /// Throws [MoveProblem].
   Future<UndoMove> moveNotes(List<String> ids, Place to) async {
     if (!canWriteNotes(to) || !tree.contains(to)) return () async => false;
-    await _writeAll();
+    await writeOpenNotes();
     final mine = await notes.within(ids, _writable);
     final accounts = await notes.accountOf(mine);
     final near = [

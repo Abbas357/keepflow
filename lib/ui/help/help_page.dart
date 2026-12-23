@@ -43,6 +43,11 @@ const _faq = [
         'To let both have it, use Copy to instead.',
   ),
   (
+    'Can I bring my notes from Google Keep?',
+    'Yes, all of them with one file. Open Import and export in the menu: it shows how to get the file from Google, and what is '
+        'in it before anything is added.',
+  ),
+  (
     'How do I delete my account?',
     'While signed in, open Settings and choose Delete account, or tap your name at the bottom of the menu. '
         'Your account, your categories, your notes and the Google details KeepFlow holds are removed from the cloud and this device for good.',

@@ -24,6 +24,7 @@ import '../notes/note_actions.dart';
 import '../notes/note_card.dart';
 import '../notes/note_frame.dart';
 import '../sharing/notifications_page.dart';
+import '../parts.dart';
 import '../widgets/common.dart';
 import 'category_details.dart';
 import 'category_grid.dart';
@@ -575,7 +576,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-enum _Option { tilesByHand, tilesByName, details, move, activity }
+enum _Option { tilesByHand, tilesByName, details, move, export, activity }
 
 /// The order of the tiles here, and for a category its Details and Move to.
 class _PlaceOptions extends StatelessWidget {
@@ -599,6 +600,7 @@ class _PlaceOptions extends StatelessWidget {
         _Option.tilesByName => context.read<SettingsController>().setTileSort(place, TileSort.name),
         _Option.details => showCategoryDetails(context, place),
         _Option.move => moveCategoryTo(context, place),
+        _Option.export => openExport(context, place: place, name: app.tree.name(place)),
         _Option.activity => context.go(Routes.activity(place.accountId!)),
       },
       itemBuilder: (_) => [
@@ -624,6 +626,11 @@ class _PlaceOptions extends StatelessWidget {
           const PopupMenuItem(
             value: _Option.details,
             child: MoreRow(leading: Icon(Icons.info_outline_rounded), title: Text('Details')),
+          ),
+        if (!place.isHome)
+          const PopupMenuItem(
+            value: _Option.export,
+            child: MoreRow(leading: Icon(Icons.file_download_outlined), title: Text('Export')),
           ),
         if (shared)
           const PopupMenuItem(

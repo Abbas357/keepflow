@@ -379,6 +379,57 @@ class NoteRepository {
     );
   }
 
+  /// What an export of [place] and all under it, or of [ids], would hold: the notes in the order of their places,
+  /// archived ones too, how many are private, about how many letters they have, and their files.
+  Future<({List<String> ids, Set<Place> places, int private, int letters, List<NoteFile> files})> toExport({
+    Place? place,
+    List<String>? ids,
+  }) async {
+    final (cte, cteArgs) = _liveCategories(place ?? const Place.home());
+    final (within, args) = _within(place ?? const Place.home());
+    final rows = <Map<String, Object?>>[];
+    final files = <NoteFile>[];
+    for (final some in ids == null ? [null] : _chunks(ids).toList()) {
+      final where =
+          '$within AND n.deleted_at IS NULL AND n.trashed_at IS NULL'
+          '${some == null ? '' : ' AND n.id IN (${_marks(some.length)})'}';
+      final all = [...cteArgs, ...args, ...?some];
+      rows.addAll(
+        await db.rawQuery(
+          '''$cte SELECT n.id, n.account_id, n.category_id, n.private, n.position, length(n.title) + COALESCE((
+               SELECT SUM(length(b.text)) FROM note_blocks b WHERE b.note_id = n.id AND b.deleted_at IS NULL), 0) AS letters
+             FROM notes n WHERE $where''',
+          all,
+        ),
+      );
+      files.addAll([
+        for (final r in await db.rawQuery(
+          '''$cte SELECT f.* FROM note_files f JOIN notes n ON n.id = f.note_id
+             JOIN note_blocks b ON b.id = f.block_id AND b.note_id = f.note_id
+             WHERE $where AND f.deleted_at IS NULL AND b.deleted_at IS NULL''',
+          all,
+        ))
+          NoteFile.fromRow(r),
+      ]);
+    }
+    rows.sort((a, b) {
+      final by = (a['position']! as num).compareTo(b['position']! as num);
+      return by != 0 ? by : (a['id']! as String).compareTo(b['id']! as String);
+    });
+    return (
+      ids: [for (final r in rows) r['id']! as String],
+      places: {
+        for (final r in rows)
+          r['category_id'] == null
+              ? Place.top(r['account_id']! as String)
+              : Place.sub(r['account_id']! as String, r['category_id']! as String),
+      },
+      private: rows.where((r) => r['private'] == 1).length,
+      letters: rows.fold(0, (sum, r) => sum + (r['letters']! as num).toInt()),
+      files: files,
+    );
+  }
+
   Future<List<(String, bool)>> idsArchived([List<String>? accounts]) async {
     final (live, where, args) = _archive();
     final mine = accounts == null ? '' : ' AND n.account_id IN (${_marks(accounts.length)})';
