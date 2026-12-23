@@ -916,3 +916,66 @@ stays when another person's change arrives.
 - The Undo of a move to another top category lasts 8 seconds, and no longer once the cloud has it.
 - On a computer, a note opened with a click hears Alt+M and the other keys only after a click
   inside it. This is from before this phase.
+
+## Phase 11: Lock (2026-12-23)
+
+Decision 20 was approved as written at its start, and the package `crypto` with it (decision 5).
+
+**Data.** Version 10, `0008_lock.sql`. `notes.private` (0 or 1), and one column more than the
+phase named: `notes.private_at`, when it was last chosen. The sync keeps the whole note row that
+was changed last, so without a stamp of its own another device's edit, made before it had heard
+of it, would have shown the words again. `laterPrivate` (`note_repository.dart`) decides it on
+the device, for sync and for moves; `keep_later_note` in the cloud, in place of `keep_later` on
+`notes`. The upgrade also asks the cloud for the notes once more, for what an older app took
+without the columns. The lock and the PIN's hash (PBKDF2, SHA-256, 20,000 rounds) are in the
+device's settings only.
+
+**Code later phases can use.**
+- `AppLock` is `app.lock`: `locked`, `open` (private notes may be read), `check`, `errand(run)`
+  (wrap a picker, the camera or the share sheet in it, or the app locks behind it with "at
+  once"), `telling` (pages that show a private note's words now).
+- `lib/ui/lock/lock_actions.dart`: `mayRead(context, note)` before anything that shows, sends or
+  exports a note's words, `openPrivate(context, reason: ...)` for many. **Phase 12: ask it before
+  every export, and when `notes.anyPrivate()` for one of everything.** `togglePrivate`,
+  `passCheck`, `setUpPin`, `eraseDevice`.
+- `PrivateGate` (in the place of a private note's words), `PinPad`, `PinCheck`.
+- `LockGate` in `MaterialApp.builder` stands over everything, dialogs too. A global key handler
+  must do nothing while `lock.locked`; so must anything the page hears for itself (a dropped or
+  pasted file).
+- `NoteRepository`: a card never comes with a private note's lines, tallies or files.
+  `search(open:)`, `ofNote(words:)` for reminders. `CloudSync.unsaved()` counts all that is not in
+  the cloud.
+- `MainActivity` is a `FlutterFragmentActivity` and its themes are AppCompat ones: the phone's own
+  check needs both.
+
+**Tests.** `lock_test` (14: when it asks again, the camera, another tab, the PIN and its waits
+through a restart, the PIN in no table and no backup, what cards, search, title order and notices
+say, the upgrade from version 9 with its backup, coming back to the PIN pad). `together_test` has
+three more: private against another device's edit, around a move, and a cloud without 0008.
+`screenshots_test` adds the `lock` scenes.
+
+**Checked here.**
+- `flutter analyze` clean; `flutter test` passes (198, and the 60 pictures are made apart). One
+  run under load failed once in `together_test`, "no file holds a move up for ever"; the test
+  is older, and it passed in every run after that, with this phase and without it.
+- `0001` to `0008` on Postgres 16, `0008` twice, with Supabase's parts stubbed: an app from before,
+  a later edit that had not heard of it, a later and an older choice, a viewer. Not the live
+  project.
+- The `code-review` skill, twice: 17 findings, all mended. Among others: a note left open stayed
+  readable after "Forgotten your PIN?", a second tab could set a new PIN, a PIN removed in one tab
+  left the other locked for good, and a video went on playing behind the lock.
+- Pictures (`lock` scenes, phone and desktop, light and dark).
+- `flutter build web --release --no-web-resources-cdn`: `main.dart.js` 4,331,229 bytes, up from
+  4,280,244.
+- The release build in headless Chromium, no errors in the console: a note made private, a wrong
+  PIN, the right one, five wrong ones and the wait, a reload while locked, a hidden tab, two tabs,
+  the shortcuts while locked, and erasing with a private note open.
+
+**Left open.**
+- Not tried on an Android phone or an iPhone: the fingerprint, the app switcher, a reminder rung
+  with the app closed. Nor on the live Supabase project.
+- On Android, while the lock is on, every reminder says only "A reminder", also while KeepFlow is
+  open: the phone is told the words beforehand.
+- Passing the lock does not open private notes too: they ask once more.
+- The PIN's hash can be guessed at by someone who can read the browser's storage, since a PIN is
+  short. They could read the notes there too: this guards the screen.

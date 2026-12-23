@@ -125,7 +125,14 @@ class FakeCloud {
       final edited = old == null ? row['edited_by'] != '' : row['edited_at'] != old['edited_at'];
       row = {...row, 'edited_by': edited ? uid : old?['edited_by'] ?? ''};
     }
-    tables[table]![row['id'] as String] = {...?old, if (!older) ...row, 'updated_at': _now()};
+    // As 0008_lock.sql: whether a note is private goes by its own stamp.
+    final chosen = table == 'notes' && old != null ? row['private_at'] as String? : null;
+    final had = old?['private_at'] as String?;
+    final sooner = chosen == null || had != null && DateTime.parse(chosen).isBefore(DateTime.parse(had));
+    final private = old != null && table == 'notes'
+        ? {for (final c in ['private', 'private_at']) if ((sooner ? old : row).containsKey(c)) c: (sooner ? old : row)[c]}
+        : const <String, dynamic>{};
+    tables[table]![row['id'] as String] = {...?old, if (!older) ...row, ...private, 'updated_at': _now()};
     if (table == 'notes' && !older && row['deleted_at'] != null) {
       for (final v in tables['note_versions']!.values.where((v) => v['note_id'] == row['id']).toList()) {
         tables['note_versions']![v['id'] as String] = {

@@ -5,7 +5,7 @@ import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 /// The tables mirror `supabase/migrations` column for column, and a later version only ever adds tables and columns.
 class AppDatabase {
   static const fileName = 'keepflow.db';
-  static const version = 9;
+  static const version = 10;
 
   /// Parents first. Every table here is in migration 0001, so the cloud has them all.
   static const baseTables = ['accounts', 'account_members', 'categories'];
@@ -23,13 +23,13 @@ class AppDatabase {
 
   /// Columns added to a synced table after its first migration, with their defaults. A cloud that lacks one
   /// takes the rows that hold the default without it; the others wait in the outbox for its migration.
-  static const laterColumns = {
-    'notes': {'checked_mode': 'stay', 'edited_by': ''},
+  static const laterColumns = <String, Map<String, Object>>{
+    'notes': {'checked_mode': 'stay', 'edited_by': '', 'private': 0, 'private_at': ''},
   };
 
   /// Those of [laterColumns] that hold nothing a person made: a cloud that lacks one takes every row without it.
   static const looseColumns = {
-    'notes': {'edited_by'},
+    'notes': {'edited_by', 'private_at'},
   };
 
   static Future<Database> open() async {
@@ -66,6 +66,7 @@ class AppDatabase {
     if (from < 7 && to >= 7) _files(batch);
     if (from < 8 && to >= 8) _history(batch);
     if (from < 9 && to >= 9) _together(batch);
+    if (from < 10 && to >= 10) _lock(batch);
     await batch.commit(noResult: true);
   }
 
@@ -411,6 +412,21 @@ class AppDatabase {
       CREATE TRIGGER note_seen_gone AFTER DELETE ON notes
       BEGIN
         DELETE FROM note_seen WHERE note_id = OLD.id;
+      END''');
+  }
+
+  /// A note whose words show only after a check on this device. The check itself is no part of the database: the PIN
+  /// is kept with this device's settings (`AppLock`).
+  /// `private_at`: when `private` was last chosen, so an edit from a device that had not heard of it never undoes it.
+  static void _lock(Batch batch) {
+    batch.execute('ALTER TABLE notes ADD COLUMN private INTEGER NOT NULL DEFAULT 0');
+    batch.execute('ALTER TABLE notes ADD COLUMN private_at TEXT');
+    // The notes are asked for once more: what came before this upgrade came without the two.
+    batch.execute("DELETE FROM sync_meta WHERE key = 'cursor:notes'");
+    batch.execute('''
+      CREATE TRIGGER IF NOT EXISTS note_keys_private AFTER UPDATE OF private ON notes
+      WHEN OLD.private IS NOT NEW.private BEGIN
+        DELETE FROM note_keys WHERE note_id = NEW.id;
       END''');
   }
 

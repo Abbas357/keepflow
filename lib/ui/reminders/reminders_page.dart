@@ -155,6 +155,8 @@ class _RemindersPageState extends State<RemindersPage> {
       leading: Icon(
         done
             ? Icons.notifications_off_outlined
+            : i.private
+            ? Icons.lock_outline_rounded
             : r.blockId == null
             ? Icons.notifications_none_rounded
             : Icons.checklist_rounded,

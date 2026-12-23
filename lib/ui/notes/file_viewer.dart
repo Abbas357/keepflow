@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/utils/formatters.dart';
 import '../../data/models/models.dart';
 import '../../services/files.dart';
 import '../../services/web_files_io.dart' if (dart.library.js_interop) '../../services/web_files_web.dart';
+import '../../state/app_controller.dart';
 import 'file_actions.dart';
 
 /// A note's pictures and videos over the whole screen, one at a time, from [start].
@@ -374,11 +376,18 @@ class _PlayerState extends State<_Player> {
   VideoPlayerController? _video;
   Uri? _address;
   bool _failed = false;
+  late final _lock = context.read<AppController>().lock;
 
   @override
   void initState() {
     super.initState();
+    _lock.addListener(_hush);
     unawaited(_open());
+  }
+
+  /// Nothing plays behind the lock: the player itself starts again when the app comes back.
+  void _hush() {
+    if (_lock.locked && (_video?.value.isPlaying ?? false)) unawaited(_video!.pause());
   }
 
   Future<void> _open() async {
@@ -390,6 +399,7 @@ class _PlayerState extends State<_Player> {
       await made.initialize();
       if (!mounted) return unawaited(made.dispose());
       setState(() => _video = made);
+      made.addListener(_hush);
       widget.onOpen(_toggle);
       if (widget.on) await made.play();
     } on Object catch (e) {
@@ -408,6 +418,7 @@ class _PlayerState extends State<_Player> {
   @override
   void dispose() {
     widget.onGone();
+    _lock.removeListener(_hush);
     unawaited(_video?.dispose());
     if (_address case final at?) widget.files.release(at);
     super.dispose();

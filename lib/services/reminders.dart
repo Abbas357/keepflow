@@ -68,6 +68,9 @@ class Reminders with WidgetsBindingObserver {
     }
   }
 
+  /// The rings that tell nothing now, as of the last look; null before the first.
+  Set<String>? _quiet;
+
   bool _running = false;
   bool _again = false;
 
@@ -120,7 +123,17 @@ class Reminders with WidgetsBindingObserver {
         if (!_timeOf(key).isAfter(now) && !rang.containsKey(key)) key,
     ];
     said.removeAll(over);
-    await Notifier.clear([for (final key in over) _idOf(key)]);
+    // The app locked, or the note was made private, with its notice still up: that one says too much.
+    final quiet = {
+      for (final i in items)
+        if (i.reminder.lastRing(now) case final at? when i.private || _locked(app)) ringOf(app, i, at).key,
+    };
+    final telling = [
+      for (final key in quiet)
+        if (said.contains(key) && !(_quiet ?? quiet).contains(key)) key,
+    ];
+    _quiet = quiet;
+    await Notifier.clear([for (final key in [...over, ...telling]) _idOf(key)]);
 
     final missed = [
       for (final r in rang.values)
@@ -171,16 +184,24 @@ class Reminders with WidgetsBindingObserver {
   static int _idOf(String key) =>
       RingData(reminderId: key.substring(0, key.indexOf('|')), noteId: '', at: _timeOf(key), title: '', body: '').id;
 
-  static RingData ringOf(AppController app, ReminderItem i, DateTime at, {DateTime? next}) => RingData(
-    reminderId: i.reminder.id,
-    noteId: i.reminder.noteId,
-    blockId: i.reminder.blockId,
-    at: at,
-    title: i.title,
-    body: i.under(app.tree.path(app.nearest(i.place)).map((c) => c.name).join(' > ')),
-    canDone: app.canChangeReminder(i.reminder),
-    lasts: next?.difference(at),
-  );
+  // The phone rings these with the app closed, and nobody knows then whether it would be locked.
+  static bool _locked(AppController app) => Notifier.canSchedule ? app.lock.appOn : app.lock.lockedNow;
+
+  /// While the app is locked a notice tells nothing, and one of a private note never tells which.
+  static RingData ringOf(AppController app, ReminderItem i, DateTime at, {DateTime? next}) {
+    final locked = _locked(app);
+    final path = app.tree.path(app.nearest(i.place)).map((c) => c.name).join(' > ');
+    return RingData(
+      reminderId: i.reminder.id,
+      noteId: i.reminder.noteId,
+      blockId: i.reminder.blockId,
+      at: at,
+      title: locked ? 'A reminder' : (i.private ? 'A private note' : i.title),
+      body: locked ? '' : (i.private ? path : i.under(path)),
+      canDone: app.canChangeReminder(i.reminder),
+      lasts: next?.difference(at),
+    );
+  }
 
   /// What the phone is to ring, in order. Each reminder's next time comes first, so a daily one never crowds out
   /// another; the times after that take the places left, for as long as the app is not opened.

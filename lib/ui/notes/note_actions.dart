@@ -12,6 +12,7 @@ import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/note_writers.dart';
 import '../home/category_sheet.dart';
+import '../lock/lock_actions.dart';
 import '../reminders/reminder_actions.dart';
 import '../widgets/common.dart';
 import 'file_actions.dart' show canSendFiles;
@@ -257,7 +258,8 @@ Future<void> copyNotesTo(BuildContext context, List<String> ids, {String? first,
 
 /// The note as plain text to another app; the clipboard where there is no share sheet to ask.
 Future<void> sendNote(BuildContext context, Note n) async {
-  final notes = context.read<AppController>().notes;
+  if (!await mayRead(context, n) || !context.mounted) return;
+  final AppController(:notes, :lock) = context.read<AppController>();
   final blocks = await notes.blocks(n.id);
   final text = noteToPlainText(n.title, blocks, await notes.files.ofNote(n.id));
   if (!context.mounted) return;
@@ -266,12 +268,14 @@ Future<void> sendNote(BuildContext context, Note n) async {
     final box = context.findRenderObject();
     final from = box is RenderBox && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
     try {
-      await SharePlus.instance.share(
-        ShareParams(
-          text: text,
-          subject: n.title.trim().isEmpty ? null : n.title.trim(),
-          sharePositionOrigin: from,
-          mailToFallbackEnabled: false,
+      await lock.errand(
+        () => SharePlus.instance.share(
+          ShareParams(
+            text: text,
+            subject: n.title.trim().isEmpty ? null : n.title.trim(),
+            sharePositionOrigin: from,
+            mailToFallbackEnabled: false,
+          ),
         ),
       );
       return;
@@ -285,6 +289,7 @@ Future<void> sendNote(BuildContext context, Note n) async {
 
 /// The note as Markdown or as plain text, on the clipboard.
 Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) async {
+  if (!await mayRead(context, n) || !context.mounted) return;
   final notes = context.read<AppController>().notes;
   final blocks = await notes.blocks(n.id);
   final files = await notes.files.ofNote(n.id);
@@ -294,8 +299,19 @@ Future<void> copyNoteAs(BuildContext context, Note n, {required bool markdown}) 
 }
 
 /// What the note said before, with a way back to it, as a page of its own. True when a version was put back.
-Future<bool> showHistory(BuildContext context, Note n) async =>
-    await context.push<bool>(Routes.history(n.id)) ?? false;
+Future<bool> showHistory(BuildContext context, Note n) async {
+  if (!await mayRead(context, n) || !context.mounted) return false;
+  return await context.push<bool>(Routes.history(n.id)) ?? false;
+}
+
+/// Make private, or remove it, as a row of a note's menu.
+(IconData, String, Future<void> Function()) privateChoice(BuildContext context, Note? n) => (
+  n?.private ?? false ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
+  n?.private ?? false ? 'Remove private' : 'Make private',
+  () async {
+    if (n != null) await togglePrivate(context, n);
+  },
+);
 
 /// Pin, colour, move, archive and delete, from a card's menu, and its reminders, its history and copying it, which a
 /// viewer has too. [byHand]: the list is in the order by hand, so the note can go to its top or bottom, across the pages.
@@ -325,6 +341,7 @@ Future<void> showNoteMenu(BuildContext context, Note n, {Offset? at, bool byHand
         n.archivedAt == null ? 'Archive' : 'Unarchive',
         () => archiveNote(context, n),
       ),
+      privateChoice(context, n),
       (Icons.delete_outline_rounded, 'Delete', () => trashNote(context, n)),
     ],
     if (!edit && writes) copy,

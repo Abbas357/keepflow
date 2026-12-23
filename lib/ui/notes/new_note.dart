@@ -53,6 +53,7 @@ class _NewNoteKeysState extends State<NewNoteKeys> {
   bool _onKey(KeyEvent e) {
     final list = e.logicalKey == LogicalKeyboardKey.keyL;
     if (e is! KeyDownEvent || !(list || e.logicalKey == LogicalKeyboardKey.keyN) || !mounted) return false;
+    if (context.read<AppController>().lock.locked) return false;
     final keys = HardwareKeyboard.instance;
     final ctrl = keys.isControlPressed || keys.isMetaPressed;
     if (keys.isShiftPressed || !(ctrl ^ keys.isAltPressed)) return false;

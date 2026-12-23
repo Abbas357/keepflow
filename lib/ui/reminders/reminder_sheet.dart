@@ -100,7 +100,10 @@ class _ReminderSheetState extends State<ReminderSheet> {
         if (mounted) setState(() => _canAll = can);
       }),
     );
-    if (widget.blockId case final id?) {
+    if (widget.note.private) _app.lock.telling.add(this);
+    // A private note's lines are not told while it is closed.
+    final told = !widget.note.private || _app.lock.open;
+    if (widget.blockId case final id? when told) {
       unawaited(
         _app.notes.blocks(widget.note.id).then((all) {
           if (mounted) setState(() => _lineText = all.where((b) => b.id == id).firstOrNull?.text);
@@ -109,11 +112,17 @@ class _ReminderSheetState extends State<ReminderSheet> {
     }
   }
 
+  @override
+  void dispose() {
+    _app.lock.telling.remove(this);
+    super.dispose();
+  }
+
   void _read() {
     if (_readFor == _app.revision) return;
     _readFor = _app.revision;
     unawaited(
-      _app.reminders.ofNote(widget.note.id).then((all) {
+      _app.reminders.ofNote(widget.note.id, words: _app.lock.open).then((all) {
         if (!mounted) return;
         setState(
           () => _items = [

@@ -542,7 +542,7 @@ class Files extends ChangeNotifier {
     final files = await _repo.room();
     final here = <String, int>{};
     final cloud = <String, int>{};
-    for (final (:file, noteTitle: _) in files) {
+    for (final (:file, noteTitle: _, private: _) in files) {
       here[file.accountId] = (here[file.accountId] ?? 0) + (_kept[file.id] ?? 0);
       if (file.inCloud) cloud[file.accountId] = (cloud[file.accountId] ?? 0) + file.bytes;
     }

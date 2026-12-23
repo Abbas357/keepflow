@@ -9,7 +9,7 @@ import 'note_repository.dart';
 typedef CardFiles = ({NoteFile? cover, int pictures, int attached});
 
 /// A file with its note, for the list of what takes room.
-typedef RoomFile = ({NoteFile file, String noteTitle});
+typedef RoomFile = ({NoteFile file, String noteTitle, bool private});
 
 /// The facts about the pictures, videos and files in notes, and this device's queue of uploads. Every write is local;
 /// the outbox triggers queue the facts for the cloud. The bytes are never here.
@@ -151,11 +151,11 @@ class FileRepository {
   /// Every file that takes room, the biggest first, those of removed blocks too until they are swept.
   Future<List<RoomFile>> room() async => [
     for (final r in await _db.rawQuery(
-      '''SELECT f.*, CASE WHEN trim(n.title) <> '' THEN n.title ELSE '' END AS note_title
+      '''SELECT f.*, CASE WHEN trim(n.title) <> '' THEN n.title ELSE '' END AS note_title, n.private AS private
          FROM note_files f LEFT JOIN notes n ON n.id = f.note_id
          WHERE f.deleted_at IS NULL AND f.note_id NOT IN (SELECT old_id FROM moves WHERE kind = 'note') ORDER BY f.bytes DESC, f.id''',
     ))
-      (file: NoteFile.fromRow(r), noteTitle: r['note_title'] as String? ?? ''),
+      (file: NoteFile.fromRow(r), noteTitle: r['note_title'] as String? ?? '', private: r['private'] == 1),
   ];
 
   // ---------------------------------------------------------------- copies

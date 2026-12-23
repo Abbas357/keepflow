@@ -6,6 +6,7 @@ import '../services/files.dart';
 import 'help/help_page.dart' deferred as help;
 import 'help/how_to_use_page.dart' deferred as how_to;
 import 'legal/privacy_policy_page.dart' deferred as privacy;
+import 'lock/lock_page.dart' deferred as lock;
 import 'notes/file_viewer.dart' deferred as file_viewer;
 import 'notes/history_page.dart' deferred as history;
 import 'reminders/reminder_sheet.dart' deferred as reminder_sheet;
@@ -21,6 +22,9 @@ Widget helpPage() => help.HelpPage();
 
 final howToPart = Part(how_to.loadLibrary);
 Widget howToUsePage() => how_to.HowToUsePage();
+
+final lockPart = Part(lock.loadLibrary);
+Widget lockPage() => lock.LockPage();
 
 final privacyPart = Part(privacy.loadLibrary);
 Widget privacyPolicyPage() => privacy.PrivacyPolicyPage();

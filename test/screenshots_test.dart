@@ -1296,6 +1296,52 @@ void main() {
     }
   });
 
+  scene('lock', (tester, tag, phone, dark) async {
+    // The PIN is what a browser and a computer ask for, at the size of a phone too.
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final (s, a, made) = (await tester.runAsync(() async {
+      final (s, a) = await _seed(dark: dark);
+      final made = await _reminders(a);
+      await a.setPrivate(made['trip']! as Note, true);
+      return (s, a, made);
+    }))!;
+    final family = made['family']! as Place;
+    final trip = made['trip']! as Note;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(family)));
+    await _shot(tester, 'lock_card_$tag');
+    go(tester, Routes.place(family, note: trip.id));
+    await _shot(tester, 'lock_note_shut_$tag');
+    await tester.tap(find.text('Set a PIN'));
+    await _shot(tester, 'lock_new_pin_$tag');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => a.lock.setPin('4821'));
+    a.lock.openPrivate();
+    await _shot(tester, 'lock_note_open_$tag');
+    await tester.runAsync(() => a.lock.setAppOn(true));
+    go(tester, Routes.lock);
+    await _shot(tester, 'lock_settings_$tag');
+    a.lock.lockNow();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('4'));
+    await tester.tap(find.text('8'));
+    await tester.tap(find.text('2'));
+    await _shot(tester, 'lock_pin_$tag');
+    await tester.runAsync(() => s.setPinTries(5, DateTime.now().add(const Duration(seconds: 30))));
+    await tester.tap(find.text('Forgotten your PIN?'));
+    await _shot(tester, 'lock_forgotten_$tag');
+    debugDefaultTargetPlatformOverride = phone ? null : TargetPlatform.linux;
+  });
+
+  scene('lock phone check', (tester, tag, phone, dark) async {
+    if (!phone) return;
+    final (s, a) = (await tester.runAsync(() => _seed(dark: dark)))!;
+    await tester.runAsync(() => a.lock.setAppOn(true));
+    a.lock.lockNow();
+    await tester.pumpWidget(_app(s, a));
+    await _shot(tester, 'lock_by_phone_$tag');
+  });
+
   scene('welcome', (tester, tag, phone, dark) async {
     final (s, a) = (await tester.runAsync(() => _seed(dark: dark, many: false, fresh: true)))!;
     await tester.pumpWidget(_app(s, a, cloud: _Cloud(a, s)));

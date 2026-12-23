@@ -8,6 +8,7 @@ import 'services/cloud_sync.dart';
 import 'services/update_check.dart';
 import 'state/app_controller.dart';
 import 'state/settings_controller.dart';
+import 'ui/lock/lock_gate.dart';
 import 'ui/welcome/welcome_dialog.dart';
 
 class KeepFlowApp extends StatefulWidget {
@@ -23,7 +24,8 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
   late final AppController _app = context.read<AppController>();
   late final SettingsController _settings = context.read<SettingsController>();
   late final CloudSync? _cloud = context.read<CloudSync?>();
-  late final GoRouter _router = buildRouter(_app, initialLocation: widget.initialLocation);
+  late final GoRouter _router = buildRouter(_app, initialLocation: widget.initialLocation, shell: _shell);
+  final _shell = GlobalKey<NavigatorState>();
   bool _welcomeChecked = false;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   late final _updates = UpdateCheck(_offerReload);
@@ -126,6 +128,11 @@ class _KeepFlowAppState extends State<KeepFlowApp> {
       themeMode: mode,
       routerConfig: _router,
       scaffoldMessengerKey: _messenger,
+      builder: (_, child) => LockGate(
+        navigators: [_router.routerDelegate.navigatorKey, _shell],
+        goHome: () => _router.go(Routes.home),
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

@@ -195,7 +195,27 @@ class _NoteCardState extends State<NoteCard> {
               direction: directionOf(l.text, fallback),
               query: widget.query,
             ),
-        if (note.title.trim().isEmpty && lines.isEmpty && item.pictures + item.attached == 0)
+        if (note.private)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Tooltip(
+                message: 'Its words show after a check only',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_outline_rounded, size: 18, color: soft),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text('Private note', style: t.bodyMedium?.copyWith(color: soft)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else if (note.title.trim().isEmpty && lines.isEmpty && item.pictures + item.attached == 0)
           Text(
             'Empty note',
             style: t.bodyMedium?.copyWith(color: soft, fontStyle: FontStyle.italic),
@@ -336,6 +356,7 @@ class _NoteCardState extends State<NoteCard> {
       label: [
         if (item.isNew) 'Changed by ${editor?.name ?? 'someone else'}',
         if (note.pinned) 'Pinned',
+        if (note.private) 'Private',
         note.title.isEmpty ? 'Note' : note.title,
         if (done != null) '$done ticked',
         if (item.pictures > 0) plural(item.pictures, 'picture'),

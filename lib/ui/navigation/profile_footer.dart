@@ -101,8 +101,6 @@ class ProfileFooter extends StatelessWidget {
     );
   }
 
-  static String _changes(int n) => '$n ${n == 1 ? 'change' : 'changes'}';
-
   static String _status(CloudSync c) => switch (c.status) {
     SyncState.syncing => 'Syncing…',
     SyncState.offline =>
@@ -177,27 +175,35 @@ class ProfileFooter extends StatelessWidget {
         onOpen?.call();
         context.go(Routes.deleteAccount);
       case 'out':
-        final waiting = cloud.pending;
-        final unsent = context.read<Files?>()?.waiting ?? 0;
-        final lost = [
-          if (waiting > 0)
-            ' ${_changes(waiting)} ${waiting == 1 ? 'has' : 'have'} not reached the cloud yet '
-                'and will be lost if this device is offline.',
-          if (unsent > 0)
-            ' ${unsent == 1 ? '1 picture or file has' : '$unsent pictures or files have'} not been uploaded yet '
-                'and will be lost.',
-        ].join();
+        final files = context.read<Files?>();
+        final lost = unsentWords(await cloud.unsaved(), files);
+        if (!context.mounted) return;
         final ok = await confirm(
           context,
           title: 'Sign out?',
           message: 'Your categories stay in the cloud and come back when you sign in again. '
               'The copy on this device is removed.$lost',
           confirmLabel: 'Sign out',
-          destructive: waiting > 0 || unsent > 0,
+          destructive: lost.isNotEmpty,
         );
         if (ok) await cloud.signOut();
     }
   }
+}
+
+String _changes(int n) => '$n ${n == 1 ? 'change' : 'changes'}';
+
+/// What is lost with this device's copy: [waiting] changes, and files, that are not in the cloud. Empty for nothing.
+String unsentWords(int waiting, Files? files) {
+  final unsent = files?.waiting ?? 0;
+  return [
+    if (waiting > 0)
+      ' ${_changes(waiting)} ${waiting == 1 ? 'has' : 'have'} not reached the cloud yet and will be lost '
+          'if they cannot be sent now.',
+    if (unsent > 0)
+      ' ${unsent == 1 ? '1 picture or file has' : '$unsent pictures or files have'} not been uploaded yet '
+          'and will be lost.',
+  ].join();
 }
 
 class _Avatar extends StatelessWidget {

@@ -351,7 +351,7 @@ void main() {
         final now = await db.query(t);
         if (t == 'notes') {
           expect(now.single['checked_mode'], CheckedMode.stay);
-          expect({...now.single}..remove('checked_mode')..remove('edited_by'), before[t]!.single);
+          expect({...now.single}..remove('checked_mode')..remove('edited_by')..remove('private')..remove('private_at'), before[t]!.single);
         } else {
           expect(now, before[t], reason: t);
         }

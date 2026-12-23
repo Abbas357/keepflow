@@ -682,8 +682,15 @@ class MoveRepository {
 
   /// What was changed about note row [src] since the move, on row [id].
   Future<void> _row(Transaction txn, _Row src, String id, String account, _Pair p, String was) async {
-    if (!_after(src['updated_at'], was)) return;
     final here = (await txn.query('notes', where: 'id = ?', whereArgs: [id])).first;
+    final private = laterPrivate(src, here);
+    if (private.isNotEmpty && private['private_at'] != here['private_at']) {
+      await txn.update('notes', {
+        ...private,
+        'updated_at': stampAfter(here['updated_at']! as String),
+      }, where: 'id = ?', whereArgs: [id]);
+    }
+    if (!_after(src['updated_at'], was)) return;
     final both = _after(here['updated_at'], p.newStamp);
     final mine = both && !_after(src['updated_at'], here['updated_at']);
     if (both && src['title'] != here['title']) {
@@ -883,6 +890,7 @@ class MoveRepository {
           if (changed) ...{
             for (final c in [..._rowColumns, 'edited_at', 'edited_by']) c: now[c],
           },
+          ...laterPrivate(now ?? const {}, {...had, ...cloud}),
           'deleted_at': null,
           'updated_at': stampAfter(
             cloud.isNotEmpty && _after(cloud['updated_at'], had['updated_at'])

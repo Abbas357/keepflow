@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
+import '../lock/lock_actions.dart';
 import '../navigation/profile_footer.dart';
 import '../widgets/common.dart';
 import '../widgets/google_button.dart';
@@ -27,6 +28,9 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _export() async {
     final app = context.read<AppController>();
+    if (await app.notes.anyPrivate()) {
+      if (!mounted || !await openPrivate(context, reason: 'The file holds private notes too') || !mounted) return;
+    }
     setState(() => _busy = true);
     try {
       final dump = await app.repo.dump();
@@ -37,12 +41,14 @@ class _BackupPageState extends State<BackupPage> {
         'data': dump,
       });
       final stamp = DateFormat('yyyy-MM-dd_HHmm').format(DateTime.now());
-      final uri = await FilePicker.saveFile(
-        fileName: 'keepflow_backup_$stamp.json',
-        bytes: Uint8List.fromList(utf8.encode(json)),
-        mimeType: 'application/json',
-        type: FileType.custom,
-        allowedExtensions: ['json'],
+      final uri = await app.lock.errand(
+        () => FilePicker.saveFile(
+          fileName: 'keepflow_backup_$stamp.json',
+          bytes: Uint8List.fromList(utf8.encode(json)),
+          mimeType: 'application/json',
+          type: FileType.custom,
+          allowedExtensions: ['json'],
+        ),
       );
       if (uri != null && mounted) toast(context, 'Backup saved');
     } catch (e) {
@@ -54,9 +60,11 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _import() async {
     final app = context.read<AppController>();
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['json'],
+    final file = await app.lock.errand(
+      () => FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      ),
     );
     if (file == null || !mounted) return;
     final ok = await confirm(
@@ -112,6 +120,21 @@ class _BackupPageState extends State<BackupPage> {
                   'Pictures, videos and files are not in it. They stay on this device and, once you are signed in, in '
                   'the cloud. A way to export them with your notes is coming.',
                   style: t.bodySmall,
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.lock_open_rounded, size: 18, color: context.tone.muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Private notes are in the file as plain text. Whoever has the file can read them, with no PIN '
+                        'and no check, so keep it where only you can reach it.',
+                        style: t.bodySmall,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 16),
                 FilledButton.icon(

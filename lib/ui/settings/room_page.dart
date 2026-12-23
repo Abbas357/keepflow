@@ -122,11 +122,11 @@ class _RoomPageState extends State<RoomPage> {
           title: 'Biggest files',
           child: Column(
             children: [
-              for (final (:file, :noteTitle) in biggest)
+              for (final (:file, :noteTitle, :private) in biggest)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(fileIcon(file)),
-                  title: Text(nameOf(file), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  leading: Icon(private ? Icons.lock_outline_rounded : fileIcon(file)),
+                  title: Text(private ? 'A file in a private note' : nameOf(file), maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
                     [
                       Fmt.size(file.bytes),

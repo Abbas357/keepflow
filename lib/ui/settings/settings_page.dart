@@ -6,13 +6,14 @@ import '../../core/routing/app_router.dart';
 import '../../core/config/brand.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/cloud_sync.dart';
-import '../../services/files.dart';
 import '../../services/install_report.dart';
 import '../../services/notifier.dart';
 import '../../state/app_controller.dart';
+import '../../state/app_lock.dart';
 import '../../core/utils/formatters.dart';
 import '../../state/reminder_times.dart';
 import '../../state/settings_controller.dart';
+import '../lock/lock_actions.dart';
 import '../parts.dart';
 import '../widgets/common.dart';
 import '../widgets/part.dart';
@@ -23,7 +24,6 @@ class SettingsPage extends StatelessWidget {
 
   /// Only offered while signed out: signed in, everything would come back from the cloud.
   Future<void> _wipe(BuildContext context) async {
-    final app = context.read<AppController>();
     final ok = await confirm(
       context,
       title: 'Erase everything on this device?',
@@ -31,11 +31,7 @@ class SettingsPage extends StatelessWidget {
       confirmLabel: 'Erase everything',
     );
     if (!ok || !context.mounted) return;
-    final files = context.read<Files?>();
-    await app.repo.wipe();
-    await files?.wipe();
-    await app.settings.clearSearches();
-    await app.reload();
+    await eraseDevice(context);
     if (context.mounted) toast(context, 'Everything on this device was erased');
   }
 
@@ -160,6 +156,24 @@ class SettingsPage extends StatelessWidget {
                 ),
               ],
             ),
+          _Group(
+            title: 'Lock',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.lock_outline_rounded),
+                title: const Text('Lock and private notes'),
+                subtitle: Text(
+                  s.lockApp
+                      ? 'On. Asks again ${afterWords(s.lockAfter)}'
+                      : context.read<AppController>().lock.byPhone
+                      ? 'Ask for your fingerprint, face or screen lock'
+                      : 'Ask for a PIN',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push(Routes.lock),
+              ),
+            ],
+          ),
           _Group(
             title: 'Pictures, videos and files',
             children: [

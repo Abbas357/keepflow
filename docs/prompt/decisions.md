@@ -35,7 +35,8 @@ decisions they belong to.
   APK are published only in the release phase.
 - [x] **5. Packages a phase may add without asking again:** `image_picker`, `video_player` and
   `open_filex` (Phase 8), `share_plus` (Phase 10), `local_auth` (Phase 11), `archive`, `pdf`
-  and `printing` (Phase 12). Any other package is asked for first. No rich text editor
+  and `printing` (Phase 12). Added later with the user's yes: `crypto` (Phase 11, the hash of
+  the PIN). Any other package is asked for first. No rich text editor
   package: the editor is the project's own (decision 7).
 
 ## Notes
@@ -102,7 +103,7 @@ decisions they belong to.
   50 MB. Drawings and recording sound inside the app are not in this round.
 - [x] **19. Sharing.** By top category, with roles (decision 1). A note can also be sent as
   text, or as a PDF, to any app. A public link to a note is not built.
-- [ ] **20. Lock.** The app can ask for the phone's fingerprint, face or PIN when opened, and
+- [x] **20. Lock.** The app can ask for the phone's fingerprint, face or PIN when opened, and
   a note can be marked private: its card shows the title only, and it opens after the same
   check. This guards the screen; it is not end to end encryption, and the help page says so.
 - [ ] **21. In and out.** Import from Google Keep (the Takeout file): notes, lists, colours,

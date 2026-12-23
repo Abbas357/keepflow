@@ -16,6 +16,8 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>KeepFlow</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Open KeepFlow and your private notes with your face.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the QR code of an invitation, or take a picture or a video for a note.</string>
 	<key>NSMicrophoneUsageDescription</key>

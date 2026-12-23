@@ -3,11 +3,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
+import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
 import '../../data/models/models.dart';
 import '../../services/file_open_io.dart' if (dart.library.js_interop) '../../services/file_open_web.dart';
 import '../../services/files.dart';
+import '../../state/app_controller.dart';
 import '../../state/file_rules.dart';
 import '../widgets/common.dart';
 
@@ -61,17 +63,22 @@ Future<Uint8List> _bytes(Files files, NoteFile f) async {
 
 Future<void> saveCopy(BuildContext context, Files files, NoteFile f) async {
   Uri? saved;
+  final lock = context.read<AppController>().lock;
   final done = await _trying(context, 'It could not be saved.', () async {
-    saved = await FilePicker.saveFile(
-      fileName: kIsWeb ? FileRules.withEnding(FileRules.safeName(f.name), f.mime) : FileRules.safeName(f.name),
-      bytes: await _bytes(files, f),
-      mimeType: f.mime.isEmpty ? 'application/octet-stream' : f.mime,
+    final bytes = await _bytes(files, f);
+    saved = await lock.errand(
+      () => FilePicker.saveFile(
+        fileName: kIsWeb ? FileRules.withEnding(FileRules.safeName(f.name), f.mime) : FileRules.safeName(f.name),
+        bytes: bytes,
+        mimeType: f.mime.isEmpty ? 'application/octet-stream' : f.mime,
+      ),
     );
   });
   if (done && saved != null && context.mounted) toast(context, 'Saved');
 }
 
 Future<void> sendFile(BuildContext context, Files files, NoteFile f) async {
+  final lock = context.read<AppController>().lock;
   final box = context.findRenderObject();
   final from = box is RenderBox && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
   await _trying(context, 'It could not be sent.', () async {
@@ -85,7 +92,9 @@ Future<void> sendFile(BuildContext context, Files files, NoteFile f) async {
       if (at == null) throw const FileProblem('It is not on this device.');
       file = XFile(at.toFilePath(), mimeType: f.mime);
     }
-    await SharePlus.instance.share(ShareParams(files: [file], fileNameOverrides: [name], sharePositionOrigin: from));
+    await lock.errand(
+      () => SharePlus.instance.share(ShareParams(files: [file], fileNameOverrides: [name], sharePositionOrigin: from)),
+    );
   });
 }
 

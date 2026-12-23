@@ -67,20 +67,22 @@ class ReminderRepository {
     return all..sort((a, b) => _soonest(a.reminder, b.reminder));
   }
 
-  /// Those of one note, its lines' too, the soonest first.
-  Future<List<ReminderItem>> ofNote(String noteId) async {
-    final all = await _items('r.done_at IS NULL AND r.note_id = ?', [noteId]);
+  /// Those of one note, its lines' too, the soonest first. [words]: with a private note's lines too.
+  Future<List<ReminderItem>> ofNote(String noteId, {bool words = false}) async {
+    final all = await _items('r.done_at IS NULL AND r.note_id = ?', more: [noteId], words: words);
     return all..sort((a, b) => _soonest(a.reminder, b.reminder));
   }
 
   /// The last ones marked done.
   Future<List<ReminderItem>> lastDone() => _items('r.done_at IS NOT NULL ORDER BY r.done_at DESC, r.id LIMIT $doneShown');
 
-  Future<List<ReminderItem>> _items(String which, [List<Object?> more = const []]) async {
+  /// A private note comes with its title alone, unless its [words] are asked for.
+  Future<List<ReminderItem>> _items(String which, {List<Object?> more = const [], bool words = false}) async {
     final (cte, live, args) = NoteRepository.live();
     final rows = await base.db.rawQuery(
-      '''$cte SELECT r.*, n.category_id AS category_id, substr(l.text, 1, 300) AS line,
-           CASE WHEN trim(n.title) <> '' THEN n.title ELSE (
+      '''$cte SELECT r.*, n.category_id AS category_id, n.private AS private,
+           ${words ? '' : 'CASE WHEN n.private = 0 THEN '}substr(l.text, 1, 300)${words ? '' : ' END'} AS line,
+           CASE WHEN trim(n.title) <> ''${words ? '' : ' OR n.private = 1'} THEN n.title ELSE (
              SELECT substr(f.text, 1, 300) FROM note_blocks f
              WHERE f.note_id = n.id AND f.deleted_at IS NULL AND trim(f.text) <> '' ORDER BY f.position, f.id LIMIT 1
            ) END AS note_title
@@ -98,6 +100,7 @@ class ReminderRepository {
             category == null ? Place.top(account) : Place.sub(account, category),
             noteTitle: r['note_title'] as String? ?? '',
             itemText: r['line'] as String? ?? '',
+            private: r['private'] == 1,
           );
         }(),
     ];

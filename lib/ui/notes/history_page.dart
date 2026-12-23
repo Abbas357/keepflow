@@ -17,6 +17,7 @@ import '../../state/app_controller.dart';
 import '../../state/marked_text.dart';
 import '../../state/note_writers.dart';
 import '../../state/versions.dart';
+import '../lock/private_gate.dart';
 import '../widgets/common.dart';
 import 'marked_field.dart';
 
@@ -59,10 +60,16 @@ class _HistoryPageState extends State<HistoryPage> {
   @override
   void dispose() {
     _app.removeListener(_onApp);
+    _app.lock.telling.remove(this);
     super.dispose();
   }
 
+  /// Private, and private notes are closed.
+  bool get _shut => (_note?.private ?? false) && !_app.lock.open;
+  bool _wasShut = false;
+
   void _onApp() {
+    if (_shut != _wasShut) setState(() => _wasShut = _shut);
     if (_app.arrivals == _arrivals) return;
     _arrivals = _app.arrivals;
     unawaited(_load());
@@ -80,6 +87,7 @@ class _HistoryPageState extends State<HistoryPage> {
       _heads = heads;
       _names = names;
       _loaded = true;
+      _wasShut = _shut;
     });
     final open = _open;
     if (open != null && heads.any((h) => h.id == open)) {
@@ -193,6 +201,13 @@ class _HistoryPageState extends State<HistoryPage> {
     final note = _note;
     final title = (note?.title ?? '').trim();
     final reading = _open != null && !wide;
+    if (note?.private ?? false) _app.lock.telling.add(this);
+    if (_shut) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('History')),
+        body: PrivateGate(note: note!, ask: true),
+      );
+    }
 
     final list = !_loaded
         ? const Center(child: CircularProgressIndicator())

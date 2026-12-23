@@ -46,15 +46,15 @@ the device and in the cloud. The help page and the Lock settings say so in plain
 
 ## Acceptance criteria
 
-- [ ] With the lock on and "at once", coming back to the app asks for the check before any
+- [x] With the lock on and "at once", coming back to the app asks for the check before any
       note shows.
-- [ ] On the web a wrong PIN is refused, the right one opens, and five wrong tries make the
+- [x] On the web a wrong PIN is refused, the right one opens, and five wrong tries make the
       person wait.
-- [ ] A private note's card shows no text; a word that is only in its body is not found
+- [x] A private note's card shows no text; a word that is only in its body is not found
       while private notes are closed, and is found once they are open.
-- [ ] A reminder on a private note rings as "A private note".
-- [ ] The PIN is nowhere in the synced tables, a backup file or a log.
-- [ ] The help page says plainly that this is not encryption.
-- [ ] Tests cover the "ask again" timing, the PIN check and its waits, what search shows for
+- [x] A reminder on a private note rings as "A private note".
+- [x] The PIN is nowhere in the synced tables, a backup file or a log.
+- [x] The help page says plainly that this is not encryption.
+- [x] Tests cover the "ask again" timing, the PIN check and its waits, what search shows for
       private notes, and the database upgrade.
-- [ ] Notes from earlier phases read exactly as before (rule 1).
+- [x] Notes from earlier phases read exactly as before (rule 1).

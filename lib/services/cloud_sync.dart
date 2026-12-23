@@ -504,7 +504,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
 
   /// [rows] as the cloud can take them now, and the ids of those that must wait for a column it lacks.
   (List<Map<String, Object?>>, Set<String>) _withoutLacking(String table, List<Map<String, Object?>> rows) {
-    final defaults = AppDatabase.laterColumns[table] ?? const <String, String>{};
+    final defaults = AppDatabase.laterColumns[table] ?? const <String, Object>{};
     final loose = AppDatabase.looseColumns[table] ?? const <String>{};
     final now = DateTime.now();
     final lacks = {
@@ -1285,6 +1285,7 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     if (table == 'notes' && !row.containsKey('edited_by') && row['edited_at'] != old['edited_at']) {
       row = {...row, 'edited_by': ''};
     }
+    if (table == 'notes') row = {...row, ...laterPrivate(row, old)};
     if (row.entries.every((e) => old[e.key] == e.value)) return false;
     // Gone for good elsewhere: its versions go here too, as the cloud's own copies do (0006_history.sql).
     if (table == 'notes' && row['deleted_at'] != null && old['deleted_at'] == null) {
@@ -1293,7 +1294,8 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     // An older change than the one here: this device's newer one is in the cloud already, or on its way.
     if (_changeStamped.contains(table) &&
         DateTime.parse(row['updated_at'] as String).isBefore(DateTime.parse(old['updated_at'] as String))) {
-      return false;
+      if (table != 'notes' || row['private_at'] == null || row['private_at'] == old['private_at']) return false;
+      row = {'private': row['private'], 'private_at': row['private_at']};
     }
     await txn.update(table, row, where: 'id = ?', whereArgs: [row['id']]);
     return true;
@@ -1459,6 +1461,9 @@ class CloudSync extends ChangeNotifier with WidgetsBindingObserver {
     });
     await files?.wipe();
   }
+
+  /// How many changes are not in the cloud yet, those too that wait for a migration.
+  Future<int> unsaved() => _count('SELECT COUNT(*) FROM sync_outbox');
 
   /// Rows waiting for a table the cloud lacks are not counted: they are not late.
   Future<void> _countPending() async {

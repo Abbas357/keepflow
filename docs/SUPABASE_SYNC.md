@@ -40,7 +40,8 @@ Flow's. Do these once, in order.
    `supabase/migrations/0001_shell.sql` and Run, then the same with
    `supabase/migrations/0002_notes.sql`, `supabase/migrations/0003_checklists.sql`,
    `supabase/migrations/0004_reminders.sql`, `supabase/migrations/0005_files.sql`,
-   `supabase/migrations/0006_history.sql` and `supabase/migrations/0007_together.sql`. `0005` also makes the storage bucket. Each is safe
+   `supabase/migrations/0006_history.sql`, `supabase/migrations/0007_together.sql` and
+   `supabase/migrations/0008_lock.sql`. `0005` also makes the storage bucket. Each is safe
    to run again. With the Supabase CLI
    instead: `supabase link --project-ref <ref>` then `supabase db push`.
 3. **Make a Google sign-in client.** In Google Cloud Console (https://console.cloud.google.com),
@@ -278,6 +279,18 @@ a shared category: ids and a verb, never a title or a note's words.
   Closing the app at any point leaves the pairs in `moves`, and the next sync goes on from there.
   If the person may no longer write where the note was going, it goes back with what was written
   in it since. If they may no longer write where it came from, it stays in both.
+
+## Private notes (`0008_lock.sql`)
+
+`notes.private` is 1 for a note whose words show only after a check on the device it is opened
+on, for every member of a shared category. `notes.private_at` is when that was last chosen, and
+the two follow that stamp alone (`keep_later_note` in the cloud, `laterPrivate` on the device):
+another device's edit, made before it had heard of it, never shows the words again.
+
+It changes nobody's rights and encrypts nothing: the row and its lines are stored and read as
+before. The lock itself, its times and the PIN's hash are settings of each device and are never
+sent. Until this has run, notes sync without the two columns, and a private one waits on its
+device.
 
 ## Formatting (no migration)
 

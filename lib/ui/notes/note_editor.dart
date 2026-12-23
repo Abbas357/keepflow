@@ -28,6 +28,8 @@ import '../../state/file_rules.dart';
 import '../../state/note_doc.dart';
 import '../../state/note_writers.dart';
 import '../../state/search.dart';
+import '../lock/lock_actions.dart';
+import '../lock/private_gate.dart';
 import '../reminders/reminder_actions.dart';
 import '../parts.dart';
 import '../reminders/reminder_chip.dart';
@@ -132,6 +134,14 @@ class _NoteEditorState extends State<NoteEditor> {
 
   /// Changed here since it opened: only then may leaving an empty note put it in the trash.
   bool _typed = false;
+
+  /// Private, and private notes are closed: the editor keeps what it holds, shows none of it, and reads nothing new.
+  bool get _shut => (_note?.private ?? false) && !_app.lock.open;
+  bool _wasShut = false;
+
+  /// Nothing dropped or pasted on the page goes into a note that is not on screen.
+  bool get _hidden => _shut || _app.lock.locked;
+  bool _loading = false;
 
   /// Still on screen: false from the start of [dispose], where [mounted] is still true.
   bool get _alive => mounted && !_disposed;
@@ -268,7 +278,7 @@ class _NoteEditorState extends State<NoteEditor> {
     if (_files != null) {
       _web = WebFiles(
         onPaste: (chosen) {
-          if (_mayAdd && (_focused != null || _bodyFocus.hasFocus || _noteFocus.hasFocus)) _add(chosen);
+          if (_mayAdd && !_hidden && (_focused != null || _bodyFocus.hasFocus || _noteFocus.hasFocus)) _add(chosen);
         },
         onDrop: (chosen, at) {
           final to = _dropAt;
@@ -299,6 +309,7 @@ class _NoteEditorState extends State<NoteEditor> {
   void dispose() {
     _disposed = true;
     _app.removeListener(_onApp);
+    _app.lock.telling.remove(this);
     _app.findAsked.removeListener(_askFind);
     _app.closedForTicks(_tickFromCard);
     _web?.close();
@@ -329,8 +340,29 @@ class _NoteEditorState extends State<NoteEditor> {
   // ------------------------------------------------------------------ loading
 
   Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    try {
+      await _open();
+    } finally {
+      _loading = false;
+    }
+  }
+
+  Future<void> _open() async {
     final note = await _app.notes.note(widget.noteId);
     if (!mounted) return;
+    if (note != null && note.deletedAt == null && note.private && !_app.lock.open) {
+      if (note.trashedAt != null && _note != null && _note!.trashedAt == null) {
+        _left = true;
+        widget.onClose();
+        return;
+      }
+      // Loaded once the check is passed (see _onApp).
+      setState(() => _note = note);
+      _wasShut = true;
+      return;
+    }
     final NoteDoc doc;
     if (note == null || note.deletedAt != null) {
       final place = widget.newIn;
@@ -730,6 +762,14 @@ class _NoteEditorState extends State<NoteEditor> {
   // ------------------------------------------------------------------ sync
 
   void _onApp() {
+    _shutOrNot();
+    if (_doc == null) {
+      if (_note != null && (!_shut || _app.arrivals != _arrivals)) {
+        _arrivals = _app.arrivals;
+        unawaited(_load());
+      }
+      return;
+    }
     if (_app.revision != _remindedAt) {
       unawaited(_readReminders());
       unawaited(_readMoving());
@@ -740,6 +780,19 @@ class _NoteEditorState extends State<NoteEditor> {
     unawaited(_takeArrivals());
   }
 
+  void _shutOrNot() {
+    if (_shut == _wasShut || !_alive) return;
+    setState(() => _wasShut = _shut);
+    if (_shut) {
+      for (final f in [_titleFocus, _bodyFocus, _noteFocus, _findFocus, _byFocus, for (final f in _fields.values) f.focus]) {
+        f.unfocus();
+      }
+      _hideLink();
+    } else if (_doc != null) {
+      unawaited(_see());
+    }
+  }
+
   Future<void> _readMoving() async {
     final moving = (await _app.notes.moves.moving()).contains(widget.noteId);
     if (_alive && moving != _moving) setState(() => _moving = moving);
@@ -747,7 +800,7 @@ class _NoteEditorState extends State<NoteEditor> {
 
   /// Open in front of this person, so what others changed in it is seen.
   Future<void> _see() async {
-    if (_app.settings.userId.isNotEmpty && _note != null) await _app.sawNote(widget.noteId);
+    if (_app.settings.userId.isNotEmpty && _note != null && !_shut) await _app.sawNote(widget.noteId);
   }
 
   /// How each line looks to a reader, to tell which ones a change from elsewhere touched.
@@ -838,6 +891,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _note = note;
     _edited = note.editedAt;
     _apply(merged);
+    _shutOrNot();
     if (synced) {
       _tint(before);
       unawaited(_see());
@@ -1748,7 +1802,7 @@ class _NoteEditorState extends State<NoteEditor> {
     try {
       // Android may stop the app while the camera is open: then what was taken is here at the next start.
       await settings.setPickingFor(doc.id);
-      final chosen = await pick();
+      final chosen = await _app.lock.errand(pick);
       if (chosen.isEmpty) return;
       _mayAdd ? _add(chosen) : _tell('The note was closed or can no longer be changed, so nothing was added.');
     } on PlatformException catch (e) {
@@ -1914,7 +1968,7 @@ class _NoteEditorState extends State<NoteEditor> {
 
   /// Whether [at] on the page is over this note.
   bool _over(Offset at) {
-    final box = _alive ? context.findRenderObject() as RenderBox? : null;
+    final box = _alive && !_hidden ? context.findRenderObject() as RenderBox? : null;
     return box != null && box.attached && (Offset.zero & box.size).contains(box.globalToLocal(at));
   }
 
@@ -1970,7 +2024,7 @@ class _NoteEditorState extends State<NoteEditor> {
   }
 
   void _askFind({bool replace = false}) {
-    if (_doc == null || !_alive) return;
+    if (_doc == null || !_alive || _shut) return;
     final field = _focused == NoteDoc.titleFocus ? _title : _fields[_focused]?.text;
     final sel = field?.selection;
     final chosen = field == null || sel == null || !sel.isValid || sel.isCollapsed ? '' : sel.textInside(field.text);
@@ -2275,6 +2329,11 @@ class _NoteEditorState extends State<NoteEditor> {
     unawaited(_readFiles());
   }
 
+  Future<void> _private() async {
+    final n = await _written();
+    if (n != null && mounted) await togglePrivate(context, n);
+  }
+
   Future<void> _colour() async {
     final n = await _written();
     if (n == null || !mounted) return;
@@ -2395,7 +2454,18 @@ class _NoteEditorState extends State<NoteEditor> {
 
     // The toolbar sits above the keyboard on a phone, and at the top of the note on a wider screen.
     final phone = context.isPhone;
-    final body = doc == null
+    (note?.private ?? false) ? _app.lock.telling.add(this) : _app.lock.telling.remove(this);
+    final body = _shut
+        ? Column(
+            children: [
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 0), child: _closeButton()),
+              ),
+              Expanded(child: PrivateGate(note: note!, ask: doc == null)),
+            ],
+          )
+        : doc == null
         ? const Center(child: CircularProgressIndicator())
         : Focus(
             focusNode: _noteFocus,
@@ -2444,6 +2514,12 @@ class _NoteEditorState extends State<NoteEditor> {
 
   Place _placeOf(NoteDoc doc) =>
       doc.categoryId == null ? Place.top(doc.accountId) : Place.sub(doc.accountId, doc.categoryId!);
+
+  Widget _closeButton() => IconButton(
+    tooltip: 'Close (${NoteKeys.close})',
+    onPressed: _close,
+    icon: Icon(widget.pane ? Icons.close_rounded : Icons.arrow_back_rounded),
+  );
 
   Widget _bar(BuildContext context, NoteDoc doc) {
     final t = Theme.of(context).textTheme;
@@ -2544,6 +2620,11 @@ class _NoteEditorState extends State<NoteEditor> {
               ),
             if (!trashed && _app.tree.tops.any((a) => a.canEdit))
               (() => unawaited(_copyTo()), Icons.copy_all_outlined, 'Copy to'),
+            if (!_readOnly)
+              () {
+                final (icon, label, _) = privateChoice(context, note);
+                return (() => unawaited(_private()), icon, label);
+              }(),
             (() => unawaited(_send()), Icons.send_outlined, 'Send'),
             (() => unawaited(_history()), Icons.history_rounded, 'History${narrow ? '' : ' (${NoteKeys.history})'}'),
             (() => unawaited(_copyAs(markdown: true)), Icons.code_rounded, 'Copy as Markdown'),
@@ -2564,11 +2645,7 @@ class _NoteEditorState extends State<NoteEditor> {
         children: [
           Row(
             children: [
-              IconButton(
-                tooltip: 'Close (${NoteKeys.close})',
-                onPressed: _close,
-                icon: Icon(widget.pane ? Icons.close_rounded : Icons.arrow_back_rounded),
-              ),
+              _closeButton(),
               const Spacer(),
               ...actions,
             ],
@@ -2584,6 +2661,7 @@ class _NoteEditorState extends State<NoteEditor> {
             )
           else if (note?.archivedAt != null)
             _Banner(text: 'Archived', style: t.bodySmall),
+          if (note?.private ?? false) _Banner(text: 'Private', style: t.bodySmall),
           if (_moving)
             _Banner(
               text: 'Moving: its files are still being copied. You can go on writing.',

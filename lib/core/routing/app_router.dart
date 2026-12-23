@@ -30,6 +30,7 @@ class Routes {
   /// Not `/delete-account`: that is the public page in `web/delete-account`, the address given to Google Play.
   static const deleteAccount = '/settings/delete-account';
   static const room = '/settings/room';
+  static const lock = '/settings/lock';
   static const help = '/help';
   static const howToUse = '/how-to-use';
   // Not /privacy: that is the public HTML page (web/privacy/index.html).
@@ -115,7 +116,12 @@ class DialogPage<T> extends Page<T> {
   );
 }
 
-GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) {
+/// [shell]: the navigator of the pages beside the menu, which has the sheets and the menus over them.
+GoRouter buildRouter(
+  AppController app, {
+  String initialLocation = Routes.home,
+  GlobalKey<NavigatorState>? shell,
+}) {
   // Explicit MaterialPages: go_router's own detection can miss and give pages with no transition.
   Page<void> material(GoRouterState state, Widget child) =>
       MaterialPage(key: state.pageKey, name: state.uri.path, child: child);
@@ -157,6 +163,7 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
     onException: (_, _, router) => router.go(Routes.home),
     routes: [
       ShellRoute(
+        navigatorKey: shell,
         builder: (_, state, child) => AppShell(location: state.uri.path, child: child),
         routes: [
           GoRoute(
@@ -167,6 +174,7 @@ GoRouter buildRouter(AppController app, {String initialLocation = Routes.home}) 
               page(Routes.settings, () => const SettingsPage()),
               page(Routes.deleteAccount, () => const DeleteAccountPage()),
               later(Routes.room, roomPart, roomPage),
+              later(Routes.lock, lockPart, lockPage),
               later(Routes.help, helpPart, helpPage),
               later(Routes.howToUse, howToPart, howToUsePage),
               later(Routes.privacyPolicy, privacyPart, privacyPolicyPage),

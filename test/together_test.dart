@@ -649,6 +649,102 @@ void main() {
     expect(may, hasLength(113));
   });
 
+  test('made private stays private when another device edits the note without knowing, whoever syncs last', () async {
+    for (final editsLater in [true, false]) {
+      cloud = FakeCloud();
+      final phone = await Device.open();
+      var sync = await phone.signIn(ali);
+      final id = await write(phone, Place.top(phone.app.accounts.single.id), 'Plan', 'secret words');
+      await sync.sync();
+      sync.dispose();
+      final laptop = await Device.open();
+      sync = await laptop.signIn(ali);
+      sync.dispose();
+
+      Future<void> edit() => laptop.edit(id, (d) => d.setTitle('Plan B'));
+      Future<void> hide() async => phone.app.setPrivate((await phone.app.notes.note(id))!, true);
+      if (editsLater) await hide();
+      await edit();
+      if (!editsLater) await hide();
+      // The one whose change is the later goes first, then the other's comes in as the older one.
+      for (final d in [phone, laptop, phone, laptop]) {
+        sync = await d.signIn(ali);
+        await sync.sync();
+        sync.dispose();
+      }
+      for (final d in [phone, laptop]) {
+        expect((await d.app.notes.note(id))!.private, isTrue, reason: 'edited later: $editsLater');
+      }
+      // Taken back on the other device, it is taken back on both.
+      await laptop.app.setPrivate((await laptop.app.notes.note(id))!, false);
+      for (final d in [laptop, phone]) {
+        sync = await d.signIn(ali);
+        await sync.sync();
+        sync.dispose();
+      }
+      expect((await phone.app.notes.note(id))!.private, isFalse);
+    }
+  });
+
+  test('made private around a move, before or after it, while another device edits the note: private where it goes', () async {
+    for (final after in [true, false]) {
+      cloud = FakeCloud();
+      final phone = await Device.open();
+      var sync = await phone.signIn(ali);
+      final work = await phone.app.addCategory(const Place.home(), name: 'Work');
+      final family = await phone.app.addCategory(const Place.home(), name: 'Family');
+      final id = await write(phone, work, 'Plan', 'secret words');
+      await sync.sync();
+      sync.dispose();
+      final laptop = await Device.open();
+      sync = await laptop.signIn(ali);
+      sync.dispose();
+
+      await phone.app.moveNote((await phone.app.notes.note(id))!, family);
+      Future<Note> moved() async => Note.fromRow(
+        (await phone.app.repo.db.query('notes', where: 'account_id = ? AND deleted_at IS NULL', whereArgs: [family.accountId])).single,
+      );
+      if (after) {
+        await phone.app.setPrivate(await moved(), true);
+      } else {
+        await laptop.app.setPrivate((await laptop.app.notes.note(id))!, true);
+        await phone.app.pinNote(await moved(), true);
+      }
+      await laptop.edit(id, (d) => d.setTitle('Plan B'));
+      sync = await laptop.signIn(ali);
+      sync.dispose();
+      await later(phone);
+      sync = await phone.signIn(ali);
+      await sync.sync();
+      final n = await moved();
+      expect((n.private, n.title), (true, 'Plan B'), reason: 'after the move: $after');
+      expect(cloud.tables['notes']![n.id]!['private'], 1);
+      sync.dispose();
+    }
+  });
+
+  test('a cloud without the private columns keeps syncing; only a private note waits', () async {
+    cloud.lacking['notes'] = {'private', 'private_at'};
+    final phone = await Device.open();
+    var sync = await phone.signIn(ali);
+    final place = Place.top(phone.app.accounts.single.id);
+    final plain = await write(phone, place, 'Plain', 'a');
+    final undone = await write(phone, place, 'Private for a moment', 'b');
+    final hidden = await write(phone, place, 'Private', 'c');
+    for (final id in [undone, hidden]) {
+      await phone.app.setPrivate((await phone.app.notes.note(id))!, true);
+    }
+    await phone.app.setPrivate((await phone.app.notes.note(undone))!, false);
+    await sync.sync();
+    expect(cloud.tables['notes']!.keys, unorderedEquals([plain, undone]));
+    expect(await sync.unsaved(), greaterThan(0));
+    sync.dispose();
+    cloud.lacking.clear();
+    sync = await phone.signIn(ali);
+    expect(cloud.tables['notes']![hidden]!['private'], 1);
+    sync.dispose();
+  });
+
   test('a version 8 database comes through the upgrade as it was, and its backup restores', () async {
     final folder = Directory.systemTemp.createTempSync('keepflow_eight');
     addTearDown(() => folder.delete(recursive: true));

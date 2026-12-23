@@ -256,6 +256,9 @@ class Note {
   /// Where its ticked items show: a [CheckedMode].
   final String checkedMode;
 
+  /// Its words show only after a check on the device it is opened on, for everyone who has it.
+  final bool private;
+
   /// Sync's own stamp, as stored: never shown.
   final String updatedAt;
   final DateTime? deletedAt;
@@ -275,6 +278,7 @@ class Note {
     this.editedBy = '',
     required this.createdAt,
     this.checkedMode = CheckedMode.stay,
+    this.private = false,
     required this.updatedAt,
     this.deletedAt,
   });
@@ -296,6 +300,7 @@ class Note {
     editedBy: r['edited_by'] as String? ?? '',
     createdAt: fromIso(r['created_at'] as String),
     checkedMode: CheckedMode.known(r['checked_mode'] as String?),
+    private: (r['private'] as int? ?? 0) == 1,
     updatedAt: r['updated_at'] as String,
     deletedAt: r['deleted_at'] == null ? null : fromIso(r['deleted_at'] as String),
   );
@@ -599,9 +604,12 @@ class ReminderItem {
   /// The line it is about; empty for the whole note.
   final String itemText;
 
-  const ReminderItem(this.reminder, this.place, {this.noteTitle = '', this.itemText = ''});
+  /// Of a private note: then the two above hold its title only, unless its words were asked for.
+  final bool private;
 
-  String get _note => noteTitle.trim().isEmpty ? 'Untitled note' : noteTitle.trim();
+  const ReminderItem(this.reminder, this.place, {this.noteTitle = '', this.itemText = '', this.private = false});
+
+  String get _note => noteTitle.trim().isEmpty ? (private ? 'Private note' : 'Untitled note') : noteTitle.trim();
 
   /// What it is about: the line, or the note.
   String get title => itemText.trim().isEmpty ? _note : itemText.trim();
@@ -624,7 +632,8 @@ class CardLine {
   bool get isItem => kind == BlockKind.check;
 }
 
-/// A note as a card shows it: the row, its first lines, and how many of its items are ticked.
+/// A note as a card shows it: the row, its first lines, and how many of its items are ticked. Of a private note, the
+/// row only: its card never tells what is in it.
 class NoteItem {
   final Note note;
   final List<CardLine> lines;

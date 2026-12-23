@@ -87,6 +87,10 @@ videos and files, history and undo, and working together.
   the owner can leave.
 - **Activity.** A shared category lists who made, changed, moved, archived, deleted or restored
   which note or sub-category, and when. Names and titles only, never a note's words.
+- **Lock and private notes.** KeepFlow can lock when you leave it, at once or after 1, 5 or 15
+  minutes: on a phone with its own fingerprint, face or screen lock, elsewhere with a PIN. A
+  private note shows only its title and a lock until the same check is passed. It guards the
+  screen and is not encryption.
 - **Archive and Trash** pages in the menu. A deleted note or category waits in the trash for
   30 days, then is gone for good on every device. Restore puts it back where it was, or in the
   nearest place above it that is still there.

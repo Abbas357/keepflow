@@ -9,6 +9,7 @@ import '../data/repositories/move_repository.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/reminder_repository.dart';
 import '../data/repositories/version_repository.dart';
+import 'app_lock.dart';
 import 'category_tree.dart';
 import 'note_doc.dart';
 import 'search.dart';
@@ -100,8 +101,11 @@ class AppController extends ChangeNotifier {
   late final ReminderRepository reminders = ReminderRepository(repo, ownSnooze: settings.snoozeOf);
   late final NoteRepository notes = NoteRepository(repo, reminders);
 
-  AppController(this.repo, this.settings) {
+  final AppLock lock;
+
+  AppController(this.repo, this.settings, {AppLock? lock}) : lock = lock ?? AppLock(settings) {
     settings.addListener(_onSettings);
+    this.lock.addListener(_onLock);
   }
 
   static const starterName = 'My notes';
@@ -142,9 +146,16 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// What a search finds and what a notice says depend on it.
+  void _onLock() {
+    revision++;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     settings.removeListener(_onSettings);
+    lock.removeListener(_onLock);
     searchAsked.dispose();
     findAsked.dispose();
     noticeOpened.dispose();
@@ -758,6 +769,13 @@ class AppController extends ChangeNotifier {
   Future<void> setCheckedMode(Note n, String mode) => _then(notes.setCheckedMode(n.id, mode));
 
   Future<void> pinNote(Note n, bool pinned) => _then(notes.setPinned(n.id, pinned));
+
+  /// For everyone who has the note. An open editor takes it in, as it does a change from elsewhere.
+  Future<void> setPrivate(Note n, bool private) async {
+    await notes.setPrivate(n.id, private);
+    await wroteOutside();
+  }
+
   Future<void> colorNote(Note n, String? color) => _then(notes.setColor(n.id, color));
   Future<void> _did(Note n, String verb, Future<void> write, {String? to}) async {
     await write;
@@ -937,6 +955,7 @@ class AppController extends ChangeNotifier {
         filter: filter,
         edited: filter.bounds(DateTime.now(), settings.weekStart),
         page: page,
+        open: lock.open,
       );
 
   /// So the first search has nothing to wait for.

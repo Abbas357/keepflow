@@ -16,6 +16,19 @@ import 'move_repository.dart';
 import 'reminder_repository.dart';
 import 'version_repository.dart';
 
+/// Whether a note is private goes by a stamp of its own, not by the last change to the note, as in the cloud
+/// (0008_lock.sql): the two columns as [a] or [b] has them, whichever was chosen later. Nothing when neither was.
+Map<String, Object?> laterPrivate(Map<String, Object?> a, Map<String, Object?> b) {
+  DateTime? at(Map<String, Object?> r) => switch (r['private_at']) {
+    final String s => DateTime.parse(s),
+    _ => null,
+  };
+  final (first, second) = (at(a), at(b));
+  if (first == null && second == null) return const {};
+  final from = second == null || first != null && !first.isBefore(second) ? a : b;
+  return {'private': from['private'], 'private_at': from['private_at']};
+}
+
 /// Notes and their blocks. Every write here is local; the outbox triggers queue it for the cloud.
 class NoteRepository {
   final AppRepository base;
@@ -68,9 +81,10 @@ class NoteRepository {
   }
 
   /// The keys of title order for every note that lacks one: they go whenever a title or a first line changes.
-  /// In one transaction, so a save cannot slip in between reading a title and writing its key.
+  /// In one transaction, so a save cannot slip in between reading a title and writing its key. A private note with
+  /// no title goes by nothing: its place would hint at its first line.
   Future<void> ensureTitleKeys() => db.transaction((txn) async {
-    final rows = await txn.rawQuery('''SELECT n.id, n.title, CASE WHEN trim(n.title) = '' THEN (
+    final rows = await txn.rawQuery('''SELECT n.id, n.title, CASE WHEN trim(n.title) = '' AND n.private = 0 THEN (
              SELECT substr(b.text, 1, 1000) FROM note_blocks b
              WHERE b.note_id = n.id AND b.deleted_at IS NULL AND trim(b.text) <> '' ORDER BY b.position, b.id LIMIT 1
            ) END AS first
@@ -159,18 +173,22 @@ class NoteRepository {
     final at = page.clamp(1, pages);
     final rows = await db.rawQuery('$sql LIMIT ${NotePage.size} OFFSET ${(at - 1) * NotePage.size}', args);
     final notes = rows.map(Note.fromRow).toList();
-    final matching = await _matching(notes, query);
-    final others = [
+    final told = [
       for (final n in notes)
+        if (!n.private) n,
+    ];
+    final matching = await _matching(told, query);
+    final others = [
+      for (final n in told)
         if (!matching.containsKey(n.id)) n,
     ];
     final previews = await _previews(others);
     final lines = {...matching, for (final (i, n) in others.indexed) n.id: previews[i]};
-    final tallies = await _tallies(notes);
+    final tallies = await _tallies(told);
     final ids = [for (final n in notes) n.id];
     final (due, attached, unseen, onTheirWay) = await (
       reminders.ofNotes(ids),
-      files.ofNotes(ids),
+      files.ofNotes([for (final n in told) n.id]),
       newsIn(ids),
       moves.moving(),
     ).wait;
@@ -179,7 +197,7 @@ class NoteRepository {
         for (final n in notes)
           NoteItem(
             n,
-            lines[n.id]!,
+            lines[n.id] ?? const [],
             items: tallies[n.id]?.$2 ?? 0,
             ticked: tallies[n.id]?.$1 ?? 0,
             reminder: due[n.id]?.first,
@@ -593,13 +611,15 @@ class NoteRepository {
 
   /// Notes in [scope] and everything under it that [query] and [filter] ask for, archived ones too: those with a
   /// match in the title first, then the last edited. Each comes with the lines that match. [edited]: the moments
-  /// they were edited between, the second not included.
+  /// they were edited between, the second not included. A private note is found by its title alone, and by nothing
+  /// else that is in it, unless private notes are [open].
   Future<NotePage> search(
     Place scope,
     String query, {
     SearchFilter filter = SearchFilter.none,
     (DateTime, DateTime)? edited,
     int page = 1,
+    bool open = false,
   }) async {
     final q = SearchQuery.parse(query);
     if (q.isEmpty && filter.isEmpty) return NotePage.empty;
@@ -629,6 +649,7 @@ class NoteRepository {
     if (filter.color case (final name,)) need('n.color IS ?', [name]);
     if (filter.writtenBy case final who?) need('n.created_by = ?', [who]);
     if (edited case (final from, final to)) need('n.edited_at >= ? AND n.edited_at < ?', [toIso(from), toIso(to)]);
+    if (!open && (filter.hasList || filter.file != null)) need('n.private = 0');
     if (filter.hasList) {
       need(
         'EXISTS (SELECT 1 FROM note_blocks b WHERE b.note_id = n.id AND b.deleted_at IS NULL AND b.kind = ?)',
@@ -646,11 +667,12 @@ class NoteRepository {
       final (sql, own) = reminders.activeOn('n.id');
       need('EXISTS ($sql)', own);
     }
+    final words = open ? 's.words' : 'CASE WHEN n.private = 1 THEN s.title ELSE s.words END';
     for (final t in q.want) {
-      need('instr(s.words, ?) > 0', [t.needle]);
+      need('instr($words, ?) > 0', [t.needle]);
     }
     for (final t in q.without) {
-      need('instr(s.words, ?) = 0', [t.needle]);
+      need('instr($words, ?) = 0', [t.needle]);
     }
 
     final from = '''FROM notes n ${q.isEmpty ? '' : 'JOIN note_search s ON s.note_id = n.id'}
@@ -867,6 +889,16 @@ class NoteRepository {
   Future<void> setColor(String id, String? color) => _set(id, {'color': color});
 
   Future<void> setCheckedMode(String id, String mode) => _set(id, {'checked_mode': mode});
+
+  Future<void> setPrivate(String id, bool private) async {
+    final had = await db.query('notes', columns: ['private_at'], where: 'id = ?', whereArgs: [id]);
+    if (had.isEmpty) return;
+    await _set(id, {'private': private ? 1 : 0, 'private_at': stampAfter(had.first['private_at'] as String?)});
+  }
+
+  /// Whether any note here is private: a backup holds their words as they are.
+  Future<bool> anyPrivate() async =>
+      _firstInt(await db.rawQuery('SELECT COUNT(*) FROM notes WHERE private = 1 AND deleted_at IS NULL')) > 0;
 
   Future<void> moveTo(String id, String? categoryId) => _set(id, {'category_id': categoryId});
 

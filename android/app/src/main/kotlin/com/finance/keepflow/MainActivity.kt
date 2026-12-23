@@ -2,12 +2,14 @@ package com.finance.keepflow
 
 import android.content.Context
 import android.telephony.TelephonyManager
-import io.flutter.embedding.android.FlutterActivity
+import android.view.WindowManager
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.TimeZone
 
-class MainActivity : FlutterActivity() {
+// A FragmentActivity: the phone's own check (local_auth) can only be shown over one.
+class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -26,6 +28,21 @@ class MainActivity : FlutterActivity() {
                         "zone" to TimeZone.getDefault().id,
                     ),
                 )
+            }
+
+        // Secure: an empty card in the app switcher, and no screenshots, while the lock is on.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.finance.keepflow/screen")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "secure") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                if (call.arguments == true) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                result.success(null)
             }
     }
 }

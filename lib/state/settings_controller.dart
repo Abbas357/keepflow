@@ -178,6 +178,39 @@ class SettingsController extends ChangeNotifier {
 
   Future<void> forgetPress(String key) => _prefs.remove(key);
 
+  static const _kLockApp = 'lock_app';
+  static const _kLockAfter = 'lock_after';
+  static const _kPin = 'lock_pin';
+  static const _kPinWrong = 'lock_pin_wrong';
+  static const _kPinWait = 'lock_pin_wait';
+
+  /// The lock is this device's alone: nothing of it is in the database, so it is never synced or in a backup.
+  bool get lockApp => _prefs.getBool(_kLockApp) ?? false;
+  Future<void> setLockApp(bool on) => _set(_prefs.setBool(_kLockApp, on));
+  int get lockAfter => _prefs.getInt(_kLockAfter) ?? 0;
+  Future<void> setLockAfter(int minutes) => _set(_prefs.setInt(_kLockAfter, minutes));
+
+  /// The PIN's salted hash (`AppLock.hashOf`), never the PIN.
+  String? get pinHash => _prefs.getString(_kPin);
+  Future<void> setPin(String? hash) async {
+    await setPinTries(0, null);
+    await _set(hash == null ? _prefs.remove(_kPin) : _prefs.setString(_kPin, hash));
+  }
+
+  /// Wrong PINs in a row, and until when the next has to wait.
+  int get pinWrong => _prefs.getInt(_kPinWrong) ?? 0;
+  DateTime? get pinWaitUntil => switch (_prefs.getString(_kPinWait)) {
+    final at? => fromIso(at),
+    null => null,
+  };
+  Future<void> setPinTries(int wrong, DateTime? until) async {
+    await _prefs.setInt(_kPinWrong, wrong);
+    until == null ? await _prefs.remove(_kPinWait) : await _prefs.setString(_kPinWait, toIso(until));
+  }
+
+  /// What another tab, or a notice's button, has written since.
+  Future<void> readAgain() => _prefs.reload();
+
   static const _kPendingJoin = 'pending_join';
 
   String? get pendingJoin => _prefs.getString(_kPendingJoin);

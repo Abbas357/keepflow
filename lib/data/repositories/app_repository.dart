@@ -320,6 +320,8 @@ class AppRepository {
           batch.insert(t, {
             for (final e in row.entries) if (columns.contains(e.key)) e.key: e.value,
             if (_stampedTables.contains(t)) 'updated_at': now,
+            // The file says that it is private: a later choice in the cloud does not show its words again.
+            if (t == 'notes' && row['private'] == 1) 'private_at': now,
             // A backup holds only its maker's own reminders and those for everyone: they are this person's now.
             if (t == 'reminders' && row['user_id'] != null) 'user_id': actor.id,
           });

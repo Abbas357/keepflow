@@ -52,7 +52,7 @@ class _SearchKeysState extends State<SearchKeys> {
   }
 
   bool _onKey(KeyEvent e) {
-    if (e is! KeyDownEvent || !mounted) return false;
+    if (e is! KeyDownEvent || !mounted || context.read<AppController>().lock.locked) return false;
     final keys = HardwareKeyboard.instance;
     final ctrl = keys.isControlPressed || keys.isMetaPressed;
     final slash = e.character == '/' && !ctrl && !keys.isAltPressed;

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/platform.dart';
 import '../../core/utils/responsive.dart';
+import '../../state/app_controller.dart';
 import '../../state/settings_controller.dart';
 import '../notes/new_note.dart';
 import '../notes/note_editor.dart';
@@ -85,7 +86,7 @@ class _SidebaredState extends State<_Sidebared> {
   bool _onKey(KeyEvent e) {
     if (e is! KeyDownEvent) return false;
     final ctrl = HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
-    if (!ctrl || !mounted || NoteEditor.takes(e.logicalKey)) return false;
+    if (!ctrl || !mounted || context.read<AppController>().lock.locked || NoteEditor.takes(e.logicalKey)) return false;
     if (e.logicalKey == LogicalKeyboardKey.keyB) {
       _toggle();
       return true;

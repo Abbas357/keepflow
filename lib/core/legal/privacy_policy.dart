@@ -15,7 +15,7 @@ class PolicySection {
   });
 }
 
-const privacyUpdated = '22 December 2026';
+const privacyUpdated = '23 December 2026';
 const privacyEmails = ['abbaskhan357@gmail.com', 'azaz.hussain619@gmail.com'];
 const privacyUrl = 'https://abbas357.github.io/keepflow/privacy/';
 const deleteAccountUrl = 'https://abbas357.github.io/keepflow/delete-account/';
@@ -39,7 +39,7 @@ const privacySections = <PolicySection>[
     intro: 'These are kept in the app on your device:',
     bullets: [
       'Your categories and sub-categories, with the names, icons and colours you give them.',
-      'Your notes: their titles and text, colours, which are pinned, archived or in the trash, and when each was written or changed.',
+      'Your notes: their titles and text, colours, which are pinned, private, archived or in the trash, and when each was written or changed.',
       'The pictures, videos and files you add to notes, as copies in the app\'s own storage, with their names, sizes and captions. A picture is made smaller first, and the place and camera details hidden inside it are left out. One your device cannot read, such as a HEIC photo in some browsers, is kept as an unchanged file, and the app tells you so. A video or any other file is kept exactly as it is, with whatever is inside it.',
       'Your reminders: which note or line each is about, when it rings, how it repeats, and when it was snoozed or done.',
       'What your notes said before they were changed: up to 50 earlier versions of each note, with when each was kept, so you can read one or put it back.',
@@ -47,6 +47,7 @@ const privacySections = <PolicySection>[
       'Your name, if you enter it. If you sign in, it is shown to the people you share with, as described below.',
       'Which notes that others changed you have opened since, so a dot can mark the rest. This is never sent anywhere.',
       'Your settings, such as the theme and the order of the tiles on your home screen.',
+      'If you use the lock: whether it is on, how soon it asks again, and, in a browser or on a computer, your PIN as a salted hash, which is a code the PIN is checked against and not the PIN itself. The PIN never leaves your device: it is not synced and is not in a backup file.',
       'Your last ten searches, so you can use them again. You can remove them, and they are never sent anywhere.',
     ],
     outro: 'Backup files, and copies of files you save, send or open in another app, go only where you choose.',
@@ -88,6 +89,7 @@ const privacySections = <PolicySection>[
       'People you share a category with can see it and everything in it, and can open and save the pictures, videos and files in its notes.',
       'They can also read what its notes said before they were changed, and see the list of who did what in it, with your name beside what you did. Each note shows who edited it last and when.',
       'When you move a note to another top category, the people who have that one can read it, with its earlier versions, and the people of the first no longer can.',
+      'A note you make private is private for everyone who shares the category: each of them can still open it, after the check of their own device.',
       'A reminder you set is seen only by you, unless you set it for everyone who shares the category.',
       'When you invite someone by email, their address is stored so the invitation can reach them. An invitation can also be a QR code that you show them.',
       'Your name and email can be shown to the other members of a shared category.',
@@ -109,6 +111,7 @@ const privacySections = <PolicySection>[
       'Notifications: to tell you about changes in shared categories and about reminders.',
       'Run at startup: so reminders set for later are set again after the phone restarts.',
       'Camera: only when you choose to scan an invitation QR code, or to take a picture or a video for a note. Scanning reads the code on your device and keeps no picture. What you take for a note is kept in that note.',
+      'Fingerprint and face: only if you use the lock or private notes. Your phone does the check itself and tells KeepFlow only whether it was passed. KeepFlow never sees your fingerprint or face.',
     ],
     outro: 'KeepFlow does not read your contacts, messages or precise location. It sees only the pictures, videos and files you pick yourself, and asks for no access to the others.',
   ),
@@ -128,7 +131,8 @@ const privacySections = <PolicySection>[
     intro:
         'Data travels over encrypted HTTPS connections. In the cloud, access rules let only you and the people '
         'you share a category with read it. Data on your device relies on your device\'s own security, such as '
-        'its screen lock. No system is completely secure, so keep your device and Google account protected.',
+        'its screen lock. The lock and private notes in KeepFlow guard the '
+        'screen and are not encryption: notes are stored as before. No system is completely secure, so keep your device and Google account protected.',
   ),
   PolicySection(
     'How long data is kept, and deleting it',

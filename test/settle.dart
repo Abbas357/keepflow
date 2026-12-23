@@ -10,10 +10,15 @@ Future<void> settle(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Rows of [table] as they were before the version that added `edited_by`, which has nothing in it for them.
+const _later = {'edited_by', 'private', 'private_at'};
+
+/// Rows of [table] as they were before `edited_by` and `private` were added, which have nothing in them for these.
 List<Map<String, Object?>> withoutLater(String table, List<Map<String, Object?>> rows) => [
   for (final r in rows)
-    if (table == 'notes' && (r['edited_by'] ?? '') == '') ({...r}..remove('edited_by')) else r,
+    {
+      for (final MapEntry(:key, :value) in r.entries)
+        if (table != 'notes' || !_later.contains(key) || value != null && value != '' && value != 0) key: value,
+    },
 ];
 
 /// Runs [work], which writes notes with today's code, on a database from before `edited_by`.
