@@ -17,7 +17,7 @@ import '../../state/marked_text.dart';
 import '../../state/note_selection.dart';
 import '../../state/search.dart';
 import '../reminders/reminder_chip.dart';
-import '../widgets/common.dart' show NewsDot;
+import '../widgets/common.dart' show CardKeys, NewsDot;
 import '../widgets/found_text.dart';
 import 'marked_field.dart';
 import 'note_actions.dart' show plural;
@@ -64,6 +64,9 @@ class NoteCard extends StatefulWidget {
   /// A long press on a touch screen does not choose it: it is dragged, and chooses it when let go unmoved.
   final bool held;
 
+  /// One place back or on in the order by hand, by the keyboard.
+  final ValueChanged<int>? onStep;
+
   const NoteCard({
     super.key,
     required this.item,
@@ -82,12 +85,14 @@ class NoteCard extends StatefulWidget {
     this.selecting = false,
     this.onSelect,
     this.held = false,
+    this.onStep,
   });
 
   static const gridHeight = 176.0;
   static const compactHeight = 124.0;
 
-  static double heightOf({required bool compact}) => compact ? compactHeight : gridHeight;
+  static double heightOf(BuildContext context, {required bool compact}) =>
+      (compact ? compactHeight : gridHeight) * context.textGrowth;
 
   @override
   State<NoteCard> createState() => _NoteCardState();
@@ -139,7 +144,7 @@ class _NoteCardState extends State<NoteCard> {
     final tone = context.tone;
     final swatch = note.color == null ? null : tone.swatch(note.color);
     final ink = swatch?.ink ?? scheme.onSurface;
-    final soft = swatch == null ? tone.muted : swatch.ink.withValues(alpha: 0.8);
+    final soft = tone.soft(swatch);
     final fallback = Directionality.of(context);
     final all = widget.item.lines;
     final numbers = BlockKind.numbers([for (final l in all) (l.kind, l.indent)]);
@@ -365,45 +370,50 @@ class _NoteCardState extends State<NoteCard> {
         ...labels,
       ].join(', '),
       onLongPressHint: select != null ? 'Choose' : (widget.onMenu == null ? null : 'Options'),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovering = true),
-        onExit: (_) => setState(() => _hovering = false),
-        // The card sizes the stack: the grid's fixed height, or its own lines in a list.
-        child: Stack(
-          fit: StackFit.passthrough,
-          clipBehavior: Clip.none,
-          children: [
-            card,
-            if (note.pinned)
-              Positioned(
-                top: top ? 6 : 10,
-                right: top ? 6 : 10,
-                // On a cover it needs a ground of its own.
-                child: top
-                    ? _OnCover(child: const Icon(Icons.push_pin_rounded, size: 14, color: Colors.white))
-                    : Icon(Icons.push_pin_rounded, size: 16, color: soft),
-              ),
-            if (item.isNew && !(widget.selecting && widget.selected != null))
-              const PositionedDirectional(top: -4, start: -4, child: NewsDot(size: 14)),
-            if (selected || (widget.selecting && widget.selected != null))
-              PositionedDirectional(top: -9, start: -9, child: _Chosen(selected: selected)),
-            if (!touch && _hovering && widget.onMenu != null && !widget.selecting)
-              Positioned(
-                bottom: 6,
-                right: 6,
-                child: Builder(
-                  builder: (context) => IconButton(
-                    tooltip: 'More',
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.more_horiz_rounded, size: 20, color: soft),
-                    onPressed: () {
-                      final box = context.findRenderObject()! as RenderBox;
-                      widget.onMenu!(box.localToGlobal(box.size.bottomLeft(Offset.zero)));
-                    },
+      child: CardKeys(
+        onMenu: widget.onMenu,
+        onChoose: select == null ? null : () => select(),
+        onStep: widget.onStep,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovering = true),
+          onExit: (_) => setState(() => _hovering = false),
+          // The card sizes the stack: the grid's fixed height, or its own lines in a list.
+          child: Stack(
+            fit: StackFit.passthrough,
+            clipBehavior: Clip.none,
+            children: [
+              card,
+              if (note.pinned)
+                Positioned(
+                  top: top ? 6 : 10,
+                  right: top ? 6 : 10,
+                  // On a cover it needs a ground of its own.
+                  child: top
+                      ? _OnCover(child: const Icon(Icons.push_pin_rounded, size: 14, color: Colors.white))
+                      : Icon(Icons.push_pin_rounded, size: 16, color: soft),
+                ),
+              if (item.isNew && !(widget.selecting && widget.selected != null))
+                const PositionedDirectional(top: -4, start: -4, child: NewsDot(size: 14)),
+              if (selected || (widget.selecting && widget.selected != null))
+                PositionedDirectional(top: -9, start: -9, child: _Chosen(selected: selected)),
+              if (!touch && _hovering && widget.onMenu != null && !widget.selecting)
+                Positioned(
+                  bottom: 6,
+                  right: 6,
+                  child: Builder(
+                    builder: (context) => IconButton(
+                      tooltip: 'More',
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.more_horiz_rounded, size: 20, color: soft),
+                      onPressed: () {
+                        final box = context.findRenderObject()! as RenderBox;
+                        widget.onMenu!(box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                      },
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -581,6 +591,10 @@ class NoteCards extends StatelessWidget {
     return s == null ? cards() : ListenableBuilder(listenable: s, builder: (_, _) => cards());
   }
 
+  /// More than a screen holds. The other cards of a page come in the frames after the first, into room already kept
+  /// for them: a hundred at once kept a slow phone waiting for all of them.
+  static const _atOnce = 20;
+
   Widget _group(BuildContext context, List<NoteItem> group) {
     final s = selection;
     final selecting = s?.isNotEmpty ?? false;
@@ -613,6 +627,12 @@ class NoteCards extends StatelessWidget {
       selecting: selecting,
       onSelect: !can(i) ? null : ({bool range = false}) => choose(i, range: range),
       held: reorder != null && touch,
+      onStep: reorder == null
+          ? null
+          : (by) {
+              final to = group.indexOf(i) + by;
+              if (to >= 0 && to < group.length) reorder(i, group[to], by > 0);
+            },
       onOpen: () => onOpen(i),
       onMenu: onMenu == null ? null : (at) => onMenu!(i, at),
       onTick: onTick == null ? null : (l) => onTick!(i, l),
@@ -620,15 +640,17 @@ class NoteCards extends StatelessWidget {
     );
     Widget cell(NoteItem i, double width, double? height) {
       final c = card(i);
-      if (reorder == null) return c;
+      if (onReorder == null) return c;
+      // Kept while choosing, only still: a card given another parent would lose the keyboard's focus.
       return _DragCard(
         key: ValueKey(('drag', i.note.id)),
+        still: reorder == null,
         item: i,
         width: width,
         height: height,
         across: !asList,
         touch: touch,
-        onDrop: (dragged, after) => reorder(dragged, i, after),
+        onDrop: (dragged, after) => onReorder!(dragged, i, after),
         onHeld: s == null ? null : () => choose(i),
         child: c,
       );
@@ -641,6 +663,7 @@ class NoteCards extends StatelessWidget {
           children: [
             for (final i in group)
               Padding(
+                key: ValueKey(i.note.id),
                 padding: EdgeInsets.only(bottom: gap),
                 child: cell(i, box.maxWidth, null),
               ),
@@ -648,19 +671,65 @@ class NoteCards extends StatelessWidget {
         ),
       );
     }
-    final height = NoteCard.heightOf(compact: compact);
+    final height = NoteCard.heightOf(context, compact: compact);
     return LayoutBuilder(
       builder: (context, box) {
-        final columns = context.isPhone ? 2 : math.max(2, ((box.maxWidth + gap) / (compact ? 210 : 250)).floor());
+        final growth = context.textGrowth;
+        final fit = ((box.maxWidth + gap) / ((compact ? 210 : 250) * growth)).floor();
+        final columns = context.isPhone && growth < 1.4 ? 2 : math.max(growth < 1.4 ? 2 : 1, fit);
         final width = (box.maxWidth - gap * (columns - 1)) / columns;
         return Wrap(
           spacing: gap,
           runSpacing: gap,
-          children: [for (final i in group) SizedBox(width: width, height: height, child: cell(i, width, height))],
+          children: [
+            for (final (k, i) in group.indexed)
+              SizedBox(
+                key: ValueKey(i.note.id),
+                width: width,
+                height: height,
+                child: _Later(k ~/ _atOnce, child: () => cell(i, width, height)),
+              ),
+          ],
         );
       },
     );
   }
+}
+
+/// Empty for its first [frames] frames, and there from then on.
+class _Later extends StatefulWidget {
+  final int frames;
+  final Widget Function() child;
+
+  const _Later(this.frames, {required this.child});
+
+  @override
+  State<_Later> createState() => _LaterState();
+}
+
+class _LaterState extends State<_Later> {
+  late int _left = widget.frames;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_left > 0) _next();
+  }
+
+  void _next() => WidgetsBinding.instance
+    ..addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_left == 1) {
+        setState(() => _left = 0);
+      } else {
+        _left--;
+        _next();
+      }
+    })
+    ..scheduleFrame();
+
+  @override
+  Widget build(BuildContext context) => _left > 0 ? const SizedBox.shrink() : widget.child();
 }
 
 /// A card that can be dragged among the others of its group (pinned or not) and dropped before or after one.
@@ -672,6 +741,9 @@ class _DragCard extends StatefulWidget {
   /// Side by side, in a grid: before and after are left and right; one under another, above and below.
   final bool across;
   final bool touch;
+
+  /// Not dragged now.
+  final bool still;
   final void Function(NoteItem dragged, bool after) onDrop;
 
   /// Held on a touch screen and let go without moving.
@@ -685,6 +757,7 @@ class _DragCard extends StatefulWidget {
     required this.height,
     required this.across,
     required this.touch,
+    required this.still,
     required this.onDrop,
     required this.onHeld,
     required this.child,
@@ -732,6 +805,7 @@ class _DragCardState extends State<_DragCard> {
     // still scrolls.
     final Widget dragged = _HeldDrag<NoteItem>(
       mouseToo: widget.touch,
+      maxSimultaneousDrags: widget.still ? 0 : null,
       data: widget.item,
       feedback: feedback,
       childWhenDragging: ghost,
@@ -745,7 +819,13 @@ class _DragCardState extends State<_DragCard> {
       },
       child: widget.touch
           ? widget.child
-          : _MouseDrag<NoteItem>(data: widget.item, feedback: feedback, childWhenDragging: ghost, child: widget.child),
+          : _MouseDrag<NoteItem>(
+              maxSimultaneousDrags: widget.still ? 0 : null,
+              data: widget.item,
+              feedback: feedback,
+              childWhenDragging: ghost,
+              child: widget.child,
+            ),
     );
     return DragTarget<NoteItem>(
       onWillAcceptWithDetails: (d) => d.data.note.id != note.id && d.data.note.pinned == note.pinned,
@@ -797,6 +877,7 @@ class _HeldDrag<T extends Object> extends LongPressDraggable<T> {
 
   const _HeldDrag({
     required this.mouseToo,
+    super.maxSimultaneousDrags,
     super.data,
     required super.feedback,
     super.childWhenDragging,
@@ -821,7 +902,13 @@ class _HeldDrag<T extends Object> extends LongPressDraggable<T> {
 
 /// A drag that starts at once, for a mouse only.
 class _MouseDrag<T extends Object> extends Draggable<T> {
-  const _MouseDrag({super.data, required super.feedback, super.childWhenDragging, required super.child});
+  const _MouseDrag({
+    super.maxSimultaneousDrags,
+    super.data,
+    required super.feedback,
+    super.childWhenDragging,
+    required super.child,
+  });
 
   @override
   MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
@@ -1133,10 +1220,10 @@ class _CardItem extends StatelessWidget {
                   markedSpan(
                     MarkedText.parse(line.text, line.marks),
                     t.bodyMedium?.copyWith(
-                      color: line.checked ? ink.withValues(alpha: 0.55) : ink,
+                      color: line.checked ? soft : ink,
                       height: 1.35,
                       decoration: line.checked ? TextDecoration.lineThrough : null,
-                      decorationColor: ink.withValues(alpha: 0.55),
+                      decorationColor: soft,
                     ),
                     link: link,
                   ),

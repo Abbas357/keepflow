@@ -213,7 +213,7 @@ class _EraseForGoodState extends State<_EraseForGood> {
               controller: _typed,
               autocorrect: false,
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Type $_word to go on'),
+              decoration: const InputDecoration(labelText: 'Type $_word', helperText: 'To go on'),
               onChanged: (_) => setState(() {}),
             ),
           ],

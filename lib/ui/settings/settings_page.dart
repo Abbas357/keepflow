@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/config/brand.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../../services/cloud_sync.dart';
 import '../../services/install_report.dart';
 import '../../services/notifier.dart';
@@ -40,6 +41,7 @@ class SettingsPage extends StatelessWidget {
     final s = context.watch<SettingsController>();
     final t = Theme.of(context).textTheme;
     final signedIn = context.watch<CloudSync?>()?.signedIn ?? false;
+    final large = context.isPhone && context.textGrowth > 1.3;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -64,6 +66,13 @@ class SettingsPage extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: SegmentedButton<ThemeMode>(
+                  // One under the other where large text leaves no room, and then not in a round frame.
+                  direction: large ? Axis.vertical : Axis.horizontal,
+                  style: large
+                      ? SegmentedButton.styleFrom(
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        )
+                      : null,
                   segments: const [
                     ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode_outlined), label: Text('Light')),
                     ButtonSegment(value: ThemeMode.dark, icon: Icon(Icons.dark_mode_outlined), label: Text('Dark')),
@@ -82,19 +91,12 @@ class SettingsPage extends StatelessWidget {
           _Group(
             title: 'Dates',
             children: [
-              ListTile(
-                leading: const Icon(Icons.calendar_view_week_outlined),
-                title: const Text('Week starts on'),
-                trailing: DropdownButton<int>(
-                  value: s.weekStart,
-                  underline: const SizedBox.shrink(),
-                  items: const [
-                    DropdownMenuItem(value: DateTime.monday, child: Text('Monday')),
-                    DropdownMenuItem(value: DateTime.saturday, child: Text('Saturday')),
-                    DropdownMenuItem(value: DateTime.sunday, child: Text('Sunday')),
-                  ],
-                  onChanged: (v) => v == null ? null : s.setWeekStart(v),
-                ),
+              PickTile(
+                icon: Icons.calendar_view_week_outlined,
+                title: 'Week starts on',
+                choices: const {DateTime.monday: 'Monday', DateTime.saturday: 'Saturday', DateTime.sunday: 'Sunday'},
+                value: s.weekStart,
+                onPicked: s.setWeekStart,
               ),
             ],
           ),
@@ -203,8 +205,8 @@ class SettingsPage extends StatelessWidget {
               title: 'Data',
               children: [
                 ListTile(
-                  leading: const Icon(Icons.delete_forever_outlined, color: AppTheme.errorColor),
-                  title: const Text('Erase everything on this device', style: TextStyle(color: AppTheme.errorColor)),
+                  leading: Icon(Icons.delete_forever_outlined, color: context.tone.late),
+                  title: Text('Erase everything on this device', style: TextStyle(color: context.tone.late)),
                   subtitle: const Text('Every category and everything in it'),
                   onTap: () => _wipe(context),
                 ),
@@ -215,8 +217,8 @@ class SettingsPage extends StatelessWidget {
               title: 'Account',
               children: [
                 ListTile(
-                  leading: const Icon(Icons.person_remove_outlined, color: AppTheme.errorColor),
-                  title: const Text('Delete account', style: TextStyle(color: AppTheme.errorColor)),
+                  leading: Icon(Icons.person_remove_outlined, color: context.tone.late),
+                  title: Text('Delete account', style: TextStyle(color: context.tone.late)),
                   subtitle: const Text('Remove your account and everything in it from KeepFlow for good'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push(Routes.deleteAccount),
@@ -308,8 +310,8 @@ class _UsageStatsState extends State<_UsageStats> {
         ),
         ListTile(
           enabled: !_deleting,
-          leading: const Icon(Icons.delete_outline_rounded, color: AppTheme.errorColor),
-          title: const Text('Delete this information', style: TextStyle(color: AppTheme.errorColor)),
+          leading: Icon(Icons.delete_outline_rounded, color: context.tone.late),
+          title: Text('Delete this information', style: TextStyle(color: context.tone.late)),
           subtitle: const Text('Also stops this device sending it'),
           onTap: _delete,
         ),

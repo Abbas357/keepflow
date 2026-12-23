@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:uuid/uuid.dart';
 
+import '../data/db/app_database.dart';
 import '../data/models/models.dart';
 import '../data/repositories/app_repository.dart';
 import '../data/repositories/import_repository.dart';
@@ -413,6 +414,7 @@ class Importer {
       stoppedBy = 'It could not go on.';
     }
     await app.changed();
+    await AppDatabase.kept();
     return ImportResult(notes: notes, categories: categories, lostFiles: lost, stoppedBy: stoppedBy);
   }
 

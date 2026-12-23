@@ -25,6 +25,13 @@ const shortcutGroups = <(String, List<(String keys, String what)>)>[
     ('Alt+Up or Esc', 'Up to the category above'),
     ('Esc', 'Clear the choice, or close the search or the note'),
   ]),
+  ('On a tile or a card', [
+    ('Tab or Shift+Tab', 'To the next one, or the one before'),
+    ('Enter', 'Open it'),
+    ('Shift+F10', 'Its menu, as the menu key does'),
+    ('Ctrl+Space', 'Choose a note, or let it go'),
+    ('Ctrl+Shift+Left or Ctrl+Shift+Right', 'Move it one place, in the order by hand'),
+  ]),
   ('In a note', [
     ('Alt+P', 'Pin or unpin'),
     ('Alt+R', 'Reminders'),

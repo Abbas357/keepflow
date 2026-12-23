@@ -15,3 +15,6 @@ Future<(DatabaseFactory, String)> openFactory(String name) async {
   await dir.create(recursive: true);
   return (databaseFactoryFfi, p.join(dir.path, name));
 }
+
+/// A commit is on the disk when it answers.
+Future<void> onDisk() async {}

@@ -54,11 +54,13 @@ Future<void> showCategoryDetails(BuildContext context, Place p) async {
           if (m.status != MemberStatus.declined) m,
       ];
       return AlertDialog(
-        icon: Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(color: swatch.fill, borderRadius: BorderRadius.circular(14)),
-          child: Icon(categoryIcon(crumb.icon), color: swatch.ink, size: 26),
+        icon: Center(
+          child: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(color: swatch.fill, borderRadius: BorderRadius.circular(14)),
+            child: Icon(categoryIcon(crumb.icon), color: swatch.ink, size: 26),
+          ),
         ),
         title: Text(crumb.name, maxLines: 2, overflow: TextOverflow.ellipsis),
         content: SizedBox(

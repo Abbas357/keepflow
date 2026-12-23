@@ -37,6 +37,9 @@ class AppDatabase {
     return openWith(factory, path);
   }
 
+  /// Waits until all that was written is kept, also if the page closes now.
+  static Future<void> kept() => onDisk();
+
   /// [upTo] below [version] only for a test that starts from an older database.
   static Future<Database> openWith(DatabaseFactory factory, String path, {int upTo = version}) {
     return factory.openDatabase(

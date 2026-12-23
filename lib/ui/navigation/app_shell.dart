@@ -10,6 +10,7 @@ import '../../state/settings_controller.dart';
 import '../notes/new_note.dart';
 import '../notes/note_editor.dart';
 import '../transfer/transfer_strip.dart';
+import '../widgets/common.dart';
 import 'app_menu.dart';
 import 'search_keys.dart';
 
@@ -300,11 +301,9 @@ class _LogoButtonState extends State<_LogoButton> {
     final time = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 120);
     return Tooltip(
       message: 'Open sidebar (Ctrl+B)',
-      child: Semantics(
-        button: true,
+      child: NamedButton(
         label: 'Open sidebar',
         onTap: widget.onOpen,
-        excludeSemantics: true,
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: widget.onOpen,

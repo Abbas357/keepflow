@@ -62,13 +62,13 @@ Nothing here is published by the agent. The agent prepares; the user publishes.
 
 ## Acceptance criteria
 
-- [ ] Every earlier phase's acceptance list holds on the present build, or what does not is
+- [x] Every earlier phase's acceptance list holds on the present build, or what does not is
       fixed or listed.
-- [ ] A first run reaches a first note in under ten seconds of the person's time, signed out.
-- [ ] No screen is cut off at 200 percent text size, in either theme, at either width.
-- [ ] The four speeds and the first download size are recorded.
-- [ ] Help, the privacy policy and the store texts match what the app does.
-- [ ] `flutter analyze` is clean, `flutter test` passes, and the release web build succeeds
+- [x] A first run reaches a first note in under ten seconds of the person's time, signed out.
+- [x] No screen is cut off at 200 percent text size, in either theme, at either width.
+- [x] The four speeds and the first download size are recorded.
+- [x] Help, the privacy policy and the store texts match what the app does.
+- [x] `flutter analyze` is clean, `flutter test` passes, and the release web build succeeds
       with `--base-href /keepflow/`.
-- [ ] Nothing was published without the user saying so, and `docs/RELEASE.md` lists what is
+- [x] Nothing was published without the user saying so, and `docs/RELEASE.md` lists what is
       theirs to do.

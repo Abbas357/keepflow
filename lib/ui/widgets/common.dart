@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/responsive.dart';
@@ -29,12 +30,7 @@ class SectionCard extends StatelessWidget {
             if (title != null) ...[
               Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      title!,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
+                  Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium)),
                   ?trailing,
                 ],
               ),
@@ -54,13 +50,7 @@ class EmptyState extends StatelessWidget {
   final String message;
   final Widget? action;
 
-  const EmptyState({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-  });
+  const EmptyState({super.key, required this.icon, required this.title, required this.message, this.action});
 
   @override
   Widget build(BuildContext context) {
@@ -76,10 +66,7 @@ class EmptyState extends StatelessWidget {
             Container(
               width: 72,
               height: 72,
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.1),
-                shape: BoxShape.circle,
-              ),
+              decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.1), shape: BoxShape.circle),
               child: Icon(icon, size: 34, color: scheme.primary),
             ),
             const SizedBox(height: 16),
@@ -111,10 +98,7 @@ Future<bool> confirm(
       title: Text(title),
       content: Text(message),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('Cancel'),
-        ),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(
           style: destructive
               ? FilledButton.styleFrom(
@@ -161,10 +145,7 @@ Future<String?> promptText(
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(88, 44)),
             onPressed: submit,
@@ -182,12 +163,7 @@ void toast(BuildContext context, String message) {
     ..showSnackBar(SnackBar(content: Text(message)));
 }
 
-Future<T?> openAdaptive<T>(
-  BuildContext context,
-  Widget page, {
-  double width = 560,
-  double height = 720,
-}) {
+Future<T?> openAdaptive<T>(BuildContext context, Widget page, {double width = 560, double height = 720}) {
   if (context.isPhone) {
     return Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => page));
   }
@@ -198,11 +174,7 @@ Future<T?> openAdaptive<T>(
       return Dialog(
         clipBehavior: Clip.antiAlias,
         insetPadding: const EdgeInsets.all(24),
-        child: SizedBox(
-          width: width,
-          height: height.clamp(0, size.height - 48),
-          child: page,
-        ),
+        child: SizedBox(width: width, height: height.clamp(0, size.height - 48), child: page),
       );
     },
   );
@@ -212,11 +184,7 @@ extension ClearOfSystemBars on EdgeInsets {
   /// Android draws the app behind its navigation bar, and a list given its own padding no longer leaves room for it.
   EdgeInsets clearOfSystemBars(BuildContext context) {
     final system = MediaQuery.paddingOf(context);
-    return copyWith(
-      left: left + system.left,
-      right: right + system.right,
-      bottom: bottom + system.bottom,
-    );
+    return copyWith(left: left + system.left, right: right + system.right, bottom: bottom + system.bottom);
   }
 }
 
@@ -229,19 +197,51 @@ class PageBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: EdgeInsets.symmetric(
-        horizontal: context.isPhone ? 16 : 24,
-        vertical: 16,
-      ).clearOfSystemBars(context),
+      padding: EdgeInsets.symmetric(horizontal: context.isPhone ? 16 : 24, vertical: 16).clearOfSystemBars(context),
       children: [
         MaxWidth(
           maxWidth: maxWidth,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
         ),
       ],
+    );
+  }
+}
+
+/// A setting picked from a short list, at the end of its row, or under its words where the text is large.
+class PickTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Map<int, String> choices;
+  final int value;
+  final ValueChanged<int> onPicked;
+
+  const PickTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    required this.choices,
+    required this.value,
+    required this.onPicked,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final large = context.isPhone && context.textGrowth > 1.3;
+    final pick = DropdownButton<int>(
+      value: value,
+      underline: const SizedBox.shrink(),
+      items: [for (final MapEntry(:key, :value) in choices.entries) DropdownMenuItem(value: key, child: Text(value))],
+      onChanged: (v) => v == null || v == value ? null : onPicked(v),
+    );
+    final words = subtitle == null ? null : Text(subtitle!);
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: large ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [?words, pick]) : words,
+      trailing: large ? null : pick,
     );
   }
 }
@@ -265,11 +265,23 @@ class DetailRow extends StatelessWidget {
         children: [
           Icon(icon, size: 20, color: muted),
           const SizedBox(width: 12),
-          SizedBox(
-            width: 116,
-            child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
+          // Side by side, or one under the other where large text leaves no room.
+          Expanded(
+            child: Flex(
+              direction: context.textGrowth > 1.3 ? Axis.vertical : Axis.horizontal,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: context.textGrowth > 1.3 ? null : 116,
+                  child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
+                ),
+                Flexible(
+                  flex: context.textGrowth > 1.3 ? 0 : 1,
+                  child: Text(value, style: t.bodyMedium),
+                ),
+              ],
+            ),
           ),
-          Expanded(child: Text(value, style: t.bodyMedium)),
         ],
       ),
     );
@@ -278,6 +290,92 @@ class DetailRow extends StatelessWidget {
 
 /// The height of a row in a three dot menu: shorter than a list tile, still easy to tap.
 const menuRowHeight = 44.0;
+
+/// What a mouse does to a tile or a card, for the keyboard while it has the focus: its menu, choosing it, and moving it
+/// one place back or on.
+class CardKeys extends StatelessWidget {
+  final ValueChanged<Offset>? onMenu;
+  final VoidCallback? onChoose;
+  final ValueChanged<int>? onStep;
+  final Widget child;
+
+  const CardKeys({super.key, this.onMenu, this.onChoose, this.onStep, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    void menu() {
+      final box = context.findRenderObject()! as RenderBox;
+      onMenu!(box.localToGlobal(box.size.center(Offset.zero)));
+    }
+
+    // On and back as the cards are laid out: the other way round in a right to left layout.
+    final on = Directionality.of(context) == TextDirection.ltr ? 1 : -1;
+    return CallbackShortcuts(
+      bindings: {
+        if (onMenu != null) ...{
+          const SingleActivator(LogicalKeyboardKey.contextMenu): menu,
+          const SingleActivator(LogicalKeyboardKey.f10, shift: true): menu,
+        },
+        const SingleActivator(LogicalKeyboardKey.space, control: true): ?onChoose,
+        if (onStep case final step?) ...{
+          const SingleActivator(LogicalKeyboardKey.arrowRight, control: true, shift: true): () => step(on),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true, shift: true): () => step(-on),
+        },
+      },
+      child: child,
+    );
+  }
+}
+
+/// One name for a screen reader in place of all that is inside [child], which also says when the keyboard is on it.
+class NamedButton extends StatefulWidget {
+  final String label;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final String? onLongPressHint;
+  final Widget child;
+
+  const NamedButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.onLongPress,
+    this.onLongPressHint,
+    required this.child,
+  });
+
+  @override
+  State<NamedButton> createState() => _NamedButtonState();
+}
+
+class _NamedButtonState extends State<NamedButton> {
+  final _inside = FocusNode(canRequestFocus: false, skipTraversal: true);
+  bool _on = false;
+
+  @override
+  void dispose() {
+    _inside.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: widget.label,
+    focusable: true,
+    focused: _on,
+    onFocus: () => _inside.traversalDescendants.firstOrNull?.requestFocus(),
+    onTap: widget.onTap,
+    onLongPress: widget.onLongPress,
+    onLongPressHint: widget.onLongPressHint,
+    excludeSemantics: true,
+    child: Focus(
+      focusNode: _inside,
+      onFocusChange: (on) => setState(() => _on = on),
+      child: widget.child,
+    ),
+  );
+}
 
 /// Another person changed something here that this one has not seen yet.
 class NewsDot extends StatelessWidget {

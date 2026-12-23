@@ -104,7 +104,7 @@ TextSpan markedSpan(MarkedText m, TextStyle? base, {required Color link, TextRan
       color: linked
           ? link
           : dull
-          ? (base?.color ?? link).withValues(alpha: 0.6)
+          ? (base?.color ?? link).withValues(alpha: 0.92)
           : null,
       backgroundColor: linked && hit.note ? link.withValues(alpha: 0.1) : null,
       decoration: decorations.isEmpty ? null : TextDecoration.combine(decorations),

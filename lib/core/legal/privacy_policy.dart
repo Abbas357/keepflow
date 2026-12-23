@@ -51,9 +51,12 @@ const privacySections = <PolicySection>[
       'Your last ten searches, so you can use them again. You can remove them, and they are never sent anywhere.',
     ],
     outro:
-        'When you import notes from a file, such as one from Google Keep, the file is read on your device and is not uploaded. '
+        'When you import notes from a file, such as one from another notes app, the file is read on your device and is not uploaded. '
         'The notes taken from it are then notes like any other. '
-        'Backup files, exported notes, and copies of files you save, send, print or open in another app, go only where you choose.',
+        'Backup files, exported notes, and copies of files you save, send, print or open in another app, go only where you choose. '
+        'If backup is on in the settings of your Android phone, Android itself keeps a copy of the app\'s data in your Google '
+        'account, as it does for other apps: your notes, but not the pictures, videos and files in them. You can switch that '
+        'off in the settings of the phone.',
   ),
   PolicySection(
     'Usage statistics',

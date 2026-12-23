@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 class _Palette {
@@ -29,8 +30,8 @@ const _light = _Palette(
     Color(0xFFE0E0E0),
     Color(0xFFBDBDBD),
     Color(0xFF9E9E9E),
-    Color(0xFF757575),
     Color(0xFF616161),
+    Color(0xFF505050),
     Color(0xFF424242),
     Color(0xFF212121),
   ],
@@ -126,7 +127,10 @@ class Tone extends ThemeExtension<Tone> {
   const Tone({required this.hairline, required this.muted, required this.canvas, required this.dark});
 
   /// Red words on the page itself: [AppTheme.errorColor] is too dark for that in the dark theme.
-  Color get late => dark ? const Color(0xFFFF8A80) : AppTheme.errorColor;
+  Color get late => dark ? AppTheme.errorOnDark : AppTheme.errorColor;
+
+  /// Quiet words on a note of this colour, or on one with none. Any fainter and they are hard to read.
+  Color soft(Swatch? s) => s == null ? muted : s.ink.withValues(alpha: dark ? 0.8 : 0.92);
 
   Swatch swatch(String? name) => TileColors.of(name, dark: dark);
 
@@ -168,7 +172,8 @@ class AppTheme {
   static const Color brandColor = Color(0xFF006B3C);
   static const Color secondaryColor = Color(0xFF6DBE45);
   static const Color accentColor = Color(0xFF8FE3B4);
-  static const Color errorColor = Color(0xFFD32F2F);
+  static const Color errorColor = Color(0xFFC62828);
+  static const Color errorOnDark = Color(0xFFFF8A80);
 
   static const double radius = 12;
 
@@ -185,7 +190,11 @@ class AppTheme {
     final g = p.greys;
     final text = p.text;
     final dark = brightness == Brightness.dark;
+    final error = dark ? errorOnDark : errorColor;
     final onPrimary = dark ? const Color(0xFF06150D) : Colors.white;
+
+    // A style that takes the place of a default one loses its font: titles and buttons get the one of all other text.
+    final font = Typography.material2021(platform: defaultTargetPlatform).black.bodyMedium!.fontFamily;
 
     final tone = Tone(hairline: g[2], muted: g[6], canvas: p.background, dark: dark);
 
@@ -215,8 +224,8 @@ class AppTheme {
             surfaceContainer: p.surface,
             surfaceContainerHigh: g[1],
             surfaceContainerHighest: g[1],
-            error: errorColor,
-            onError: Colors.white,
+            error: error,
+            onError: dark ? const Color(0xFF2A0705) : Colors.white,
           ),
 
       appBarTheme: AppBarTheme(
@@ -227,6 +236,7 @@ class AppTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
+          fontFamily: font,
           fontWeight: FontWeight.w600,
           fontSize: 18,
           color: text,
@@ -246,7 +256,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radius),
           ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          textStyle: TextStyle(fontFamily: font, fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -260,14 +270,14 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radius),
           ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          textStyle: TextStyle(fontFamily: font, fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: p.primary,
           disabledForegroundColor: g[4],
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          textStyle: TextStyle(fontFamily: font, fontSize: 15, fontWeight: FontWeight.w600),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radius),
           ),
@@ -279,7 +289,7 @@ class AppTheme {
           disabledForegroundColor: g[4],
           side: BorderSide(color: g[3]),
           minimumSize: const Size(64, 52),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          textStyle: TextStyle(fontFamily: font, fontSize: 16, fontWeight: FontWeight.w600),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radius),
           ),
@@ -304,12 +314,14 @@ class AppTheme {
         border: _inputBorder(g[3]),
         enabledBorder: _inputBorder(g[3]),
         focusedBorder: _inputBorder(p.primary, 1.5),
-        errorBorder: _inputBorder(errorColor),
-        focusedErrorBorder: _inputBorder(errorColor, 1.5),
+        errorBorder: _inputBorder(error),
+        focusedErrorBorder: _inputBorder(error, 1.5),
         disabledBorder: _inputBorder(g[2]),
         labelStyle: TextStyle(color: g[6]),
-        hintStyle: TextStyle(color: g[5], fontSize: 15),
-        errorStyle: const TextStyle(color: errorColor),
+        hintStyle: TextStyle(color: g[6], fontSize: 15),
+        errorStyle: TextStyle(color: error),
+        errorMaxLines: 4,
+        helperMaxLines: 4,
         prefixIconColor: WidgetStateColor.resolveWith(
           (states) => states.contains(WidgetState.focused) ? p.primary : g[6],
         ),
@@ -321,7 +333,7 @@ class AppTheme {
             ? const Color(0xFF2C3631)
             : const Color(0xFF212121),
         actionTextColor: accentColor,
-        contentTextStyle: const TextStyle(color: Colors.white),
+        contentTextStyle: TextStyle(fontFamily: font, color: Colors.white),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
         ),
@@ -335,6 +347,7 @@ class AppTheme {
         selectedColor: p.primary.withValues(alpha: 0.14),
         side: BorderSide(color: g[3]),
         labelStyle: TextStyle(
+          fontFamily: font,
           fontSize: 14,
           color: text,
           fontWeight: FontWeight.w500,
@@ -396,6 +409,7 @@ class AppTheme {
         indicatorColor: p.primary.withValues(alpha: 0.12),
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => TextStyle(
+            fontFamily: font,
             fontSize: 14,
             fontWeight: states.contains(WidgetState.selected)
                 ? FontWeight.w600
@@ -414,7 +428,7 @@ class AppTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
         iconColor: g[7],
         textColor: text,
-        subtitleTextStyle: TextStyle(fontSize: 13, color: g[6]),
+        subtitleTextStyle: TextStyle(fontFamily: font, fontSize: 13, color: g[6]),
       ),
 
       progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -445,7 +459,7 @@ class AppTheme {
 
       radioTheme: RadioThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? p.primary : g[4],
+          (states) => states.contains(WidgetState.selected) ? p.primary : g[6],
         ),
       ),
 
@@ -456,7 +470,7 @@ class AppTheme {
               : Colors.transparent,
         ),
         checkColor: WidgetStateProperty.all(onPrimary),
-        side: BorderSide(color: g[4], width: 1.5),
+        side: BorderSide(color: g[6], width: 1.5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
       ),
 
@@ -478,7 +492,7 @@ class AppTheme {
           color: dark ? const Color(0xFF2C3631) : const Color(0xFF212121),
           borderRadius: BorderRadius.circular(8),
         ),
-        textStyle: const TextStyle(color: Colors.white, fontSize: 12),
+        textStyle: TextStyle(fontFamily: font, color: Colors.white, fontSize: 12),
       ),
 
       textTheme: TextTheme(

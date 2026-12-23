@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/category_icons.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../state/category_tree.dart';
@@ -131,7 +132,7 @@ class _TreeRow extends StatelessWidget {
             hoverColor: scheme.onSurface.withValues(alpha: 0.05),
             onTap: onTap,
             child: SizedBox(
-              height: 34,
+              height: context.rowOf(34),
               child: Row(
                 children: [
                   SizedBox(width: 8.0 + 14 * depth),

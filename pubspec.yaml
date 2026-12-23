@@ -2,7 +2,7 @@ name: keepflow
 description: "KeepFlow: notes and lists that work offline and sync, for phone, desktop and web."
 publish_to: 'none'
 
-version: 0.1.0+1
+version: 1.0.0+1
 
 environment:
   sdk: ^3.13.5

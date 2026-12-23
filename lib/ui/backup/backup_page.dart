@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/db/app_database.dart';
 import '../../services/cloud_sync.dart';
 import '../../state/app_controller.dart';
 import '../lock/lock_actions.dart';
@@ -90,6 +91,7 @@ class _BackupPageState extends State<BackupPage> {
       );
       await app.transfer.end();
       await app.repo.restore(data);
+      await AppDatabase.kept();
       await app.reload();
       if (mounted) toast(context, 'Backup restored');
     } catch (e) {

@@ -110,6 +110,7 @@ const helpTopics = [
     'The coloured dots above the cards keep only the notes of one colour, and the pages count only those. Tap it again, or Show all, for every note.',
     'To choose many, hold a card on a phone, or Ctrl+click it on a computer, then tap the others. Shift+click chooses every card in between. Ctrl+A, or Select all, takes the page, and then offers every note in the category.',
     'Pin, Colour, Move to, Copy to, Archive and Delete at the top then do all of them at once, and one Undo puts every one back. Delete does the same as the bin, and Esc lets the choice go.',
+    'With the keyboard alone: Tab goes from card to card, Enter opens one, Shift+F10 opens its menu, Ctrl+Space chooses it, and Ctrl+Shift+Left or Right moves it in the order by hand.',
     'The Archive has its own order: last archived, last edited, date created or title.',
   ]),
   HelpTopic(Icons.notifications_none_rounded, 'Reminders', [
@@ -132,7 +133,7 @@ const helpTopics = [
     'Delete forever and Empty trash cannot be undone, so they ask first.',
   ]),
   HelpTopic(Icons.drag_indicator_rounded, 'Arranging tiles', [
-    'On a phone, hold a tile and drag it to a new place. On a computer, drag it with the mouse.',
+    'On a phone, hold a tile and drag it to a new place. On a computer, drag it with the mouse, or go to it with Tab and press Ctrl+Shift+Left or Right.',
     'The order of sub-categories is the same on every device. The order of the tiles on Home is your own, on each device.',
     'The three dots at the top sort the tiles by hand or by name, for Home and for each category on its own. By name, capitals are ignored and Item 2 comes before Item 10.',
     'Move to, in a sub-category\'s menu, puts it with everything in it into any other category you may write in, another top category too. It cannot go inside itself.',

@@ -16,6 +16,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:keepflow/app.dart';
+import 'package:keepflow/core/config/brand.dart';
 import 'package:keepflow/core/routing/app_router.dart';
 import 'package:keepflow/core/theme/app_theme.dart';
 import 'package:keepflow/data/db/app_database.dart';
@@ -35,6 +36,7 @@ import 'package:keepflow/state/settings_controller.dart';
 import 'package:keepflow/state/transfer/zip.dart';
 import 'package:keepflow/state/versions.dart';
 import 'package:keepflow/ui/home/category_grid.dart';
+import 'package:keepflow/ui/notes/note_card.dart';
 import 'package:keepflow/ui/home/search_panel.dart';
 import 'package:keepflow/ui/navigation/app_menu.dart';
 import 'package:keepflow/ui/notes/note_editor.dart';
@@ -46,8 +48,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _out = String.fromEnvironment('SHOTS');
+// Where the pictures for Google Play go: --dart-define=STORE=docs/store/pictures (docs/store/listing.md).
+const _store = String.fromEnvironment('STORE');
 // For pictures a person will look at: --dart-define=SCALE=2 draws them twice as sharp.
 const _scale = int.fromEnvironment('SCALE', defaultValue: 1);
+// What a device set for large text (--dart-define=TEXT=2), or in Arabic (--dart-define=LOCALE=ar), shows.
+const _text = int.fromEnvironment('TEXT', defaultValue: 1);
+const _locale = String.fromEnvironment('LOCALE', defaultValue: 'en');
 const _fonts = String.fromEnvironment('FONTS', defaultValue: 'E:/dev/flutter/bin/cache/artifacts/material_fonts');
 
 Future<void> _loadFonts() async {
@@ -113,10 +120,15 @@ class _Invite implements Invitation {
 }
 
 /// With [many] false only the starter category is there; with [fresh] the welcome has not been seen.
-Future<(SettingsController, AppController)> _seed({bool dark = false, bool many = true, bool fresh = false}) async {
+Future<(SettingsController, AppController)> _seed({
+  bool dark = false,
+  bool many = true,
+  bool fresh = false,
+  String person = 'Abbas Khan',
+}) async {
   SharedPreferences.setMockInitialValues({
     'theme_mode': dark ? 'dark' : 'light',
-    if (!fresh) ...{'profile_name': 'Abbas Khan', 'onboarded': true},
+    if (!fresh) ...{'profile_name': person, 'onboarded': true},
   });
   final settings = SettingsController(await SharedPreferences.getInstance());
   // A file of its own: an in-memory database would be shared by every scene.
@@ -238,7 +250,7 @@ Future<Map<String, Object>> _lists(AppController app) async {
 }
 
 /// Family, shared with Sara, holds notes with reminders of every sort: missed, today, coming, for everyone, done.
-Future<Map<String, Object>> _reminders(AppController app) async {
+Future<Map<String, Object>> _reminders(AppController app, {bool urdu = true}) async {
   final family = Place.top(app.accounts.firstWhere((a) => a.name == 'Family').id);
   await app.repo.db.insert('account_members', {
     'id': 'sara',
@@ -267,7 +279,10 @@ Future<Map<String, Object>> _reminders(AppController app) async {
   await remind(bins, on(-2, 20), repeat: Repeat.weekly([1, 4]), everyone: true);
   final call = await _note(app, family, 'Call the school', ['Ask about the trip']);
   await remind(call, now.add(const Duration(minutes: 1)));
-  final water = await _note(app, family, 'پودوں کو پانی', ['صحن اور چھت']);
+  // The pictures for Google Play have no font for Urdu: they would show boxes.
+  final water = urdu
+      ? await _note(app, family, 'پودوں کو پانی', ['صحن اور چھت'])
+      : await _note(app, family, 'Water the plants', ['The yard and the roof']);
   await remind(water, on(2, 7), repeat: Repeat.daily);
   final gift = await _note(app, family, 'Gift for Ahmed', ['A good pen']);
   await remind(gift, on(-3, 9));
@@ -691,10 +706,16 @@ Widget _app(SettingsController s, AppController a, {Widget? home, CloudSync? clo
       ),
     );
 
-/// With [settle] false the picture is taken mid-animation.
 /// A category's tile: the tree in the menu names the same categories.
 Finder _tile(String name) => find.descendant(of: find.byType(CategoryGrid), matching: find.text(name));
 
+/// The list that [inside] is in, found again once that has scrolled away.
+Finder _scrolls(Finder inside) {
+  final list = find.ancestor(of: inside, matching: find.byType(Scrollable)).evaluate().first;
+  return find.byElementPredicate((e) => e == list);
+}
+
+/// With [settle] false the picture is taken mid-animation.
 Future<void> _shot(WidgetTester tester, String name, {bool settle = true}) async {
   for (var i = 0; i < 5 && settle; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
@@ -731,6 +752,9 @@ void main() {
           tester.view.physicalSize = entry.value;
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
+          tester.platformDispatcher.textScaleFactorTestValue = _text.toDouble();
+          tester.platformDispatcher.localesTestValue = [const Locale(_locale)];
+          addTearDown(tester.platformDispatcher.clearAllTestValues);
           await body(tester, tag, phone, dark);
           debugDefaultTargetPlatformOverride = null;
           debugDisableShadows = true;
@@ -937,7 +961,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Does not repeat'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Every week, on chosen days').last);
+    await tester.tap(find.text('Every week').last);
     await _shot(tester, 'reminders_form_$tag');
   });
 
@@ -1035,6 +1059,7 @@ void main() {
     }
     await _shot(tester, 'transfer_running_$tag', settle: false);
     going.complete();
+    await shown();
     await tester.pumpAndSettle();
     a.transfer.close();
 
@@ -1141,12 +1166,18 @@ void main() {
     await type('b');
 
     await type('budget');
+    await tester.ensureVisible(find.textContaining('Budget review').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Budget review').first);
     await _shot(tester, 'search_opened_$tag');
     await tester.tap(find.byTooltip('Replace (Ctrl+H)'));
     await _shot(tester, 'search_replace_$tag');
     go(tester, Routes.place(work));
     await _shot(tester, 'search_back_$tag');
+    if (find.text('Has a list').evaluate().isEmpty) {
+      await tester.drag(find.byType(NoteCard).last, const Offset(0, 3000));
+      await tester.pumpAndSettle();
+    }
     await tester.ensureVisible(find.text('Has a list'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Has a list'));
@@ -1224,6 +1255,13 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    // A slower machine takes longer to read a list.
+    Future<void> until(Finder shown) async {
+      for (var i = 0; i < 20 && shown.evaluate().isEmpty; i++) {
+        await settle();
+      }
+    }
+
     await tester.pumpWidget(_app(s, a, at: Routes.place(work)));
     await _shot(tester, 'order_hand_$tag');
 
@@ -1259,8 +1297,9 @@ void main() {
     await tester.tap(find.text('Show all'));
     await settle();
 
+    await until(find.text('9 notes'));
     // Many chosen: a long press on a phone, Ctrl+click on a computer, then plain taps.
-    await tester.ensureVisible(find.text('Lunch places'));
+    await tester.scrollUntilVisible(find.text('Lunch places'), 200, scrollable: _scrolls(find.text('9 notes')));
     await tester.pumpAndSettle();
     if (phone) {
       await tester.longPress(find.text('Lunch places'));
@@ -1277,7 +1316,7 @@ void main() {
     await tester.pumpAndSettle();
 
     go(tester, Routes.place(reading));
-    await settle();
+    await until(find.text('Book 1'));
     if (phone) {
       await tester.longPress(find.text('Book 1'));
       await tester.pumpAndSettle();
@@ -1441,7 +1480,7 @@ void main() {
       if (name != 'Family') await _shot(tester, 'together_viewer_tile_$tag');
       await tester.tap(find.text(name == 'Family' ? 'Share' : 'People'));
       await _shot(tester, '${shot}_$tag');
-      Navigator.of(tester.element(find.text('What each role can do'))).pop();
+      Navigator.of(tester.element(find.text(name == 'Family' ? 'Invite someone' : 'People'))).pop();
       await tester.pumpAndSettle();
     }
   });
@@ -1550,11 +1589,17 @@ void main() {
       await tester.longPress(find.text('New note'));
     }
     await _shot(tester, 'templates_none_$tag');
+    await tester.ensureVisible(find.text('Add starter templates'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add starter templates'));
     await shown();
     await shown();
     await _shot(tester, 'templates_pick_$tag');
-    await tester.tap(find.text('Packing list'));
+    final list = find.text('Packing list');
+    if (list.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(list, 100, scrollable: find.byType(Scrollable).last);
+    }
+    await tester.tap(list);
     await shown();
     await _shot(tester, 'templates_made_$tag');
 
@@ -1574,6 +1619,8 @@ void main() {
     }
     await tester.tap(find.byTooltip('More'));
     await _shot(tester, 'links_menu_$tag');
+    await tester.ensureVisible(find.textContaining('Note details'));
+    await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Note details'));
     await _shot(tester, 'links_details_$tag');
     await tester.tap(find.text('Close'));
@@ -1636,5 +1683,133 @@ void main() {
       ),
     );
     await _shot(tester, 'logo_$tag');
+  });
+
+  /// A picture for Google Play (docs/store/), at the size it asks for and without transparency, which it refuses.
+  void store(
+    String name,
+    Size size,
+    double sharp,
+    Future<void> Function(WidgetTester tester, SettingsController s, AppController a) body, {
+    bool dark = false,
+  }) => testWidgets('store $name', (tester) async {
+    await _loadFonts();
+    debugDisableShadows = false;
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final (s, a) = (await tester.runAsync(() => _seed(dark: dark, person: 'Hina')))!;
+    await body(tester, s, a);
+    for (var i = 0; i < 8; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final boundary = _frame.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: sharp);
+      final raw = (await image.toByteData())!;
+      final whole = img.Image.fromBytes(width: image.width, height: image.height, bytes: raw.buffer, numChannels: 4);
+      final f = await File('$_store/$name.png').create(recursive: true);
+      await f.writeAsBytes(img.encodePng(whole.convert(numChannels: 3), level: 9));
+    });
+    debugDisableShadows = true;
+  }, skip: _store.isEmpty);
+
+  // 1080 by 1920, and 1920 by 1080.
+  const hand = Size(360, 640), table = Size(1280, 720);
+
+  store('phone-1', hand, 3, (tester, s, a) async {
+    await tester.runAsync(() => _lists(a));
+    await tester.pumpWidget(_app(s, a));
+  });
+  store('phone-2', hand, 3, (tester, s, a) async {
+    final made = (await tester.runAsync(() => _lists(a)))!;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(made['shop']! as Place)));
+  });
+  store('phone-3', hand, 3, (tester, s, a) async {
+    final made = (await tester.runAsync(() => _formatting(a)))!;
+    await tester.pumpWidget(_app(s, a, at: Routes.place(made['ideas']! as Place, note: (made['plan']! as Note).id)));
+  });
+  store('phone-4', hand, 3, (tester, s, a) async {
+    await tester.runAsync(() => _reminders(a, urdu: false));
+    await tester.pumpWidget(_app(s, a, at: Routes.reminders));
+  });
+  store('phone-5', hand, 3, (tester, s, a) async {
+    await tester.runAsync(() async {
+      await _notes(a);
+      await _lists(a);
+    });
+    await tester.pumpWidget(_app(s, a));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'sara');
+  });
+  store('phone-6', hand, 3, dark: true, (tester, s, a) async {
+    final made = (await tester.runAsync(() => _lists(a)))!;
+    await tester.pumpWidget(
+      _app(s, a, at: Routes.place(made['shop']! as Place, note: (made['levels']! as Note).id)),
+    );
+  });
+  store('tablet-1', table, 1.5, (tester, s, a) async {
+    await tester.runAsync(() => _lists(a));
+    await tester.pumpWidget(_app(s, a));
+  });
+  store('tablet-2', table, 1.5, (tester, s, a) async {
+    final made = (await tester.runAsync(() => _lists(a)))!;
+    await tester.pumpWidget(
+      _app(s, a, at: Routes.place(made['shop']! as Place, note: (made['levels']! as Note).id)),
+    );
+  });
+  store('tablet-3', table, 1.5, dark: true, (tester, s, a) async {
+    await tester.runAsync(() => _reminders(a, urdu: false));
+    await tester.pumpWidget(_app(s, a, at: Routes.reminders));
+  });
+  store('feature', const Size(1024, 500), 1, (tester, s, a) async {
+    await tester.runAsync(BrandMark.preload);
+    await tester.pumpWidget(
+      _app(
+        s,
+        a,
+        home: Builder(
+          builder: (context) => ColoredBox(
+            color: const Color(0xFF14532D),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(28),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(56)),
+                  child: const BrandMark(size: 168),
+                ),
+                const SizedBox(width: 52),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final (text, size, weight) in [
+                      (appName, 84.0, FontWeight.w700),
+                      ('Notes and lists that', 32.0, FontWeight.w400),
+                      ('keep up with you', 32.0, FontWeight.w400),
+                    ])
+                      Text(
+                        text,
+                        style: TextStyle(
+                          fontFamily: 'Roboto',
+                          color: Colors.white,
+                          fontSize: size,
+                          fontWeight: weight,
+                          height: 1.25,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   });
 }

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -38,11 +37,10 @@ class _Step {
 }
 
 const _settings = _Step('Reading settings', 0.2);
-const _dates = _Step('Preparing dates', 0.1);
 const _signIn = _Step('Checking sign-in', 0.1);
-const _database = _Step('Opening your notes', 0.35);
+const _database = _Step('Opening your notes', 0.45);
 const _categories = _Step('Loading categories', 0.25);
-const _steps = [_settings, _dates, _signIn, _database, _categories];
+const _steps = [_settings, _signIn, _database, _categories];
 
 class BootApp extends StatefulWidget {
   final bool cloud;
@@ -127,7 +125,6 @@ class _BootAppState extends State<BootApp> {
     try {
       // Opening the database takes longest, so it starts first and everything else runs beside it.
       final database = _run(_database, AppDatabase.open);
-      final dates = _run(_dates, () => initializeDateFormatting('en'));
       final logo = BrandMark.preload().timeout(const Duration(seconds: 2)).catchError((_) {});
       final settings = SettingsController(await _run(_settings, SharedPreferences.getInstance));
       await logo;
@@ -150,7 +147,6 @@ class _BootAppState extends State<BootApp> {
       final country = widget.cloud && settings.country == null ? _findCountry(settings) : null;
       if (!kIsWeb) await warmParts();
 
-      await dates;
       await signIn;
       final asked = await captureAsked();
       final repo = AppRepository(await database, Actor(settings.userId, settings.displayName));

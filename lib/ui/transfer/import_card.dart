@@ -192,7 +192,7 @@ class _ImportCardState extends State<ImportCard> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.error_outline_rounded, size: 20, color: AppTheme.errorColor),
+            Icon(Icons.error_outline_rounded, size: 20, color: context.tone.late),
             const SizedBox(width: 10),
             Expanded(child: Text(_problem!, style: t.bodyMedium)),
           ],

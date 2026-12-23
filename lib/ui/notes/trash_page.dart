@@ -154,11 +154,17 @@ class _TrashPageState extends State<TrashPage> {
                   if (mine)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: TextButton.icon(
-                        onPressed: _empty,
-                        icon: const Icon(Icons.delete_sweep_outlined),
-                        label: const Text('Empty trash'),
-                      ),
+                      child: context.isPhone && context.textGrowth > 1.3
+                          ? IconButton(
+                              tooltip: 'Empty trash',
+                              onPressed: _empty,
+                              icon: const Icon(Icons.delete_sweep_outlined),
+                            )
+                          : TextButton.icon(
+                              onPressed: _empty,
+                              icon: const Icon(Icons.delete_sweep_outlined),
+                              label: const Text('Empty trash'),
+                            ),
                     ),
                 ],
               ),

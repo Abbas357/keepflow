@@ -164,7 +164,7 @@ class _RemindersPageState extends State<RemindersPage> {
       ),
       title: Text(
         i.title,
-        maxLines: 1,
+        maxLines: context.textGrowth > 1.3 ? 2 : 1,
         overflow: TextOverflow.ellipsis,
         textDirection: directionOf(i.title, Directionality.of(context)),
         style: done ? t.bodyLarge?.copyWith(color: tone.muted) : t.bodyLarge?.copyWith(fontWeight: FontWeight.w500),
@@ -184,7 +184,7 @@ class _RemindersPageState extends State<RemindersPage> {
                 if (notes.isNotEmpty) TextSpan(text: '  ·  $notes'),
               ],
             ),
-            maxLines: 2,
+            maxLines: context.textGrowth > 1.3 ? 4 : 2,
             overflow: TextOverflow.ellipsis,
           ),
           Text(

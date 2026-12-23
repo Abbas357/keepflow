@@ -102,7 +102,7 @@ class ReminderChip extends StatelessWidget {
                 Flexible(
                   child: Text(
                     Fmt.due(reminder.due, short: onTap == null),
-                    maxLines: 1,
+                    maxLines: onTap == null ? 1 : 2,
                     overflow: TextOverflow.ellipsis,
                     style: style,
                   ),

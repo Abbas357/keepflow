@@ -1,9 +1,9 @@
 # KeepFlow: Master Build Prompt
 
-Status: nothing is built yet. The project is a copy of Cash Flow with safe settings
-(`CHANGELOG.md`, "Before Phase 1"). On 2026-12-21 the user set the shape of the app and
-approved decisions 1, 13, 18, 24 and 25 in `decisions.md`. The other decisions are proposals
-until the user says so.
+Status: all 14 phases are built, and version 1.0.0 is ready. Publishing it is the user's to do:
+`docs/RELEASE.md`. The project began as a copy of Cash Flow (`CHANGELOG.md`, "Before Phase 1").
+On 2026-12-21 the user set the shape of the app and approved decisions 1, 13, 18, 24 and 25 in
+`decisions.md`. The other decisions are proposals until the user says so.
 
 The one main file. You use it to start a phase; the agent uses it to find the current phase and
 to record progress. It never holds a phase's content: each phase is its own file, and the agent
@@ -86,7 +86,7 @@ that the user has not approved yet.
 | 11 Lock | `phase-11-lock.md` | Done (2026-12-23) | |
 | 12 Import and export | `phase-12-import-export.md` | Done (2026-12-23) | |
 | 13 Links, templates, quick capture | `phase-13-links-templates.md` | Done (2026-12-23) | |
-| 14 Release | `phase-14-release.md` | Next | |
+| 14 Release | `phase-14-release.md` | Done (2026-12-23) | |
 
 Stages: the base (1), writing (2 to 4), finding (5 and 6), around a note (7 to 9), with other
 people (10), keeping it safe and free to leave (11 and 12), speed-ups (13), release (14).

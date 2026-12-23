@@ -1,11 +1,12 @@
 import 'dart:io';
 
-/// `dart tool/build.dart [dev]`. Raise `version:` in pubspec.yaml before a release: the number after the + must go up for phones to take it.
+/// `dart tool/build.dart [dev|play]`: APKs to put on a phone, the debug app, or the bundle that Google Play takes. Raise `version:` in pubspec.yaml before a release: the number after the + must go up for phones to take it.
 /// A release is one APK per processor type (arm64-v8a suits nearly every phone). Flutter adds 1000, 2000 or 4000 to each one's build number, so a phone that has one never takes a single APK for all processors again.
 Future<void> main(List<String> args) async {
   final dev = args.contains('dev');
-  if (args.any((a) => a != 'dev')) {
-    stderr.writeln('Usage: dart tool/build.dart [dev]');
+  final play = args.contains('play');
+  if (args.length > 1 || args.any((a) => a != 'dev' && a != 'play')) {
+    stderr.writeln('Usage: dart tool/build.dart [dev|play]');
     exit(64);
   }
 
@@ -28,9 +29,11 @@ Future<void> main(List<String> args) async {
     'flutter',
     [
       'build',
-      'apk',
+      play ? 'appbundle' : 'apk',
       dev ? '--debug' : '--release',
-      if (!dev) '--split-per-abi',
+      if (!dev && !play) '--split-per-abi',
+      // Above every number Flutter gives the APKs, so that Play may update a phone that has one of them.
+      if (play) ...['--build-number', '${10000 + int.parse(version[2]!)}'],
       '--android-skip-build-dependency-validation',
     ],
     mode: ProcessStartMode.inheritStdio,
@@ -39,8 +42,16 @@ Future<void> main(List<String> args) async {
   final code = await flutter.exitCode;
   if (code != 0) exit(code);
 
+  String megabytes(File f) => (f.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
+
+  if (play) {
+    const folder = 'build/app/outputs/bundle/release';
+    final bundle = File('$folder/app-release.aab').copySync('$folder/KeepFlow-v${version[1]}.aab');
+    stdout.writeln('\nFor Google Play, version ${version[1]} (build ${version[2]}), ${megabytes(bundle)} MB:\n${bundle.absolute.path}');
+    return;
+  }
+
   const outputs = 'build/app/outputs/flutter-apk';
-  String megabytes(File apk) => (apk.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
 
   if (dev) {
     final apk = File('$outputs/app-debug.apk').copySync('$outputs/KeepFlow-Dev-v${version[1]}.apk');

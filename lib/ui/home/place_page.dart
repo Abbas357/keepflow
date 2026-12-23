@@ -80,7 +80,9 @@ class _PlacePageState extends State<PlacePage> {
     super.initState();
     _app.searchAsked.addListener(_openSearch);
     _searchFocus.addListener(() {
-      if (_searchFocus.hasFocus && !_searchOpen) _openSearch();
+      // Tab only passes through the box: a search opened by it would put away the tiles that Tab is on its way to.
+      final passing = HardwareKeyboard.instance.isLogicalKeyPressed(LogicalKeyboardKey.tab);
+      if (_searchFocus.hasFocus && !_searchOpen && !passing) _openSearch();
     });
   }
 
@@ -308,7 +310,7 @@ class _PlacePageState extends State<PlacePage> {
               onLeaveBox: _pageFocus.requestFocus,
               query: _query,
               searchFocus: _searchFocus,
-              onQuery: () => setState(() {}),
+              onQuery: () => _searchOpen ? setState(() {}) : _openSearch(),
               onOpenSearch: _openSearch,
               onCloseSearch: _closeSearch,
               onUp: _up,
@@ -524,11 +526,20 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
     }
 
     return LayoutBuilder(
-      builder: (context, box) => _wide(context, plus, options, back, bell, beside: box.maxWidth >= ScopeChip.besideFrom),
+      builder: (context, box) => _wide(
+        context,
+        plus,
+        options,
+        back,
+        bell,
+        beside: box.maxWidth >= ScopeChip.besideFrom,
+        // Beside an open note the bar is short, and the category's name comes before the search box.
+        short: box.maxWidth < 640 && !searchOpen,
+      ),
     );
   }
 
-  Widget _wide(BuildContext context, Widget plus, Widget options, Widget back, bool bell, {required bool beside}) {
+  Widget _wide(BuildContext context, Widget plus, Widget options, Widget back, bool bell, {required bool beside, required bool short}) {
     return AppBar(
       automaticallyImplyLeading: false,
       leading: menu ? const MenuButton() : null,
@@ -549,7 +560,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
           const SizedBox(width: 8),
         ],
         SizedBox(
-          width: 280,
+          width: short ? 190 : 280,
           child: TextField(
             controller: query,
             focusNode: searchFocus,
@@ -557,6 +568,8 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
             style: Theme.of(context).textTheme.bodyMedium,
             decoration: InputDecoration(
               isDense: true,
+              // The bar keeps its height: with large text the box gives up its own margins.
+              contentPadding: context.textGrowth > 1.2 ? const EdgeInsets.symmetric(vertical: 3) : null,
               hintText: _hint,
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
               suffixIcon: !searchOpen
@@ -568,6 +581,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
                     ),
             ),
             onChanged: (_) => onQuery(),
+            onTap: onOpenSearch,
             onTapOutside: (_) => onLeaveBox(),
             onSubmitted: (_) => onEnter(),
           ),
@@ -669,9 +683,12 @@ class _Breadcrumb extends StatelessWidget {
               for (final (i, crumb) in path.indexed) ...[
                 if (i > 0) Icon(Icons.chevron_right_rounded, size: 20, color: muted),
                 if (i == path.length - 1)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Text(crumb.name, style: t.titleLarge),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(crumb.name, style: t.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
                   )
                 else
                   TextButton(
@@ -781,6 +798,7 @@ class _Content extends StatelessWidget {
       children: [
         if (takeNote != null) _padded(context, takeNote),
         if (page == 1) CategoryGrid(tiles: tiles, canReorder: canEdit && settings.tileSort(place) == TileSort.hand),
+        if (place.isHome && tiles.length == 1 && tiles.single.notes == 0 && canNew) _firstSteps(context, tiles.single.name),
         if (!place.isHome)
           PagedNotes(
             what: (place, page, sort, colour),
@@ -805,6 +823,14 @@ class _Content extends StatelessWidget {
       ],
     );
   }
+
+  Widget _firstSteps(BuildContext context, String name) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+    child: Text(
+      '${context.isPhone ? 'New note' : 'Take a note'} starts your first note, in $name. The plus at the top adds a category.',
+      style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.tone.muted),
+    ),
+  );
 
   Widget _padded(BuildContext context, Widget child, {double top = 0}) => Padding(
     padding: EdgeInsets.fromLTRB(context.isPhone ? 12 : 32, top, context.isPhone ? 12 : 32, 12),

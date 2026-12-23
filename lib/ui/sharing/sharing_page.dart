@@ -295,7 +295,7 @@ class _SharingPageState extends State<SharingPage> {
                     alignment: AlignmentDirectional.centerStart,
                     child: TextButton.icon(
                       onPressed: () => _leave(cloud!),
-                      style: TextButton.styleFrom(foregroundColor: AppTheme.errorColor),
+                      style: TextButton.styleFrom(foregroundColor: context.tone.late),
                       icon: const Icon(Icons.logout_rounded),
                       label: const Text('Leave this category'),
                     ),
@@ -378,7 +378,7 @@ class _MemberTile extends StatelessWidget {
                   value: 'remove',
                   child: Text(
                     member.isPending ? 'Cancel invitation' : 'Remove',
-                    style: const TextStyle(color: AppTheme.errorColor),
+                    style: TextStyle(color: context.tone.late),
                   ),
                 ),
               ],

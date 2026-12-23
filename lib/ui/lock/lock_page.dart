@@ -74,22 +74,15 @@ class LockPage extends StatelessWidget {
                   value: lock.appOn,
                   onChanged: (v) => _turn(context, lock, v),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.timer_outlined),
-                  title: const Text('Ask again after'),
-                  subtitle: const Text('Time away from KeepFlow. Private notes close then too'),
-                  trailing: DropdownButton<int>(
-                    value: lock.after,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      for (final m in AppLock.minutes)
-                        DropdownMenuItem(
-                          value: m,
-                          child: Text(m == 0 ? 'At once' : (m == 1 ? '1 minute' : '$m minutes')),
-                        ),
-                    ],
-                    onChanged: (v) => v == null || v == lock.after ? null : _after(context, lock, v),
-                  ),
+                PickTile(
+                  icon: Icons.timer_outlined,
+                  title: 'Ask again after',
+                  subtitle: 'Time away from KeepFlow. Private notes close then too',
+                  choices: {
+                    for (final m in AppLock.minutes) m: m == 0 ? 'At once' : (m == 1 ? '1 minute' : '$m minutes'),
+                  },
+                  value: lock.after,
+                  onPicked: (v) => _after(context, lock, v),
                 ),
                 if (lock.hasPin && !lock.byPhone) ...[
                   ListTile(

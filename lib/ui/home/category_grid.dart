@@ -36,7 +36,8 @@ class TileData {
   const TileData(this.place, this.name, this.icon, this.color, {this.shared = false, this.notes = 0, this.news = 0});
 }
 
-/// The tiles of one place, like the apps on a phone's screen: a fixed size, as many across as fit, four at least.
+/// The tiles of one place, like the apps on a phone's screen: a fixed size, as many across as fit, four at least (fewer
+/// where the person set larger text).
 class CategoryGrid extends StatelessWidget {
   final List<TileData> tiles;
   final bool canReorder;
@@ -46,22 +47,29 @@ class CategoryGrid extends StatelessWidget {
   static const _cell = 108.0;
   static const _height = 118.0;
 
+  /// Of [_height], the two lines of the name.
+  static const _words = 32.0;
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, box) {
-        final columns = math.max(4, (box.maxWidth / _cell).floor());
-        final width = math.min(_cell, box.maxWidth / columns);
+        final growth = context.textGrowth;
+        final wide = _cell * math.min(growth, 1.5);
+        final columns = math.max(math.max(2, (4 / growth).ceil()), (box.maxWidth / wide).floor());
+        final width = math.min(wide, box.maxWidth / columns);
+        final height = _height + _words * (growth - 1);
         return Wrap(
           children: [
-            for (final tile in tiles)
+            for (final (i, tile) in tiles.indexed)
               SizedBox(
+                key: ValueKey(tile.place),
                 width: width,
-                height: _height,
+                height: height,
                 child: _TileCell(
-                  key: ValueKey(tile.place),
                   tile: tile,
-                  size: Size(width, _height),
+                  size: Size(width, height),
+                  onStep: canReorder ? (by) => _step(context, i, by) : null,
                   canReorder: canReorder,
                   onDrop: (dragged, after) => _drop(context, dragged, tile.place, after),
                 ),
@@ -70,6 +78,11 @@ class CategoryGrid extends StatelessWidget {
         );
       },
     );
+  }
+
+  void _step(BuildContext context, int from, int by) {
+    final to = from + by;
+    if (to >= 0 && to < tiles.length) context.read<AppController>().moveCategory(tiles[from].place, to);
   }
 
   void _drop(BuildContext context, Place dragged, Place target, bool after) {
@@ -89,7 +102,16 @@ class _TileCell extends StatefulWidget {
   final bool canReorder;
   final void Function(Place dragged, bool after) onDrop;
 
-  const _TileCell({super.key, required this.tile, required this.size, required this.canReorder, required this.onDrop});
+  /// One place back or on, by the keyboard; null where tiles are not moved.
+  final ValueChanged<int>? onStep;
+
+  const _TileCell({
+    required this.tile,
+    required this.size,
+    required this.canReorder,
+    required this.onDrop,
+    required this.onStep,
+  });
 
   @override
   State<_TileCell> createState() => _TileCellState();
@@ -205,8 +227,7 @@ class _TileCellState extends State<_TileCell> {
       );
     }
 
-    return Semantics(
-      button: true,
+    return NamedButton(
       label: [
         widget.tile.name,
         if (widget.tile.shared) 'shared',
@@ -214,10 +235,13 @@ class _TileCellState extends State<_TileCell> {
         if (widget.tile.news > 0) '${widget.tile.news} changed by others',
       ].join(', '),
       onLongPressHint: 'Options',
-      excludeSemantics: true,
       onTap: _open,
       onLongPress: () => showTileMenu(context, _place),
-      child: cell,
+      child: CardKeys(
+        onMenu: (at) => showTileMenu(context, _place, at: at),
+        onStep: widget.onStep,
+        child: cell,
+      ),
     );
   }
 }
@@ -235,6 +259,9 @@ class _TileFace extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final swatch = context.tone.swatch(tile.color);
     final square = math.min(64.0, size.width - 24);
+    final notes = tile.notes > 9999 ? '9999+' : '${tile.notes}';
+    // What large text adds to the count goes outwards, off the icon.
+    final grown = math.min(context.textGrowth, 2.0) - 1;
     return SizedBox(
       width: size.width,
       height: size.height,
@@ -267,8 +294,8 @@ class _TileFace extends StatelessWidget {
                   ),
                   if (tile.notes > 0)
                     Positioned(
-                      right: -6,
-                      top: -6,
+                      right: -6 - grown * 7 * notes.length,
+                      top: -6 - grown * 4,
                       child: Container(
                         constraints: const BoxConstraints(minWidth: 22),
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -278,7 +305,7 @@ class _TileFace extends StatelessWidget {
                           border: Border.all(color: context.tone.hairline),
                         ),
                         child: Text(
-                          tile.notes > 9999 ? '9999+' : '${tile.notes}',
+                          notes,
                           textAlign: TextAlign.center,
                           style: t.labelSmall?.copyWith(color: swatch.ink, fontWeight: FontWeight.w600),
                         ),
@@ -386,19 +413,22 @@ Future<void> showTileMenu(BuildContext context, Place p, {Offset? at}) async {
     chosen = await showModalBottomSheet<_TileAction>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(name, style: Theme.of(ctx).textTheme.titleMedium, overflow: TextOverflow.ellipsis),
-            ),
-            for (final a in actions)
-              ListTile(leading: Icon(look(a).$1), title: Text(look(a).$2), onTap: () => Navigator.of(ctx).pop(a)),
-            const SizedBox(height: 8),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Text(name, style: Theme.of(ctx).textTheme.titleMedium, overflow: TextOverflow.ellipsis),
+              ),
+              for (final a in actions)
+                ListTile(leading: Icon(look(a).$1), title: Text(look(a).$2), onTap: () => Navigator.of(ctx).pop(a)),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
@@ -469,10 +499,7 @@ Future<void> deleteCategory(BuildContext context, Place p) async {
   final under = app.countUnder(p);
   final notes = await app.notesGoingWith(p);
   if (!context.mounted) return;
-  final going = [
-    if (under > 0) plural(under, 'sub-category', 'sub-categories'),
-    if (notes > 0) plural(notes, 'note'),
-  ];
+  final going = [if (under > 0) plural(under, 'sub-category', 'sub-categories'), if (notes > 0) plural(notes, 'note')];
   if (going.isNotEmpty) {
     final message =
         '${going.join(' and ')} go${going.length == 1 && (under + notes) == 1 ? 'es' : ''} to the trash with it. '

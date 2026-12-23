@@ -154,12 +154,12 @@ class ProfileFooter extends StatelessWidget {
           height: menuRowHeight,
           child: MoreRow(leading: Icon(Icons.logout_rounded), title: Text('Sign out')),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'delete',
           height: menuRowHeight,
           child: MoreRow(
-            leading: Icon(Icons.person_remove_outlined, color: AppTheme.errorColor),
-            title: Text('Delete account', style: TextStyle(color: AppTheme.errorColor)),
+            leading: Icon(Icons.person_remove_outlined, color: context.tone.late),
+            title: Text('Delete account', style: TextStyle(color: context.tone.late)),
           ),
         ),
       ],

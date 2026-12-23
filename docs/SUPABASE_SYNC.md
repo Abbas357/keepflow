@@ -80,7 +80,8 @@ Flow's. Do these once, in order.
    of the menu, and sign in. In the Supabase dashboard, Table editor, `accounts` now holds
    "My notes".
 
-Until step 7 the app runs exactly as before, fully on the device.
+Until step 7 the app runs exactly as before, fully on the device. Before other people use it, go
+through "The project's settings for a live app" in `docs/RELEASE.md`.
 
 ## Signing in
 

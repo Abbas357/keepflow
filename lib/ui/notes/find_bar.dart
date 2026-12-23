@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/responsive.dart';
 
 /// Under the top of an open note: what to find, where the person is among the matches, and what to put in place.
 class FindBar extends StatelessWidget {
@@ -71,6 +72,20 @@ class FindBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8),
       minimumSize: const Size(0, 40),
     );
+    final large = context.textGrowth > 1.3;
+    final put = TextField(
+      controller: by,
+      focusNode: byFocus,
+      style: t.bodyMedium,
+      decoration: box('Replace with'),
+      onTapOutside: (_) => onLeave(),
+      onEditingComplete: () {},
+      onSubmitted: (_) => any ? onReplace() : null,
+    );
+    final buttons = [
+      TextButton(style: tight, onPressed: any ? onReplace : null, child: const Text('Replace')),
+      TextButton(style: tight, onPressed: any ? onReplaceAll : null, child: const Text('Replace all')),
+    ];
     // A click on its buttons leaves the cursor in the box.
     return TextFieldTapRegion(
       child: Padding(
@@ -113,24 +128,11 @@ class FindBar extends StatelessWidget {
             ),
             if (replacing && onReplacing != null) ...[
               const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: by,
-                      focusNode: byFocus,
-                      style: t.bodyMedium,
-                      decoration: box('Replace with'),
-                      onTapOutside: (_) => onLeave(),
-                      onEditingComplete: () {},
-                      onSubmitted: (_) => any ? onReplace() : null,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  TextButton(style: tight, onPressed: any ? onReplace : null, child: const Text('Replace')),
-                  TextButton(style: tight, onPressed: any ? onReplaceAll : null, child: const Text('Replace all')),
-                ],
-              ),
+              if (large) ...[
+                put,
+                Align(alignment: AlignmentDirectional.centerEnd, child: Wrap(children: buttons)),
+              ] else
+                Row(children: [Expanded(child: put), const SizedBox(width: 4), ...buttons]),
             ],
           ],
         ),

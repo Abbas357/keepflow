@@ -669,7 +669,7 @@ class _VersionLine extends StatelessWidget {
     final style = switch (l.kind) {
       BlockKind.h1 => body?.copyWith(fontSize: 22, fontWeight: FontWeight.w700, height: 1.3),
       BlockKind.h2 => body?.copyWith(fontSize: 18.5, fontWeight: FontWeight.w700, height: 1.35),
-      _ => ticked ? body?.copyWith(color: ink.withValues(alpha: 0.6), decoration: TextDecoration.lineThrough) : body,
+      _ => ticked ? body?.copyWith(color: ink.withValues(alpha: 0.8), decoration: TextDecoration.lineThrough) : body,
     };
     final lead = switch (l.kind) {
       BlockKind.check => Padding(

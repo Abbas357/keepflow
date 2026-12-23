@@ -426,33 +426,34 @@ class _ReminderFormState extends State<_ReminderForm> {
     var after = first == null ? null : repeat?.next(first, first, minutes: _minutes, clock: _clock);
     if (after != null && last != null && dayText(_clock.read(after)).compareTo(dayText(last)) > 0) after = null;
     final counted = _kind == RepeatKind.days || _kind == RepeatKind.weeks;
+    final dayButton = OutlinedButton.icon(
+      onPressed: _day,
+      icon: const Icon(Icons.event_outlined, size: 18),
+      label: Text(Fmt.day(_at), overflow: TextOverflow.ellipsis),
+    );
+    final timeButton = OutlinedButton.icon(
+      onPressed: _time,
+      icon: const Icon(Icons.schedule_rounded, size: 18),
+      label: Text(Fmt.time(_at), overflow: TextOverflow.ellipsis),
+    );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: OutlinedButton.icon(
-                  onPressed: _day,
-                  icon: const Icon(Icons.event_outlined, size: 18),
-                  label: Text(Fmt.day(_at), overflow: TextOverflow.ellipsis),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 2,
-                child: OutlinedButton.icon(
-                  onPressed: _time,
-                  icon: const Icon(Icons.schedule_rounded, size: 18),
-                  label: Text(Fmt.time(_at), overflow: TextOverflow.ellipsis),
-                ),
-              ),
-            ],
-          ),
+          if (context.textGrowth > 1.3) ...[
+            dayButton,
+            const SizedBox(height: 8),
+            timeButton,
+          ] else
+            Row(
+              children: [
+                Expanded(flex: 3, child: dayButton),
+                const SizedBox(width: 8),
+                Expanded(flex: 2, child: timeButton),
+              ],
+            ),
           if (!_clock.isHere)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -464,19 +465,20 @@ class _ReminderFormState extends State<_ReminderForm> {
           const SizedBox(height: 14),
           DropdownButtonFormField<RepeatKind?>(
             initialValue: _kind,
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Repeat', prefixIcon: Icon(Icons.repeat_rounded)),
             items: [
               for (final (kind, label) in const [
                 (null, 'Does not repeat'),
                 (RepeatKind.daily, 'Every day'),
                 (RepeatKind.weekdays, 'Every weekday'),
-                (RepeatKind.weekly, 'Every week, on chosen days'),
+                (RepeatKind.weekly, 'Every week'),
                 (RepeatKind.monthly, 'Every month'),
                 (RepeatKind.yearly, 'Every year'),
                 (RepeatKind.days, 'Every few days'),
                 (RepeatKind.weeks, 'Every few weeks'),
               ])
-                DropdownMenuItem(value: kind, child: Text(label)),
+                DropdownMenuItem(value: kind, child: Text(label, overflow: TextOverflow.ellipsis)),
             ],
             onChanged: (k) => setState(() {
               _kind = k;

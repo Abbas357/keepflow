@@ -219,7 +219,7 @@ class _StatusChip extends StatelessWidget {
     final (text, color) = switch (member.status) {
       MemberStatus.active => (member.role.label, scheme.primary),
       MemberStatus.pending => ('Waiting', context.tone.muted),
-      MemberStatus.declined => ('Declined', AppTheme.errorColor),
+      MemberStatus.declined => ('Declined', context.tone.late),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

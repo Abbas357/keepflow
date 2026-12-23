@@ -3,10 +3,8 @@
 Notes and lists that keep up with you. For Android and the web, in Flutter. It works offline,
 and syncs through Supabase after Sign in with Google.
 
-**Where it stands:** Phases 1 to 13 of 14 are done: the shell, its home screen of categories,
-notes, checklists, formatting, order with many notes at once, search, reminders, pictures,
-videos and files, history and undo, working together, the lock, import and export, and links,
-templates and quick capture.
+**Where it stands:** version 1.0.0, ready to be published. All 14 phases are done. What is left is
+the owner's to do: `docs/RELEASE.md`.
 
 ## What it does now
 
@@ -135,6 +133,8 @@ templates and quick capture.
 | `flutter run -d web-server --web-port 8080 --no-web-resources-cdn` | Runs the web app on http://localhost:8080. |
 | `flutter build web --release --no-web-resources-cdn` then `python tool/serve_web.py` | Builds the release web app and serves it on http://127.0.0.1:8080. |
 | `dart tool/build.dart` | Builds the Android release APKs (needs `android/key.properties` and the keystore). |
+| `dart tool/build.dart play` | Builds the bundle that Google Play takes (needs the same). |
+| `dart tool/build.dart dev` | Builds KeepFlow Dev, which sits beside the released app. |
 
 The Flutter version is the one in `.github/workflows/pages.yml`. In a Claude Code cloud
 session, `bash tool/cloud_setup.sh` installs it.
@@ -152,7 +152,9 @@ build, follow `docs/SUPABASE_SYNC.md`.
 `dart run tool/make_privacy_html.dart`. The web icons and favicon come from `make_icons.dart`
 only.
 
-Nothing is published by a push: the Pages workflow runs only when started by hand.
+**Publishing** is step by step in `docs/RELEASE.md`. The Google Play texts, the data safety answers
+and the pictures are in `docs/store/`. A push publishes nothing until the Pages workflow is given
+its trigger back: until then it runs only when started by hand.
 
 ## Building it
 
@@ -164,8 +166,5 @@ The plan is in `docs/prompt/`:
 - `CHANGELOG.md`: what each finished phase left for the next ones.
 - `phases/`: one file per phase.
 
-To start the next phase, open a new conversation in this project and paste:
-
-```
-Implement the next phase in docs/prompt/Prompt.md
-```
+The roadmap is complete. A new wish becomes a new phase there first, and is built once it is
+approved.

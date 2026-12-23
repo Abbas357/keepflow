@@ -69,7 +69,7 @@ class GoogleButton extends StatelessWidget {
         foregroundColor: dark ? const Color(0xFFE3E3E3) : const Color(0xFF1F1F1F),
         side: BorderSide(color: dark ? const Color(0xFF8E918F) : const Color(0xFF747775)),
         shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w500),
       ),
       child: signingIn
           ? SizedBox.square(
@@ -86,7 +86,7 @@ class GoogleButton extends StatelessWidget {
                 const GoogleLogo(),
                 const SizedBox(width: 10),
                 Flexible(
-                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  child: Text(label, textAlign: TextAlign.center),
                 ),
               ],
             ),

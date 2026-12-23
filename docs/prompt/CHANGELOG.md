@@ -917,6 +917,88 @@ stays when another person's change arrives.
 - On a computer, a note opened with a click hears Alt+M and the other keys only after a click
   inside it. This is from before this phase.
 
+## Phase 14: Release (2026-12-23)
+
+Decision 4. No feature was added, no table changed and no package was added. Version 1.0.0,
+build 1. Nothing is published: the Pages workflow still runs only by hand.
+
+**Found and mended.**
+- **Notes could be lost on the web.** A big backup said "Backup restored" while the browser was
+  still writing it: a reload in that second brought back what was there before. A restore and an
+  import now wait for it (`AppDatabase.kept()`, `onDisk` in `db_factory_web.dart`). A line typed
+  50 ms before a reload was kept before this too.
+- **Large text.** At 200 percent, menus, dialogs, tiles, cards, reminders, the find bar and
+  Settings had words cut off. What holds text at a fixed size now grows with it:
+  `context.textGrowth` and `context.rowOf(height)` (`responsive.dart`).
+- **The keyboard.** Tab stopped at the search box, which opened a search over the page; now it
+  passes. A tile and a card have the menu key, Ctrl+Space and Ctrl+Shift+Left and Right
+  (`CardKeys`), and keep the focus when they are chosen or moved.
+- **Screen readers.** A tile did not say that the keyboard was on it (`NamedButton`).
+- **Contrast.** Greys, the red of errors and some coloured words were too weak.
+- The delete-account page still had Cash Flow's words about books and receipts. The privacy policy
+  did not name Android's own backup.
+- Beside an open note, the category's name was cut by the search box.
+- A page of 100 cards drew all of them before it showed any: now 20 at first (`_Later` in
+  `note_card.dart`), the rest in the frames after, into room already kept.
+- `main.dart.js` is 185 KB smaller: the dates of every language were in it for English alone.
+
+**Made.** `docs/RELEASE.md` (what is the user's to do), `docs/store/` (the Play listing, the data
+safety answers, the pictures, made again by the `store` scenes), `dart tool/build.dart play` (the
+bundle for Play, whose build number is 10000 more, above those of the APKs).
+
+**Speed**, with 5,000 notes in 200 categories, some six deep, 30,005 lines. The release web build in
+headless Chromium on a 4 core machine with no graphics card, the middle of three, from the press to
+the thing on the screen, with the screen reader mode on:
+
+| | Computer | Phone size, processor slowed 4 times |
+| --- | --- | --- |
+| First screen, on a later visit | 1.6 s | 2.9 s |
+| First page of a category with 615 notes | 0.7 s | 2.8 s |
+| A new note with the cursor in it | 0.7 s | 2.2 s |
+| Search results after a letter | 0.3 s | 1.9 s |
+
+Before the change to the cards, a category took 5.1 s in the right column. A real phone runs the
+Android app, not this, and was not measured.
+
+**First download**, by `tool/measure_start.mjs`: 4.56 MB until Home can be used, 4.80 MB in all, and
+nothing on a later visit. Home on a fast connection: 1.9 s the first time, 1.3 s later. On a slow
+4G and a slow processor: 23.7 s the first time, 3.2 s later. `main.dart.js` is 4,276,391 bytes, 1.27 MB
+as sent. The rest is Flutter's engine, the database and the fonts. Settings, Trash, Archive, Backup
+and Sharing are still in the main file: together 60 to 90 KB of it before packing, too little to be
+worth a part of their own.
+
+**Checked here.**
+- `flutter analyze` clean, `flutter test` passes (230; the 78 pictures are made apart), and
+  `flutter build web --release --no-web-resources-cdn --base-href /keepflow/`.
+- Every scene as pictures, phone and desktop, light and dark, as owner, editor and viewer: at the
+  usual size, at 200 percent text, and with the device set to Arabic. No overflow is reported.
+- Right to left: a note in Urdu runs from the right wherever it shows. The app's own words are English
+  only, so its layout stays left to right on an Arabic or Urdu device, on purpose.
+- The release build in headless Chromium: a first run by keyboard alone, signed out, had a first note
+  in under 4 seconds; Tab to a tile and a card, choosing, moving and the menu by keys; New list and the
+  title taking the cursor with the screen reader mode on (left open in Phases 2 and 3: only a script's
+  click of no length misses).
+- The colours of text against what is behind them: 4.5 to 1 or more.
+- `0001` to `0009` twice on Postgres 16 with Supabase's parts stubbed: an owner, an editor, a viewer, a
+  stranger, files, and a deleted account. Not the live project.
+- The earlier phases' acceptance lists: by the tests, the migrations and the scenes above, and the
+  names Phase 1 forbids by a search of the files. What needs a phone or the live project is below.
+- The release bundle for Google Play, signed with a key made for the try and thrown away: 81 MB, of
+  which a phone gets only its own part.
+- The `code-review` skill: 3 findings, all mended (a chosen card, and one moved past the 20th place, lost
+  the keyboard's focus; Play could not have updated a phone that had the APK).
+
+**Left open.** What each needs:
+- *An Android phone:* reminders with the app closed and after a restart, the fingerprint lock and the
+  list of recent apps, sharing into KeepFlow, the icon's shortcuts, the camera, videos, opening a file
+  in another app, the speed, TalkBack. The list is in `docs/RELEASE.md`, step 3.
+- *KeepFlow's own Supabase project*, which does not exist yet: sign-in, sync between two devices,
+  sharing, files in the cloud, deleting an account, `notify-changes`. Then *Firebase* for pushes.
+- *A real Takeout file, a real printer, an iPhone.*
+- Limits kept on purpose are in each phase's own list above and below.
+
+
+
 ## Phase 13: Links, templates, quick capture (2026-12-23)
 
 Decisions 22 and 23 were approved as written at its start. No package was added.

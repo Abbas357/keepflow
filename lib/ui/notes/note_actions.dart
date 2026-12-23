@@ -432,7 +432,7 @@ Future<bool> confirmByName(BuildContext context, {required String name, required
                   TextField(
                     controller: typed,
                     autofocus: true,
-                    decoration: InputDecoration(labelText: 'Type "$name" to go on'),
+                    decoration: InputDecoration(labelText: 'Its name', helperText: 'Type "$name" to go on'),
                     onChanged: (_) => setState(() {}),
                     onSubmitted: (_) {
                       if (matches) Navigator.pop(ctx, true);

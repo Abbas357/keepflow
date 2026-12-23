@@ -5,6 +5,7 @@ import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import '../../core/routing/app_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/responsive.dart';
 import '../../services/cloud_sync.dart';
 import '../../state/settings_controller.dart';
 import 'menu_button.dart';
@@ -102,7 +103,7 @@ class MenuRow extends StatelessWidget {
         hoverColor: scheme.onSurface.withValues(alpha: 0.05),
         onTap: onTap,
         child: SizedBox(
-          height: icon == null ? 36 : 40,
+          height: collapsed ? 40 : context.rowOf(icon == null ? 36 : 40),
           width: collapsed ? 40 : null,
           child: collapsed
               ? mark
@@ -172,7 +173,7 @@ class HomeLink extends StatelessWidget {
               BrandMark(size: size),
               const SizedBox(width: 10),
               Flexible(
-                child: Text('KeepFlow', style: style, overflow: TextOverflow.ellipsis),
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text('KeepFlow', style: style)),
               ),
             ],
           ),

@@ -21,7 +21,12 @@ class NotificationBell extends StatelessWidget {
       icon: Badge(
         isLabelVisible: unread > 0,
         backgroundColor: AppTheme.errorColor,
-        label: Text(unread > 99 ? '99+' : '$unread'),
+        textColor: Colors.white,
+        // A larger one would hide the bell. The number is in the tooltip too.
+        label: Text(
+          unread > 99 ? '99+' : '$unread',
+          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
+        ),
         child: Icon(unread > 0 ? Icons.notifications_rounded : Icons.notifications_none_rounded),
       ),
     );

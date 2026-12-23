@@ -2998,7 +2998,7 @@ class _NoteEditorState extends State<NoteEditor> {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final ink = swatch?.ink ?? scheme.onSurface;
-    final hint = swatch?.ink.withValues(alpha: 0.6) ?? context.tone.muted;
+    final hint = context.tone.soft(swatch);
     final fallback = Directionality.of(context);
     final range = _blocks == null ? null : _range;
     final width = widget.pane ? double.infinity : 760.0;
@@ -3072,17 +3072,17 @@ class _NoteEditorState extends State<NoteEditor> {
             BlockKind.h2 => body?.copyWith(fontSize: 18.5, fontWeight: FontWeight.w700, height: 1.35),
             _ => body,
           }?.copyWith(
-            color: ticked ? ink.withValues(alpha: 0.55) : ink,
+            color: ticked ? hint : ink,
             decoration: ticked ? TextDecoration.lineThrough : null,
-            decorationColor: ink.withValues(alpha: 0.55),
+            decorationColor: hint,
           );
       f.text.link = linkColor;
       final lead = switch (b.kind) {
-        BlockKind.bullet => _Bullet(depth: r.depth, style: style, color: ink.withValues(alpha: 0.8)),
+        BlockKind.bullet => _Bullet(depth: r.depth, style: style, color: hint),
         BlockKind.number => Text(
           '${numbers[i]}.',
           textAlign: TextAlign.end,
-          style: style?.copyWith(fontFeatures: const [FontFeature.tabularFigures()], color: ink.withValues(alpha: 0.8)),
+          style: style?.copyWith(fontFeatures: const [FontFeature.tabularFigures()], color: hint),
         ),
         _ => null,
       };
@@ -3876,6 +3876,8 @@ class _TextIcon extends StatelessWidget {
       child: Center(
         child: Text(
           text,
+          // As large as the other buttons' pictures, which do not grow.
+          textScaler: TextScaler.noScaling,
           style: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w800,
