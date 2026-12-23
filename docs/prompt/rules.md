@@ -160,7 +160,7 @@ and columns, with these names.
     where it records a trap, a reason the code cannot show, or a rule of the product, and it
     is one line. A comment that is there now is there for a reason: read it before changing
     the code under it.
-13. **One branch: `main`.** Until the release phase nothing is published from it.
+13. **One branch: `main`.** Since 2026-12-23 every push to it is published as the web app.
     - Commit each finished part, and push `main` to `origin` when the phase is done.
     - **Push only to `main`, always** (the user's rule, 2026-12-22). A cloud session is often
       given a `claude/` branch of its own: do not work on it, do not push to it, and open no

@@ -63,7 +63,7 @@ running app, so it checks screens as pictures and in a headless browser, and you
 phase on your own computer (`rules.md`, "Looking at the app").
 
 Everything is built on `main` and pushed only to `main` (`rules.md`, 13), whatever branch the
-cloud session was given. Nothing is published until the release phase.
+cloud session was given. Every push to `main` is published as the web app.
 
 ## Phases
 

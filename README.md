@@ -153,8 +153,8 @@ build, follow `docs/SUPABASE_SYNC.md`.
 only.
 
 **Publishing** is step by step in `docs/RELEASE.md`. The Google Play texts, the data safety answers
-and the pictures are in `docs/store/`. A push publishes nothing until the Pages workflow is given
-its trigger back: until then it runs only when started by hand.
+and the pictures are in `docs/store/`. **Every push to `main` is published** to
+https://abbas357.github.io/keepflow/ by the Pages workflow, which can also be started by hand.
 
 ## Building it
 

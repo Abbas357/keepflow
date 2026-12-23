@@ -1,8 +1,8 @@
 # Releasing KeepFlow
 
 What only you can do, in order. Everything the agent could prepare is in the repository
-already. Nothing is published until you do step 5 (the web) or step 7 (Google Play), and each
-of the two can be done without the other.
+already. The web app is published by every push to `main` (step 5); Google Play is step 7, and
+each of the two can be done without the other.
 
 Version 1.0.0, build 1.
 
@@ -125,12 +125,10 @@ Cash Flow's.
 ## 5. Publish the web app
 
 1. In the repository on GitHub: Settings, Pages, Source: **GitHub Actions**.
-2. Tell the agent "publish" in the conversation. It pushes one last commit, which gives
-   `.github/workflows/pages.yml` its trigger back. From then on **every push to `main` is
-   published**.
-
-   To publish once and keep it by hand, skip that and use Actions, "Web app on GitHub Pages",
-   Run workflow.
+2. **Every push to `main` is published** (on since 2026-12-23, when you approved it). To publish
+   again without a push, for example after changing a repository variable, use Actions, "Web app on
+   GitHub Pages", Run workflow. To stop publishing by push, take `push: branches: [main]` out of
+   `.github/workflows/pages.yml`.
 3. When the run is green, open https://abbas357.github.io/keepflow/, and also
    https://abbas357.github.io/keepflow/privacy/ and
    https://abbas357.github.io/keepflow/delete-account/.

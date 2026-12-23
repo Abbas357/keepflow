@@ -13,8 +13,8 @@ as a copy of the Cash Flow project and is its own app.
   the user's approval before building anything.
 - **Push only to `main`.** Never work on or push to another branch, a cloud session's own
   `claude/` branch included, and open no pull request (`docs/prompt/rules.md`, rule 13).
-- **A push publishes nothing.** The Pages workflow runs only when started by hand, until the
-  release phase turns it on. Never turn it on earlier.
+- **Every push to `main` is published** to https://abbas357.github.io/keepflow/ (since
+  2026-12-23). Run `flutter analyze` and `flutter test` before pushing: the Pages workflow does not.
 - **Never touch Cash Flow.** Not its repository, its Supabase project, its package id
   (`com.finance.cash_flow`), its AdMob ids or its Play listing.
 - **Commit messages are plain.** No `Co-Authored-By` line and no other attribution line.

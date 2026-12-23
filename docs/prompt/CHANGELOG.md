@@ -920,7 +920,8 @@ stays when another person's change arrives.
 ## Phase 14: Release (2026-12-23)
 
 Decision 4. No feature was added, no table changed and no package was added. Version 1.0.0,
-build 1. Nothing is published: the Pages workflow still runs only by hand.
+build 1. The Pages trigger came back on the same day, after the user approved it: every push to `main`
+is published as the web app.
 
 **Found and mended.**
 - **Notes could be lost on the web.** A big backup said "Backup restored" while the browser was
@@ -992,8 +993,10 @@ worth a part of their own.
 - *An Android phone:* reminders with the app closed and after a restart, the fingerprint lock and the
   list of recent apps, sharing into KeepFlow, the icon's shortcuts, the camera, videos, opening a file
   in another app, the speed, TalkBack. The list is in `docs/RELEASE.md`, step 3.
-- *KeepFlow's own Supabase project*, which does not exist yet: sign-in, sync between two devices,
-  sharing, files in the cloud, deleting an account, `notify-changes`. Then *Firebase* for pushes.
+- *KeepFlow's own Supabase project*, made on 2026-12-23 (Singapore, free plan) with `0001` to `0009`;
+  on it an owner, a viewer, a stranger and a deleted account were tried in SQL and undone. Not yet tried
+  with real people: sign-in, sync between two devices, sharing, files in the cloud, deleting an account.
+  `notify-changes` is not deployed: it waits for *Firebase*.
 - *A real Takeout file, a real printer, an iPhone.*
 - Limits kept on purpose are in each phase's own list above and below.
 
